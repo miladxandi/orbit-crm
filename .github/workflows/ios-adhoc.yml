@@ -339,7 +339,20 @@ jobs:
 
           # --- تشخیص نوع و مالکیتِ پروفایل (جلوگیری از خطای گیج‌کننده‌ی مرحله‌ی codesign) ---
           if grep -q "get-task-allow" "$RUNNER_TEMP/profile.plist"; then
-            echo "::warning::این پروفایل get-task-allow دارد یعنی Development است، نه Ad-Hoc."
+            echo "::error::این پروفایل get-task-allow دارد یعنی Development است، نه Ad-Hoc. با آن خروجی روی گوشی نصب نمی‌شود؛ در developer.apple.com یک پروفایل Ad-Hoc برای همان App ID بسازید."
+            exit 1
+          fi
+          # --- انقضا: پروفایل منقضی در مرحله‌ی codesign خطای گیج‌کننده می‌دهد، پس همین‌جا رد می‌شود ---
+          EXP_RAW=$(plutil -extract ExpirationDate raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '')
+          EXP_EPOCH=""
+          if [ -n "$EXP_RAW" ]; then
+            EXP_EPOCH=$(date -j -u -f "%Y-%m-%d %H:%M:%S %z" "$EXP_RAW" +%s 2>/dev/null \
+              || date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$EXP_RAW" +%s 2>/dev/null || echo '')
+            if [ -n "$EXP_EPOCH" ] && [ "$EXP_EPOCH" -lt "$(date -u +%s)" ]; then
+              echo "::error::پروفایل «$NAME» در $EXP_RAW منقضی شده. پروفایل تازه بسازید و IOS_PROVISIONING_PROFILE_BASE64 را با همان عوض کنید."
+              exit 1
+            fi
+            echo "انقضای پروفایل: $EXP_RAW"
           fi
           if grep -q "<key>ProvisionsAllDevices</key>" "$RUNNER_TEMP/profile.plist"; then
             echo "::warning::پروفایل In-House (Enterprise) به‌نظر می‌رسد؛ برای Ad-Hoc نیست."
@@ -373,11 +386,13 @@ jobs:
       #    را جست‌وجو می‌کند و خطای IL1032 می‌دهد.
       #  - TargetFrameworks=net10.0-ios برای این است که restore فقط ورک‌لود iOS را بخواهد؛
       #    csproj اندروید و ویندوز را هم هدف می‌گیرد و رانرِ مک ورک‌لود آن‌ها را ندارد.
-      #  - MtouchLink=None + PublishTrimmed=false (میراثِ بلاک Release|net10.0-ios در csproj):
-      #    BlazorWebView و System.Text.Json این پروژه با reflection کار می‌کنند؛ تا یک اجرای
-      #    واقعی روی دستگاه تِریمینگ را تأیید نکند، تِریمینگ خاموش می‌ماند (همان دلیلی که R8 روی
-      #    اندروید خاموش است). برخلاف پروژه‌ی مرجع، Microsoft.iOS PublishTrimmed=true الزامی ندارد:
-      #    در Xamarin.Shared.targets فقط یک شرط اختیاری است.
+      #  - MtouchLink=None is what actually keeps the app untrimmed: Xamarin.Shared.Sdk.Trimming.props:78 turns it
+      #    into _LinkMode=None, which forces TrimMode=copy and copies every managed dll (Xamarin.Shared.Sdk.targets:773).
+      #    BlazorWebView and System.Text.Json use reflection here, so linking stays off until a real device run proves
+      #    a trimmed build clean - the same reason R8 is off on Android.
+      #  - PublishTrimmed must stay true: once a RID is set and the Mac is attached, Xamarin.Shared.Sdk.targets:320-326
+      #    rejects any other value with "iOS projects must build with PublishTrimmed=true" (measured on Microsoft.iOS.Sdk
+      #    26.5.10318, run #1). Here true does not mean trimming; MtouchLink=None does the disabling.
       #  - CodesignProvision با UUID داده می‌شود تا فاصله و نام‌های فارسی پروفایل بهانه نشوند.
       #  - NuGetAudit=false: همان پرچمی که در بیلد اندروید هم لازم است.
       - name: Build Ad-Hoc IPA (Release, بدون AOT)
@@ -412,6 +427,7 @@ jobs:
             -p:BuildIpa=true \
             -p:RunAOTCompilation=false \
             -p:PublishAot=false \
+            -p:PublishTrimmed=true \
             -p:MtouchLink=None \
             -p:CodesignProvision="$PROFILE_UUID" \
             -p:NuGetAudit=false

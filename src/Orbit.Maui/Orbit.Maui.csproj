@@ -106,8 +106,14 @@
     -->
     <CodesignProvision>$(AppleOrbitProvisioningProfile)</CodesignProvision>
     <BuildIpa>true</BuildIpa>
+    <!--
+      MtouchLink=None is what keeps the app untrimmed (Xamarin.Shared.Sdk.Trimming.props:78 makes _LinkMode=None,
+      which forces TrimMode=copy and copies every managed dll). PublishTrimmed must still read true: with a RID set
+      on a Mac, Xamarin.Shared.Sdk.targets:320-326 errors out on any other value ("iOS projects must build with
+      PublishTrimmed=true", measured on Microsoft.iOS.Sdk 26.5.10318). Here true does not mean trimming.
+    -->
     <MtouchLink>None</MtouchLink>
-    <PublishTrimmed>false</PublishTrimmed>
+    <PublishTrimmed>true</PublishTrimmed>
     <RunAOTCompilation>false</RunAOTCompilation>
     <PublishAot>false</PublishAot>
     <Optimize>true</Optimize>

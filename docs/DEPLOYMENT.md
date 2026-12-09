@@ -454,8 +454,14 @@ dotnet publish src/Orbit.Maui/Orbit.Maui.csproj -f net10.0-ios -c Release -r ios
 `ir.admetrix.orbit` / the identity above / `Orbit Distribution`. One trap that pass exposed: the iOS SDK reads the
 profile from **`CodesignProvision`** only (`Xamarin.Shared.targets` passes `ProvisioningProfile="$(CodesignProvision)"`
 to the signing task), so a property literally named `ProvisioningProfile` in a csproj is silently ignored and mtouch
-guesses. Trimming stays off here too (`MtouchLink=None`, `PublishTrimmed=false`), and unlike the reference project
-nothing requires `PublishTrimmed=true`: in those same targets it is only an optional condition.
+guesses. Trimming stays off here too, but the two properties have to be read together: **`MtouchLink=None` is what
+actually disables linking** (`Xamarin.Shared.Sdk.Trimming.props:78` → `_LinkMode=None` → `TrimMode=copy`, and every
+managed dll is copied verbatim at `Xamarin.Shared.Sdk.targets:773`), while **`PublishTrimmed` must stay `true`** — as
+soon as a RID is set with a Mac attached, `Xamarin.Shared.Sdk.targets:320-326` rejects any other value. The earlier
+claim in this file was wrong and the first Actions run proved it: run #1 (Microsoft.iOS.Sdk **26.5.10318**, Xcode
+26.6, workload set 10.0.401) died 4 s into `dotnet publish` with *"iOS projects must build with PublishTrimmed=true.
+Current value: false"*; `Release|net10.0-ios` in the csproj now reads `true` and the workflow passes
+`-p:PublishTrimmed=true -p:MtouchLink=None`, so the shipped app is still untrimmed.
 
 The workflow, in one line per gate: it selects the newest real `Xcode_*.app` and repairs the `MacOSX.sdk` symlink,
 installs SDK `10.0.401` and *overwrites `global.json` in its own checkout* (the repository pin is `10.0.301` +
@@ -500,21 +506,26 @@ as `dark`/`light`. Also note MAUI 10 moved `MauiApp`/`MauiAppBuilder` into the `
 namespace (implicit usings cover it in a real build). No `.ipa` has been linked, code-signed or run from this
 machine; the first device proof is the runner's, then the phone's.
 
-Outstanding, on the Apple developer account and on GitHub rather than in the repository:
+Outstanding, on the Apple developer account rather than in the repository (state after Actions run #1, 2026-12-09):
 
-1. An App ID for `ir.admetrix.orbit` under team `8JWK38Z6S3`, and an **Ad-Hoc** distribution profile for it with the
-   UDID of every test iPhone inside. `Entitlements.plist` already declares
-   `8JWK38Z6S3.ir.admetrix.orbit` for `application-identifier`/`keychain-access-groups`, and the profile's name has
-   to be `Orbit Distribution` (or `AppleOrbitProvisioningProfile` changed) for a local Mac build.
+1. An **Ad-Hoc** distribution profile for `ir.admetrix.orbit` under team `8JWK38Z6S3`, with the UDID of every test
+   iPhone inside. Run #1 was fed `WildAd` (`UUID 6816c544-afda-4a71-915e-112ddc3323b5`, `application-identifier`
+   `8JWK38Z6S3.*`, 2 devices) — right team, wrong kind: it carries `get-task-allow` (Development) and expired
+   **2026-07-31**. The job now refuses both cases with a readable error instead of a later codesign mystery.
+   `Entitlements.plist` already declares `8JWK38Z6S3.ir.admetrix.orbit` for
+   `application-identifier`/`keychain-access-groups`, and the profile's name has to be `Orbit Distribution` (or
+   `AppleOrbitProvisioningProfile` changed) for a local Mac build.
 2. The **Apple Distribution** certificate exported *with its private key* (from My Certificates, not the
-   Certificates tab) as a `.p12`.
+   Certificates tab) as a `.p12` — **done and proven**: `security import` succeeded and
+   `security find-identity` returned exactly `Apple Distribution: Mohammad sadegh jafar Momeni pour (8JWK38Z6S3)`
+   (`3DEB8478368008CCFB6AD1DC12D994565A71C29B`), which is what `Release|net10.0-ios` asks for.
 3. Three repository secrets, in **Settings → Secrets and variables → Actions → New repository secret** (not the
    *Variables* tab, and not in another repo): `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`,
-   `IOS_PROVISIONING_PROFILE_BASE64`.
-4. This workspace is not yet a git repository (`git rev-parse` answers *not a git repository*), so the workflow does
-   nothing until the tree is pushed to
-   GitHub with `.github/workflows/ios-adhoc.yml` inside it; then run it from *Actions → iOS Ad-Hoc Build → Run
-   workflow* (`workflow_dispatch`), optionally with `create_release` ticked.
+   `IOS_PROVISIONING_PROFILE_BASE64` — **done**: run #1 logged lengths 4536 / 8 / 16396 and passed the precheck.
+   `builds/ios-secret-clip.ps1` puts a file's single-line base64 on the clipboard; `builds/ios-p12-inspect.ps1`
+   answers which `.p12` holds a given password, its private key, and team `8JWK38Z6S3`.
+4. The repository and trigger — **done**: the tree is pushed to `github.com/miladxandi/orbit-crm` (branch `main`)
+   with the workflow inside it, and a manual run reaches the build step in about 40 s.
 5. The store-facing loosening before any App Store submission: the clear-text exceptions above (§1.1 note) have to
    go, and the `MtouchLink=None` / no-trim pair needs a real device run before it is switched on.
 
