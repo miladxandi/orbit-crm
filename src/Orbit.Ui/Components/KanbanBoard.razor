@@ -1,0 +1,135 @@
+@namespace Orbit.Ui.Components
+@typeparam TItem
+
+<div class="kanban" role="list" aria-label="@AriaLabel">
+    @foreach (var stage in Stages)
+    {
+        var inStage = Items.Where(i => Equals(StageOf(i), stage.Id)).ToList();
+        <div class="kanban-col" role="listitem">
+            <div class="kanban-col-head">
+                <div class="kanban-col-title">
+                    <span class="stage-dot" style="background:@(stage.Color ?? "var(--brand)")"></span>
+                    <span>@stage.Title</span>
+                    <span class="badge orbit-num">@OrbitFormat.Number(inStage.Count)</span>
+                </div>
+                <div class="kanban-col-sum">
+                    @SumLabel @Figure(inStage)
+                </div>
+            </div>
+
+            <div class="kanban-col-body @(_dropStage == stage.Id ? "drop-target" : "")"
+                 @ondragover="() => Hover(stage)"
+                 @ondragover:preventDefault="@(stage.AllowDrop && _dragging is not null)"
+                 @ondragleave="() => Leave(stage)"
+                 @ondrop="() => DropAsync(stage)">
+                @if (inStage.Count == 0)
+                {
+                    <div class="kanban-empty">@EmptyColumnText</div>
+                }
+                @foreach (var (item, cardIdx) in inStage.Select((it, ix) => (it, ix)))
+                {
+                    <div class="kanban-card @(Equals(_dragging, item) ? "dragging" : "")"
+                         draggable="true"
+                         @ondragstart="() => Start(item)"
+                         @ondragend="End">
+                        @if (Card is not null)
+                        {
+                            @Card(item)
+                        }
+                        else
+                        {
+                            <span class="strong">@Text?.Invoke(item)</span>
+                        }
+                        @if (ShowMove && Others(stage).Count > 0)
+                        {
+                            <select class="input input--sm kanban-move" aria-label="انتقال به مرحله دیگر"
+                                    style="@($"--orbit-field: --{_uid}{stage.Id:N}{cardIdx}")"
+                                    value="" @onchange="e => MoveAsync(item, e)">
+                                <option value="">انتقال به…</option>
+                                @foreach (var other in Others(stage))
+                                {
+                                    <option value="@other.Id">@other.Title</option>
+                                }
+                            </select>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<KanbanStage> Stages { get; set; } = [];
+    [Parameter] public IReadOnlyList<TItem> Items { get; set; } = [];
+
+    /// <summary>Which column an item sits in.</summary>
+    [Parameter] public required Func<TItem, Guid> StageOf { get; set; }
+
+    /// <summary>Amount summed in the column header.</summary>
+    [Parameter] public Func<TItem, decimal> Value { get; set; } = _ => 0m;
+
+    [Parameter] public Func<TItem, string>? Text { get; set; } = _ => "";
+
+    /// <summary>Rich card markup; when omitted a single title line is rendered.</summary>
+    [Parameter] public RenderFragment<TItem>? Card { get; set; }
+
+    /// <summary>Raised after a card lands in another column. Pages persist and refresh.</summary>
+    [Parameter] public EventCallback<(TItem Item, Guid StageId)> OnMoveAsync { get; set; }
+
+    [Parameter] public Func<decimal, string>? Money { get; set; }
+    [Parameter] public string SumLabel { get; set; } = "ارزش:";
+    [Parameter] public bool ShowMove { get; set; } = true;
+    [Parameter] public string EmptyColumnText { get; set; } = "اینجا رها کنید";
+    [Parameter] public string AriaLabel { get; set; } = "کانبان فرصت‌های فروش";
+
+    private TItem? _dragging;
+    private Guid? _dropStage;
+
+    /// <summary>Prefix of each move-list anchor; the name has to be unique per card on the board.</summary>
+    private readonly string _uid = $"k{Guid.NewGuid():N}";
+
+    private void Start(TItem item) => _dragging = item;
+
+    private void End()
+    {
+        _dragging = default;
+        _dropStage = null;
+    }
+
+    private void Hover(KanbanStage stage)
+    {
+        if (stage.AllowDrop && _dragging is not null) _dropStage = stage.Id;
+    }
+
+    private void Leave(KanbanStage stage)
+    {
+        if (_dropStage == stage.Id) _dropStage = null;
+    }
+
+    private async Task DropAsync(KanbanStage stage)
+    {
+        var item = _dragging;
+        End();
+        if (item is null || !stage.AllowDrop || Equals(StageOf(item), stage.Id)) return;
+        await OnMoveAsync.InvokeAsync((item, stage.Id));
+    }
+
+    private async Task MoveAsync(TItem item, ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var stageId) && !Equals(StageOf(item), stageId))
+        {
+            await OnMoveAsync.InvokeAsync((item, stageId));
+        }
+    }
+
+    private List<KanbanStage> Others(KanbanStage current)
+        => Stages.Where(s => s.Id != current.Id && s.AllowDrop).OrderBy(s => s.SortOrder).ToList();
+
+    /// <summary>Column total in the money form the page asks for (compact rial by default).</summary>
+    private string Figure(IReadOnlyList<TItem> inStage)
+    {
+        var total = inStage.Sum(Value);
+        return Money?.Invoke(total) ?? OrbitFormat.Money(total, Currencies.Default, compact: true);
+    }
+}

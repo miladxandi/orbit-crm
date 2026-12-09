@@ -1,0 +1,67 @@
+@namespace Orbit.Ui.Components
+
+@if (TotalPages > 1)
+{
+    <div class="pager">
+        <span class="small muted">
+            @($"{OrbitFormat.Digits((Page - 1) * PageSize + 1)}–{OrbitFormat.Digits(Math.Min(Page * PageSize, TotalCount))} از {OrbitFormat.Digits(TotalCount.ToString())}")
+        </span>
+        <div class="pager-pages">
+            <button type="button" class="btn btn-outline btn-sm" disabled="@(Page <= 1)" @onclick="() => Go(Page - 1)">
+                قبلی
+            </button>
+            @foreach (var page in Window())
+            {
+                if (page == -1)
+                {
+                    <span class="muted small">…</span>
+                }
+                else
+                {
+                    <button type="button" class="pager-page @(page == Page ? "active" : "")"
+                            @onclick="() => Go(page)">@OrbitFormat.Digits(page.ToString())</button>
+                }
+            }
+            <button type="button" class="btn btn-outline btn-sm" disabled="@(Page >= TotalPages)" @onclick="() => Go(Page + 1)">
+                بعدی
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Page { get; set; } = 1;
+
+    [Parameter] public int PageSize { get; set; } = 25;
+
+    [Parameter] public int TotalCount { get; set; }
+
+    [Parameter] public EventCallback<int> PageChanged { get; set; }
+
+    private int TotalPages => PageSize <= 0 ? 0 : (int)Math.Ceiling(TotalCount / (double)PageSize);
+
+    /// <summary>First, last and the neighbours of the current page; -1 marks an ellipsis.</summary>
+    private IEnumerable<int> Window()
+    {
+        var pages = new List<int>();
+        if (TotalPages <= 7)
+        {
+            for (var p = 1; p <= TotalPages; p++) pages.Add(p);
+            return pages;
+        }
+
+        pages.Add(1);
+        if (Page > 3) pages.Add(-1);
+        for (var p = Math.Max(2, Page - 1); p <= Math.Min(TotalPages - 1, Page + 1); p++) pages.Add(p);
+        if (Page < TotalPages - 2) pages.Add(-1);
+        pages.Add(TotalPages);
+        return pages;
+    }
+
+    private async Task Go(int page)
+    {
+        if (page < 1 || page > TotalPages || page == Page) return;
+        Page = page;
+        if (PageChanged.HasDelegate) await PageChanged.InvokeAsync(page);
+    }
+}

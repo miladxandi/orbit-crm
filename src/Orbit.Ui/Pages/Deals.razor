@@ -1,0 +1,699 @@
+@page "/deals"
+@namespace Orbit.Ui.Pages
+@inject IOpportunityService Opportunities
+@inject ISettingsService Settings
+@inject IAccountService Accounts
+@inject ILeadService Leads
+@inject ITeamService Team
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirms
+
+<PageTitle>فرصت‌های فروش</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">فرصت‌های فروش</h1>
+        <p class="orbit-page-sub">
+            @if (_counts is not null)
+            {
+                <text>@OrbitFormat.Number(_counts.All) فرصت · @OrbitFormat.Number(_counts.Open) باز</text>
+            }
+            else
+            {
+                <text>بازی‌های فروش از سرنخ تا قرارداد</text>
+            }
+        </p>
+    </div>
+    @if (Session.Can(Permissions.DealsCreate))
+    {
+        <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">فرصت جدید</Btn>
+    }
+</div>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="deals" Title="فرصت‌ها بارگذاری نشدند" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <div class="grid-kpi" style="margin-block-start:var(--sp-4)">
+        <div class="card kpi">
+            <span class="kpi-label">ارزش باز خطوط فروش</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Money(_counts?.OpenPipeline ?? 0m, _defaultCurrency, compact: true)</span>
+            <span class="kpi-foot">جمع فرصت‌های باز، ارز پایه</span>
+        </div>
+        <div class="card kpi">
+            <span class="kpi-label">پیش‌بینی وزنی</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Money(_counts?.WeightedForecast ?? 0m, _defaultCurrency, compact: true)</span>
+            <span class="kpi-foot">هر مبلغ × درصد احتمال برد</span>
+        </div>
+        <div class="card kpi">
+            <span class="kpi-label">برنده در این دوره</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Number(_counts?.Won ?? 0)</span>
+            <span class="kpi-foot">
+                @if (_counts is { Won: > 0 } || _counts is { Lost: > 0 })
+                {
+                    <Badge Tone="Tone.Success" Label="@($"""نرخ برد {OrbitFormat.Percent(WinRate)}""")" />
+                }
+                else
+                {
+                    <span>با فیلتر بازهٔ بستن، دوره را عوض کنید</span>
+                }
+            </span>
+        </div>
+        <div class="card kpi">
+            <span class="kpi-label">در آستانهٔ بستن این ماه</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Number(_counts?.ClosingThisMonth ?? 0)</span>
+            <span class="kpi-foot">تاریخ تخمینی بستن تا پایان ماه</span>
+        </div>
+    </div>
+
+    <div style="margin-block-start:var(--sp-5)">
+        <Tabs Items="_tabItems" Active="@_tab" ActiveChanged="SetTabAsync" />
+
+        <div style="margin-block-start:var(--sp-4)">
+            <FilterBar Q="@_q" QChanged="@SetQ" Placeholder="جستجوی عنوان، مشتری یا اقدام بعدی…" Busy="@_filterBusy"
+                       OnSearch="SearchAsync" OnClear="SearchAsync">
+                <Fields>
+                    <div class="filter-select">
+                        <SelectField TValue="PipelineStageDto" @bind-Value="@_stageFilter" Items="_stages"
+                                     KeyField="@(s => s.Id.ToString())"
+                                     TextField="@(s => s.Name)" Placeholder="همهٔ مراحل" />
+                    </div>
+                    <div class="filter-select">
+                        <SelectField TValue="TeamMemberDto" @bind-Value="@_ownerFilter" Items="_owners"
+                                     KeyField="@(m => m.Id.ToString())"
+                                     TextField="@(m => m.DisplayName)" Placeholder="همهٔ مسئول‌ها" />
+                    </div>
+                    <div class="filter-select">
+                        <SelectField TValue="AccountListItemDto" @bind-Value="@_accountFilter" Items="_accounts"
+                                     KeyField="@(a => a.Id.ToString())"
+                                     TextField="@(a => a.Name)" Placeholder="همهٔ مشتری‌ها" />
+                    </div>
+                    <div class="filter-select">
+                        <SelectField TValue="Priority" Items="_priorities" Value="@_priorityFilter.GetValueOrDefault()"
+                                     ValueChanged="@(v => _priorityFilter = v == default ? null : v)"
+                                     TextField="@(p => OrbitLabels.PriorityLabel(p))" Placeholder="همهٔ اولویت‌ها" />
+                    </div>
+                    <div class="filter-select">
+                        <SelectField TValue="LeadSourceDto" @bind-Value="@_sourceFilter" Items="_sources"
+                                     KeyField="@(s => s.Id.ToString())"
+                                     TextField="@(s => s.Name)" Placeholder="همهٔ منابع" />
+                    </div>
+                    <div class="filter-date">
+                        <JalaliDateField Label="بستن از" Value="@_closeFrom" ValueChanged="SetCloseFrom" />
+                    </div>
+                    <div class="filter-date">
+                        <JalaliDateField Label="بستن تا" Value="@_closeTo" ValueChanged="SetCloseTo" />
+                    </div>
+                </Fields>
+                <Actions>
+                    @if (HasFilters)
+                    {
+                        <Btn Variant="ghost" Size="sm" Icon="close" OnClick="ClearFiltersAsync">پاک کردن</Btn>
+                    }
+                </Actions>
+            </FilterBar>
+        </div>
+
+        <div class="card" style="margin-block-start:var(--sp-4)">
+            <DataGrid TItem="OpportunityListItemDto" Items="_items" Columns="Columns" Loading="_loading"
+                      Sort="@_sort" SortChanged="SetSortAsync" Dir="@_dir" DirChanged="SetDirAsync"
+                      Page="@_page" PageChanged="SetPageAsync" PageSize="@_pageSize" TotalCount="_total"
+                      RowHref="@(d => $"/deals/{d.Id}")"
+                      EmptyTitle="فرصتی یافت نشد"
+                      EmptyBody="فیلترها را تغییر دهید یا یک بازی فروش جدید باز کنید.">
+                <EmptyActions>
+                    @if (Session.Can(Permissions.DealsCreate))
+                    {
+                        <Btn Variant="primary" Size="sm" OnClick="OpenCreate">فرصت جدید</Btn>
+                    }
+                </EmptyActions>
+            </DataGrid>
+        </div>
+    </div>
+}
+
+<Modal IsOpen="_formOpen" Title="@(_editingId is null ? "فرصت فروش جدید" : "ویرایش فرصت")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseForm">
+    <ChildContent>
+        @if (_formError is not null)
+        {
+            <StatePanel Icon="alert" Title="ذخیره نشد" Body="@_formError" />
+        }
+        <div class="deal-form">
+            <div class="form-cell">
+                <TextField Label="عنوان فرصت" Required="true" Value="@_fTitle" ValueChanged="@(v => _fTitle = v)"
+                           MaxLength="200" Placeholder="مثلاً تمدید قرارداد پشتیبانی" />
+            </div>
+            <div class="form-cell">
+                <SelectField TValue="PipelineStageDto" Label="مرحله" Required="true"
+                             Items="_stages.Where(s => s.IsActive).ToList()"
+                             @bind-Value="@_fStage" KeyField="@(s => s.Id.ToString())" TextField="@(s => s.Name)"
+                             Placeholder="انتخاب مرحله" Hint="درصد احتمال به‌صورت پیش‌فرض از خود مرحله گرفته می‌شود." />
+            </div>
+            <div class="form-cell">
+                <SelectField TValue="AccountListItemDto" Label="مشتری" Items="_accounts" @bind-Value="@_fAccount"
+                             KeyField="@(a => a.Id.ToString())" TextField="@(a => a.Name)" Placeholder="بدون مشتری" />
+            </div>
+            <div class="form-cell">
+                <SelectField TValue="LeadListItemDto" Label="سرنخ" Items="_leads" @bind-Value="@_fLead"
+                             KeyField="@(l => l.Id.ToString())" TextField="@(l => l.FullName)" Placeholder="بدون سرنخ" />
+            </div>
+            <div class="form-cell">
+                <NumberField Label="مبلغ" Value="@_fAmount" ValueChanged="@(v => _fAmount = v)"
+                             Suffix="@OrbitFormat.CurrencyLabel(_fCurrency)" />
+            </div>
+            <div class="form-cell">
+                <SelectField TValue="CurrencyDto" Label="ارز" Items="_currencies" Value="@FormCurrency"
+                             ValueChanged="@(v => _fCurrency = v?.Code ?? _fCurrency)"
+                             KeyField="@(c => c.Code)" TextField="@(c => $"""{c.Name} ({c.Code})""")"
+                             Hint="تبدیل به ارز پایه خودکار انجام می‌شود." />
+            </div>
+            <div class="form-cell">
+                <JalaliDateField Label="تاریخ تخمینی بستن" Value="@_fCloseDate" ValueChanged="@(v => _fCloseDate = v)" />
+            </div>
+            <div class="form-cell">
+                <NumberField Label="درصد احتمال" Value="@_fProbability" ValueChanged="@(v => _fProbability = v)"
+                             Hint="@($"""۰ یعنی پیش‌فرض مرحله ({OrbitFormat.Percent(_fStage?.Probability ?? 0)})""")" />
+            </div>
+            <div class="form-cell">
+                <SelectField Label="اولویت" Items="_priorities" @bind-Value="@_fPriority"
+                             TextField="@(p => OrbitLabels.PriorityLabel(p))" />
+            </div>
+            <div class="form-cell">
+                <SelectField TValue="LeadSourceDto" Label="منبع" Items="_sources" @bind-Value="@_fSource"
+                             KeyField="@(s => s.Id.ToString())" TextField="@(s => s.Name)" Placeholder="بدون منبع" />
+            </div>
+            <div class="form-cell">
+                <SelectField TValue="TeamMemberDto" Label="مسئول" Items="_owners" @bind-Value="@_fOwner"
+                             KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                             Placeholder="خودم" Hint="انتقال به دیگران برای مسئول‌های تیم مجاز است." />
+            </div>
+            <div class="form-cell">
+                <TextField Label="رقبا" Value="@_fCompetitors" ValueChanged="@(v => _fCompetitors = v)"
+                           MaxLength="1000" Placeholder="نام شرکت‌های رقیب، جدا با ویرگول" />
+            </div>
+            <div class="form-cell form-cell-wide">
+                <TextField Label="اقدام بعدی" Value="@_fNextAction" ValueChanged="@(v => _fNextAction = v)"
+                           MaxLength="500" Placeholder="مثلاً ارسال پیش‌فاکتور" />
+            </div>
+            <div class="form-cell">
+                <JalaliDateField Label="تاریخ پیگیری" Value="@_fNextDate" ValueChanged="@(v => _fNextDate = v)" />
+            </div>
+            <div class="form-cell form-cell-wide">
+                <TextAreaField Label="توضیحات" Value="@_fDescription" ValueChanged="@(v => _fDescription = v)" />
+            </div>
+        </div>
+    </ChildContent>
+    <Footer>
+        <Btn Variant="ghost" OnClick="CloseForm" Disabled="@_saving">انصراف</Btn>
+        <Btn Variant="primary" Busy="@_saving" OnClick="SaveFormAsync">
+            @(_editingId is null ? "ایجاد فرصت" : "ذخیرهٔ تغییرات")
+        </Btn>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="_closeTarget is not null"
+       Title="@(_closingWon ? "ثبت برد" : "ثبت باخت")" OnClose="CloseCloseModal" Dismissable="@(!_saving)">
+    <ChildContent>
+        <p class="small">
+            <span class="strong">@_closeTarget?.Title</span>
+            @if (_closeTarget is not null)
+            {
+                <text> · @OrbitFormat.Money(_closeTarget.Amount, _closeTarget.CurrencyCode, compact: true)</text>
+            }
+        </p>
+        @if (_closingWon)
+        {
+            <p class="small muted">با تأیید، فرصت به مرحلهٔ «برنده» منتقل و وضعیت آن بسته می‌شود.</p>
+        }
+        else
+        {
+            <TextField Label="دلیل باخت" Required="true" Value="@_lostReason" ValueChanged="@(v => _lostReason = v)"
+                       MaxLength="500" Placeholder="مثلاً قیمت بالاتر یا رد بودجه" Error="@_lostReasonError" />
+        }
+    </ChildContent>
+    <Footer>
+        <Btn Variant="ghost" OnClick="CloseCloseModal" Disabled="@_saving">انصراف</Btn>
+        <Btn Variant="@(_closingWon ? "success" : "danger")" Busy="@_saving" OnClick="ConfirmCloseAsync">
+            @(_closingWon ? "ثبت برد" : "ثبت باخت")
+        </Btn>
+    </Footer>
+</Modal>
+
+@code {
+    private List<OpportunityListItemDto> _items = [];
+    private OpportunityTabCounts? _counts;
+    private IReadOnlyList<PipelineStageDto> _stages = [];
+    private IReadOnlyList<TeamMemberDto> _owners = [];
+    private IReadOnlyList<AccountListItemDto> _accounts = [];
+    private IReadOnlyList<LeadListItemDto> _leads = [];
+    private IReadOnlyList<LeadSourceDto> _sources = [];
+    private IReadOnlyList<CurrencyDto> _currencies = [];
+    private static readonly Priority[] _priorities = Enum.GetValues<Priority>();
+
+    private string _defaultCurrency = Currencies.Default;
+    private string _q = "";
+    private string _tab = "all";
+    private string _sort = "created";
+    private string _dir = "desc";
+    private int _page = 1;
+    private int _pageSize = 25;
+    private int _total;
+    private bool _loading = true;
+    private bool _filterBusy;
+    private string? _error;
+
+    private PipelineStageDto? _stageFilter;
+    private TeamMemberDto? _ownerFilter;
+    private AccountListItemDto? _accountFilter;
+    private Priority? _priorityFilter;
+    private LeadSourceDto? _sourceFilter;
+    private DateTime? _closeFrom;
+    private DateTime? _closeTo;
+
+    private bool _formOpen;
+    private bool _saving;
+    private string? _formError;
+    private Guid? _editingId;
+    private string _fTitle = "";
+    private PipelineStageDto? _fStage;
+    private AccountListItemDto? _fAccount;
+    private LeadListItemDto? _fLead;
+    private decimal _fAmount;
+    private string _fCurrency = Currencies.Default;
+    private DateTime? _fCloseDate;
+    private decimal _fProbability;
+    private Priority _fPriority = Priority.Medium;
+    private LeadSourceDto? _fSource;
+    private TeamMemberDto? _fOwner;
+    private string? _fCompetitors;
+    private string? _fDescription;
+    private string? _fNextAction;
+    private DateTime? _fNextDate;
+
+    private CurrencyDto? FormCurrency => _currencies.FirstOrDefault(c => c.Code == _fCurrency);
+
+    private OpportunityListItemDto? _closeTarget;
+    private bool _closingWon;
+    private string? _lostReason;
+    private string? _lostReasonError;
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(_q) || _stageFilter is not null || _ownerFilter is not null
+        || _accountFilter is not null || _priorityFilter is not null || _sourceFilter is not null
+        || _closeFrom is not null || _closeTo is not null;
+
+    private int WinRate => _counts is null || _counts.Won + _counts.Lost == 0 ? 0
+        : (int)Math.Round(_counts.Won * 100m / (_counts.Won + _counts.Lost), MidpointRounding.AwayFromZero);
+
+    private IReadOnlyList<Tabs.TabItem> _tabItems =>
+    [
+        new("all", "همه", _counts?.All),
+        new("open", "باز", _counts?.Open),
+        new("won", "برنده", _counts?.Won),
+        new("lost", "باخته", _counts?.Lost)
+    ];
+
+    private IReadOnlyList<GridColumn<OpportunityListItemDto>> Columns =>
+    [
+        GridColumn<OpportunityListItemDto>.Templated("عنوان", "title",
+            d => @<span class="strong truncate">@d.Title</span>, d => d.Title, primary: true),
+        GridColumn<OpportunityListItemDto>.Plain("مشتری", null,
+            d => d.AccountName ?? d.LeadName ?? "—"),
+        GridColumn<OpportunityListItemDto>.Templated("مرحله", null,
+            d => @<Badge Label="@d.StageName"><span class="stage-dot" style="@($"background:{d.StageColor ?? "var(--brand)"}")"></span></Badge>,
+            d => d.StageName, hideOnMobile: true),
+        GridColumn<OpportunityListItemDto>.Templated("مبلغ", "amount",
+            d => @<MoneyText Amount="@d.Amount" CurrencyCode="@d.CurrencyCode" />,
+            d => OrbitFormat.Money(d.Amount, d.CurrencyCode, compact: true), align: "end"),
+        GridColumn<OpportunityListItemDto>.Templated("وزنی", null,
+            d => @<MoneyText Amount="@d.WeightedAmountInDefault" CurrencyCode="@_defaultCurrency" />,
+            d => OrbitFormat.Money(d.WeightedAmountInDefault, _defaultCurrency, compact: true),
+            align: "end", hideOnMobile: true),
+        GridColumn<OpportunityListItemDto>.Plain("احتمال", "probability",
+            d => OrbitFormat.Percent(d.Probability), align: "end", hideOnMobile: true),
+        GridColumn<OpportunityListItemDto>.Templated("بستن", "close",
+            d => @<DateText Utc="@d.ExpectedCloseDateUtc" />, d => null, hideOnMobile: true),
+        GridColumn<OpportunityListItemDto>.Plain("مسئول", null, d => d.OwnerName, hideOnMobile: true),
+        GridColumn<OpportunityListItemDto>.Templated("اولویت", "priority",
+            d => @<StatusBadge Value="@d.Priority" />, d => OrbitLabels.PriorityLabel(d.Priority)),
+        GridColumn<OpportunityListItemDto>.Templated("اقدام بعدی", null,
+            d => @<span class="small">@(d.NextAction ?? "—")
+                @if (d.NextActionDateUtc is not null)
+                {
+                    <span class="muted"> · <DateText Utc="@d.NextActionDateUtc" /></span>
+                }</span>,
+            d => d.NextAction, hideOnMobile: true),
+        GridColumn<OpportunityListItemDto>.Templated("عملیات", null, d => @<div class="row">
+            <a class="btn btn-ghost btn-sm" href="/deals/@d.Id">جزئیات</a>
+            @if (d.Status == OpportunityStatus.Open && Session.Can(Permissions.DealsClose) && CloseStage is not null)
+            {
+                <Btn Variant="outline" Size="sm" OnClick="() => OpenClose(d, won: true)">برد</Btn>
+                <Btn Variant="outline" Size="sm" OnClick="() => OpenClose(d, won: false)">باخت</Btn>
+            }
+            @if (Session.Can(Permissions.DealsEdit))
+            {
+                <Btn Variant="ghost" Size="sm" Icon="edit" OnClick="() => OpenEditAsync(d)">ویرایش</Btn>
+            }
+            @if (Session.Can(Permissions.DealsDelete))
+            {
+                <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف فرصت" OnClick="() => DeleteAsync(d)" />
+            }
+        </div>, d => null, align: "end")
+    ];
+
+    private PipelineStageDto? CloseStage => _closingWon
+        ? _stages.FirstOrDefault(s => s.IsWon && s.IsActive)
+        : _stages.FirstOrDefault(s => s.IsLost && s.IsActive);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _stages = await Settings.ListStagesAsync();
+            _currencies = await Settings.ListCurrenciesAsync();
+            _sources = await Settings.ListSourcesAsync();
+            _owners = await Team.ListAsync();
+            var accounts = await Accounts.ListAsync(new AccountFilters { Page = 1, PageSize = ListQuery.MaxPageSize });
+            _accounts = accounts.Items;
+            var leads = await Leads.ListAsync(new LeadFilters { Page = 1, PageSize = ListQuery.MaxPageSize });
+            _leads = leads.Items;
+            _defaultCurrency = _currencies.FirstOrDefault(c => c.IsDefault)?.Code ?? Currencies.Default;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private OpportunityFilters BuildFilters(bool forCounts)
+    {
+        var status = _tab switch
+        {
+            "open" => OpportunityStatus.Open,
+            "won" => OpportunityStatus.Won,
+            "lost" => OpportunityStatus.Lost,
+            _ => (OpportunityStatus?)null
+        };
+
+        return new OpportunityFilters
+        {
+            Page = forCounts ? 1 : _page,
+            PageSize = forCounts ? 1 : _pageSize,
+            Sort = _sort,
+            Dir = _dir,
+            Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+            StageId = _stageFilter?.Id,
+            Status = forCounts ? null : status,
+            Priority = _priorityFilter,
+            AccountId = _accountFilter?.Id,
+            LeadSourceId = _sourceFilter?.Id,
+            OwnerId = _ownerFilter?.Id,
+            CloseFromUtc = _closeFrom,
+            CloseToUtc = _closeTo,
+            IncludeCounts = forCounts
+        };
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = _items.Count == 0;
+        _error = null;
+        try
+        {
+            var page = await Opportunities.ListAsync(BuildFilters(forCounts: false));
+            _items = page.Items.ToList();
+            _total = page.TotalCount;
+            _counts = await Opportunities.CountsAsync(BuildFilters(forCounts: true));
+            _loading = false;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _loading = false;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        _page = 1;
+        _filterBusy = true;
+        await LoadAsync();
+        _filterBusy = false;
+        StateHasChanged();
+    }
+
+    private void SetQ(string? value) => _q = value ?? "";
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task SetSortAsync(string key)
+    {
+        _sort = key;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task SetDirAsync(string dir)
+    {
+        _dir = dir;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task SetPageAsync(int page)
+    {
+        _page = page;
+        await LoadAsync();
+    }
+
+    private async Task SetCloseFrom(DateTime? value)
+    {
+        _closeFrom = value;
+        await SearchAsync();
+    }
+
+    private async Task SetCloseTo(DateTime? value)
+    {
+        _closeTo = value;
+        await SearchAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _q = "";
+        _stageFilter = null;
+        _ownerFilter = null;
+        _accountFilter = null;
+        _sourceFilter = null;
+        _priorityFilter = null;
+        _closeFrom = _closeTo = null;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private void OpenCreate()
+    {
+        _editingId = null;
+        _formError = null;
+        _fTitle = "";
+        _fStage = _stages.FirstOrDefault(s => s.IsActive && !s.IsWon && !s.IsLost);
+        _fAccount = null;
+        _fLead = null;
+        _fAmount = 0m;
+        _fCurrency = _defaultCurrency;
+        _fCloseDate = null;
+        _fProbability = 0m;
+        _fPriority = Priority.Medium;
+        _fSource = null;
+        _fOwner = null;
+        _fCompetitors = null;
+        _fDescription = null;
+        _fNextAction = null;
+        _fNextDate = null;
+        _formOpen = true;
+    }
+
+    private async Task OpenEditAsync(OpportunityListItemDto item)
+    {
+        try
+        {
+            var deal = await Opportunities.GetAsync(item.Id);
+            _editingId = deal.Id;
+            _formError = null;
+            _fTitle = deal.Title;
+            _fStage = _stages.FirstOrDefault(s => s.Id == deal.StageId);
+            _fAccount = _accounts.FirstOrDefault(a => a.Id == deal.AccountId);
+            _fLead = _leads.FirstOrDefault(l => l.Id == deal.LeadId);
+            _fAmount = deal.Amount;
+            _fCurrency = deal.CurrencyCode;
+            _fCloseDate = deal.ExpectedCloseDateUtc;
+            _fProbability = deal.Probability;
+            _fPriority = deal.Priority;
+            _fSource = _sources.FirstOrDefault(s => s.Id == deal.LeadSourceId);
+            _fOwner = _owners.FirstOrDefault(m => m.Id == deal.OwnerId);
+            _fCompetitors = deal.Competitors;
+            _fDescription = deal.Description;
+            _fNextAction = deal.NextAction;
+            _fNextDate = deal.NextActionDateUtc;
+            _formOpen = true;
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void CloseForm()
+    {
+        if (_saving) return;
+        _formOpen = false;
+    }
+
+    private async Task SaveFormAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_fTitle))
+        {
+            _formError = "عنوان فرصت الزامی است.";
+            return;
+        }
+        if (_fStage is null)
+        {
+            _formError = "انتخاب مرحلهٔ خطوط فروش الزامی است.";
+            return;
+        }
+
+        _saving = true;
+        _formError = null;
+        var request = new UpdateOpportunityRequest
+        {
+            Title = _fTitle.Trim(),
+            AccountId = _fAccount?.Id,
+            LeadId = _fLead?.Id,
+            StageId = _fStage.Id,
+            OwnerId = _fOwner?.Id,
+            LeadSourceId = _fSource?.Id,
+            Amount = _fAmount,
+            CurrencyCode = _fCurrency,
+            Probability = _fProbability > 0 ? (int)_fProbability : null,
+            ExpectedCloseDateUtc = _fCloseDate,
+            Priority = _fPriority,
+            Description = _fDescription,
+            NextAction = _fNextAction,
+            NextActionDateUtc = _fNextDate,
+            Competitors = _fCompetitors
+        };
+
+        try
+        {
+            if (_editingId is { } id)
+            {
+                await Opportunities.UpdateAsync(id, request);
+                Toasts.Success("فرصت به‌روزرسانی شد.");
+            }
+            else
+            {
+                await Opportunities.CreateAsync(request);
+                Toasts.Success($"فرصت «{request.Title}» ایجاد شد.");
+            }
+
+            _formOpen = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteAsync(OpportunityListItemDto item)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف فرصت",
+            $"""فرصت «{item.Title}» حذف شود؟ این عملیات قابل بازگشت نیست.""", "حذف", "انصراف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await Opportunities.DeleteAsync(item.Id);
+            Toasts.Success("فرصت حذف شد.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenClose(OpportunityListItemDto item, bool won)
+    {
+        var stage = _stages.FirstOrDefault(s => won ? s.IsWon && s.IsActive : s.IsLost && s.IsActive);
+        if (stage is null)
+        {
+            Toasts.Error(won ? "مرحلهٔ فعال «برنده» در تنظیمات خطوط فروش تعریف نشده است."
+                : "مرحلهٔ فعال «باخته» در تنظیمات خطوط فروش تعریف نشده است.");
+            return;
+        }
+
+        _closeTarget = item;
+        _closingWon = won;
+        _lostReason = null;
+        _lostReasonError = null;
+    }
+
+    private void CloseCloseModal()
+    {
+        if (_saving) return;
+        _closeTarget = null;
+    }
+
+    private async Task ConfirmCloseAsync()
+    {
+        if (_closeTarget is not { } item) return;
+        if (CloseStage is not { } stage) return;
+        if (!_closingWon && string.IsNullOrWhiteSpace(_lostReason))
+        {
+            _lostReasonError = "برای بستن به‌عنوان «باخته» دلیل آن الزامی است.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Opportunities.MoveStageAsync(item.Id, new MoveStageRequest
+            {
+                StageId = stage.Id,
+                LostReason = _closingWon ? null : _lostReason?.Trim()
+            });
+            Toasts.Success(_closingWon ? $"«{item.Title}» برنده ثبت شد." : $"«{item.Title}» باخته ثبت شد.");
+            _closeTarget = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _lostReasonError = ex.Message;
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

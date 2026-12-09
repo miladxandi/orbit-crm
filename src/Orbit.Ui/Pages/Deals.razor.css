@@ -1,0 +1,38 @@
+.deal-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-4);
+}
+
+.form-cell-wide {
+    grid-column: 1 / -1;
+}
+
+.filter-select {
+    min-width: 150px;
+}
+
+.filter-date {
+    min-width: 240px;
+}
+
+@media (max-width: 720px) {
+    .deal-form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .filter-select,
+    .filter-date {
+        min-width: 0;
+    }
+
+    /* Basis 150 lets the plain filters break into pairs; a bare flex:1 squeezes seven filters into 40px
+       each. The date field cannot live in a pair — three boxes need the whole row, see orbit-ui.css. */
+    .filter-select {
+        flex: 1 1 150px;
+    }
+
+    .filter-date {
+        flex: 1 1 100%;
+    }
+}

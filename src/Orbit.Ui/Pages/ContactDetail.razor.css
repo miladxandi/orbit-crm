@@ -1,0 +1,15 @@
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-4);
+}
+
+.form-span {
+    grid-column: 1 / -1;
+}
+
+@media (max-width: 832px) {
+    .form-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

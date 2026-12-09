@@ -1,0 +1,41 @@
+@namespace Orbit.Ui.Components
+
+<div class="field">
+    @if (!string.IsNullOrEmpty(Label))
+    {
+        <label class="field-label" for="@FieldId">
+            @Label
+            @if (Required)
+            {
+                <span class="field-required" aria-hidden="true">*</span>
+                <span class="sr-only">الزامی</span>
+            }
+        </label>
+    }
+
+    @ChildContent
+
+    @if (!string.IsNullOrEmpty(Error))
+    {
+        <p class="field-error" role="alert">@Error</p>
+    }
+    else if (!string.IsNullOrEmpty(Hint))
+    {
+        <p class="field-hint">@Hint</p>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    /// <summary>Server-side validation text; when set the control is marked invalid.</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool Required { get; set; }
+
+    [Parameter] public string? FieldId { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

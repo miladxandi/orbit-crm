@@ -1,0 +1,17 @@
+@namespace Orbit.Ui.Layout
+@inject ICurrentUser User
+
+<nav class="orbit-bottomnav" aria-label="ناوبری پایین">
+    @foreach (var item in OrbitNav.Bottom.Where(i => OrbitNav.IsVisible(i, User)))
+    {
+        <a class="@(item.Key == Active ? "active" : "")" href="@item.Href"
+           aria-current="@(item.Key == Active ? "page" : null)">
+            <span class="icon"><Icon Name="@item.Icon" Size="24" /></span>
+            <span>@item.ShortLabel</span>
+        </a>
+    }
+</nav>
+
+@code {
+    [Parameter] public string? Active { get; set; }
+}

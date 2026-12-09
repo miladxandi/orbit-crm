@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="0 0 432 432">
+  <defs>
+    <linearGradient id="orbitPlate" gradientUnits="userSpaceOnUse" x1="-2.209" y1="2.237" x2="434.209" y2="429.763">
+      <stop offset="0" stop-color="#5B4EE6"/>
+      <stop offset="1" stop-color="#221D47"/>
+    </linearGradient>
+  </defs>
+  <rect width="432" height="432" fill="url(#orbitPlate)"/>
+</svg>

@@ -1,0 +1,25 @@
+# Build context is the repository root, but only the sources are compiled.
+**/bin/
+**/obj/
+**/.vs/
+**/*.user
+
+# Published bundles, the 99 MB linux.zip, docs and design material never belong in an image layer.
+builds/
+design/
+docs/
+
+# The API and Web hosts are published on their own; the test project is not a dependency of either.
+tests/
+src/Orbit.Maui/
+
+# Dev-only config: appsettings.Development.json carries the local signing key and an empty root password.
+**/appsettings.Development.json
+.env
+api.log
+web.log
+full-tests.log
+
+# global.json pins SDK 10.0.301 for the MAUI workload band on the dev machine. The container image has no
+# mobile workloads and the sdk:10.0 patch band moves, so honoring the pin would fail the restore here.
+global.json

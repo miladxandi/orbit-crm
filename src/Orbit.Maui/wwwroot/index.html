@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>اوربیت</title>
+    <base href="/" />
+    <link rel="preload" href="_content/Orbit.Ui/fonts/vazirmatn-var.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="_content/Orbit.Ui/css/orbit-ui.css" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="Orbit.Maui.styles.css" />
+    <link rel="stylesheet" href="_content/Orbit.Ui/libs/apexcharts/apexcharts.css" />
+    <link rel="icon" href="data:,">
+
+    <!-- Deliberately not deferred: it sets html[data-theme] before the web view paints anything. -->
+    <script src="_content/Orbit.Ui/js/orbit-theme-boot.js"></script>
+
+    <!--
+      Also deliberately not deferred. Android paints its status bar over the web view and env(safe-area-inset-top)
+      stays 0 there, so the sticky band depends on a number MainActivity measures through Blazor — which cannot run
+      before the first paint. Seed a stock status bar so the very first frame already reserves the band; the
+      measured value replaces it as soon as the circuit is up (orbitUi.setSafeArea). iOS needs no seed: the meta
+      tag's viewport-fit=cover makes env() answer on its own.
+    -->
+    <script>
+        (function () {
+            if (!/Android/i.test(navigator.userAgent)) return;
+            document.documentElement.style.setProperty("--orbit-safe-native-top", "24px");
+        })();
+    </script>
+</head>
+
+<body>
+
+    <div id="app">
+        <div style="display:grid;place-items:center;min-height:100dvh;padding-top:var(--orbit-safe-top);font-family:system-ui;color:var(--muted,#657087)">
+            در حال راه‌اندازی…
+        </div>
+    </div>
+
+    <div id="blazor-error-ui" data-nosnippet>
+        خطایی در ارتباط با سرور رخ داد.
+        <a href="." class="reload">تلاش دوباره</a>
+        <span class="dismiss">✕</span>
+    </div>
+
+    <script src="_framework/blazor.webview.js" autostart="false"></script>
+    <script src="_content/Orbit.Ui/js/orbit-ui.js"></script>
+    <script src="_content/Orbit.Ui/js/orbit-charts.js"></script>
+
+</body>
+
+</html>

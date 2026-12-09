@@ -1,0 +1,569 @@
+@page "/contacts"
+@namespace Orbit.Ui.Pages
+@inject IContactService ContactSvc
+@inject IAccountService AccountSvc
+@inject ITeamService TeamSvc
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+
+<PageTitle>مخاطبان</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">مخاطبان</h1>
+        <p class="orbit-page-sub">
+            @if (_counts is not null)
+            {
+                <text>@OrbitFormat.Number(_counts.All) مخاطب</text>
+            }
+            else if (_loaded)
+            {
+                <text>فهرست افراد و نقش‌های آن‌ها در شرکت‌ها</text>
+            }
+        </p>
+    </div>
+
+    @if (Session.Can(Permissions.ContactsCreate))
+    {
+        <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">مخاطب جدید</Btn>
+    }
+</div>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="مخاطبان بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="ReloadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <Tabs Items="_tabs" Active="@_tab" ActiveChanged="SetTabAsync" />
+
+    <div style="margin-top:var(--sp-4)">
+        <FilterBar Q="@_q" QChanged="SetQ" Placeholder="جستجوی نام، ایمیل یا شماره…" Busy="_busy"
+                   OnSearch="ReloadAsync" OnClear="ReloadAsync">
+            <Fields>
+                <SelectField TValue="TeamMemberDto" Items="_team" TextField="@(m => m.DisplayName)"
+                             KeyField="@(m => m.Id.ToString())" Value="@_owner" ValueChanged="SetOwnerAsync"
+                             Placeholder="همه مسئول‌ها" />
+                <SelectField TValue="AccountListItemDto" Items="_accounts" TextField="@(a => a.Name)"
+                             KeyField="@(a => a.Id.ToString())" Value="@_account" ValueChanged="SetAccountAsync"
+                             Placeholder="همه شرکت‌ها" />
+                <SelectField TValue="RelationshipType" Items="_relTypes"
+                             TextField="@(t => OrbitLabels.RelationshipTypeLabel(t))"
+                             KeyField="@(t => ((int)t).ToString())" Value="@_relType.GetValueOrDefault()"
+                             ValueChanged="SetRelTypeAsync" Placeholder="همه نقش‌ها" />
+            </Fields>
+        </FilterBar>
+    </div>
+
+    <div class="card" style="margin-top:var(--sp-4)">
+        <DataGrid Items="_items" Columns="_columns" Loading="@(!_loaded)"
+                  Sort="@_sort" SortChanged="SetSortAsync" Dir="@_dir" DirChanged="SetDirAsync"
+                  Page="@_page" PageChanged="SetPageAsync" PageSize="_pageSize" TotalCount="_total"
+                  RowHref="@(c => $"/contacts/{c.Id}")"
+                  EmptyTitle="@(HasFilters ? "مخاطبی با این فیلترها نیست" : "هنوز مخاطبی ثبت نشده")"
+                  EmptyBody="@(HasFilters ? "فیلترها را پاک کنید یا عبارت دیگری را بیازمایید." : "با دکمهٔ «مخاطب جدید» اولین فرد را اضافه کنید.")">
+            <EmptyActions>
+                @if (!HasFilters && Session.Can(Permissions.ContactsCreate))
+                {
+                    <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">مخاطب جدید</Btn>
+                }
+                else if (HasFilters)
+                {
+                    <Btn Variant="outline" OnClick="ClearFilters">پاک کردن فیلترها</Btn>
+                }
+            </EmptyActions>
+        </DataGrid>
+    </div>
+}
+
+<Modal IsOpen="@(_formOpen)" Title="@(_editingId is null ? "مخاطب جدید" : "ویرایش مخاطب")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseForm">
+    <ChildContent>
+        <div class="form-grid">
+            <TextField Label="نام" Value="@_form.FirstName" ValueChanged="@(v => _form.FirstName = v ?? "")"
+                       Required="true" Placeholder="مثلاً مریم" />
+            <TextField Label="نام خانوادگی" Value="@_form.LastName" ValueChanged="@(v => _form.LastName = v ?? "")"
+                       Required="true" Placeholder="مثلاً رضایی" />
+            <TextField Label="عنوان شغلی" Value="@_form.JobTitle" ValueChanged="@(v => _form.JobTitle = v)"
+                       Placeholder="مثلاً مدیر بازرگانی" />
+            <TextField Label="ایمیل" HtmlType="email" Value="@_form.Email" ValueChanged="@(v => _form.Email = v)"
+                       Placeholder="نشانی ایمیل" />
+            <TextField Label="موبایل" HtmlType="tel" Value="@_form.Mobile" ValueChanged="@(v => _form.Mobile = v)"
+                       Placeholder="۰۹۱۲…" />
+            <TextField Label="تلفن" HtmlType="tel" Value="@_form.Phone" ValueChanged="@(v => _form.Phone = v)"
+                       Placeholder="شماره ثابت" />
+            <TextField Label="شهر" Value="@_form.City" ValueChanged="@(v => _form.City = v)" />
+            <TextField Label="کانال ترجیحی" Value="@_form.PreferredChannel"
+                       ValueChanged="@(v => _form.PreferredChannel = v)" Placeholder="تماس، ایمیل، پیامک…" />
+            <SelectField TValue="TeamMemberDto" Items="_team" TextField="@(m => m.DisplayName)"
+                         KeyField="@(m => m.Id.ToString())" Value="@_ownerForm" ValueChanged="SetOwnerForm"
+                         Placeholder="مسئول پلتفرم…" />
+            @if (_editingId is null)
+            {
+                <SelectField TValue="AccountListItemDto" Items="_accounts" TextField="@(a => a.Name)"
+                             KeyField="@(a => a.Id.ToString())" Value="@_accountForm" ValueChanged="SetAccountForm"
+                             Placeholder="لینک به شرکت (اختیاری)" />
+            }
+            <SelectField TValue="RelationshipType" Items="_relTypes"
+                         TextField="@(t => OrbitLabels.RelationshipTypeLabel(t))"
+                         KeyField="@(t => ((int)t).ToString())" Value="@_relTypeForm" ValueChanged="SetRelTypeForm" />
+            <div class="form-span">
+                <TextAreaField Label="یادداشت" Value="@_form.Notes" ValueChanged="@(v => _form.Notes = v)"
+                               Rows="3" MaxLength="2000" />
+            </div>
+        </div>
+
+        @if (_dupWarning)
+        {
+            <div class="alert alert--warning" role="alert">
+                <div class="row-between">
+                    <span class="strong">ممکن است این مخاطب قبلاً ثبت شده باشد:</span>
+                </div>
+                <div class="chip-row" style="margin-top:var(--sp-2)">
+                    @foreach (var hit in _similar)
+                    {
+                        <a class="link" href="/contacts/@hit.Id" target="_blank">@hit.FullName</a>
+                        <span class="muted tiny">@hit.Email</span>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (!string.IsNullOrEmpty(_formError))
+        {
+            <div class="alert alert--danger" role="alert">@_formError</div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <span class="tiny muted">با ثبت، مخاطب در فهرست و خط زمانی ثبت می‌شود.</span>
+            <div class="row">
+                <Btn Variant="ghost" OnClick="CloseForm" Disabled="@_saving">انصراف</Btn>
+                <Btn Variant="primary" Busy="@_saving" OnClick="SaveAsync">
+                    @(_editingId is null ? "ثبت مخاطب" : "ذخیره تغییرات")
+                </Btn>
+            </div>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    private static readonly RelationshipType[] _relTypes =
+    [
+        RelationshipType.PrimaryContact,
+        RelationshipType.DecisionMaker,
+        RelationshipType.TechnicalEvaluator,
+        RelationshipType.Procurement,
+        RelationshipType.Influencer,
+        RelationshipType.Champion,
+        RelationshipType.User,
+        RelationshipType.Other
+    ];
+
+    private Tabs.TabItem[] _tabs = [new("all", "همه")];
+    private IReadOnlyList<GridColumn<ContactListItemDto>> _columns = [];
+
+    private List<ContactListItemDto> _items = [];
+    private List<TeamMemberDto> _team = [];
+    private List<AccountListItemDto> _accounts = [];
+    private ContactTabCounts? _counts;
+
+    private string? _q;
+    private TeamMemberDto? _owner;
+    private AccountListItemDto? _account;
+    private RelationshipType? _relType;
+    private string _tab = "all";
+    private string _sort = "name";
+    private string _dir = "asc";
+    private int _page = 1;
+    private int _pageSize = 25;
+    private int _total;
+
+    private bool _loaded;
+    private bool _busy;
+    private string? _error;
+
+    private bool _formOpen;
+    private bool _saving;
+    private bool _dupWarning;
+    private bool _dupAcknowledged;
+    private string? _formError;
+    private Guid? _editingId;
+    private List<ContactListItemDto> _similar = [];
+    private CreateContactRequest _form = new();
+    private TeamMemberDto? _ownerForm;
+    private AccountListItemDto? _accountForm;
+    private RelationshipType _relTypeForm = RelationshipType.PrimaryContact;
+
+    private bool HasFilters =>
+        !string.IsNullOrWhiteSpace(_q) || _owner is not null || _account is not null || _relType is not null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        BuildColumns();
+        await LoadLookupsAsync();
+        await ReloadAsync();
+    }
+
+    private async Task LoadLookupsAsync()
+    {
+        try
+        {
+            if (Session.Can(Permissions.TeamManage) || Session.Can(Permissions.ContactsView))
+            {
+                _team = (await TeamSvc.ListAsync()).ToList();
+            }
+
+            var accounts = await AccountSvc.ListAsync(new AccountFilters { PageSize = 200 });
+            _accounts = accounts.Items.ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_error is null || _loaded) _error = null;
+        _busy = true;
+        try
+        {
+            var filters = BuildFilters();
+            var page = await ContactSvc.ListAsync(filters);
+            _items = page.Items.ToList();
+            _total = page.TotalCount;
+            _counts = await ContactSvc.CountsAsync(BaseFilters());
+            _tabs =
+            [
+                new("all", "همه", _counts.All),
+                new("key", "مخاطبان کلیدی", _counts.KeyContacts),
+                new("recent", "اخیراً افزوده", _counts.RecentlyAdded)
+            ];
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+            _loaded = true;
+        }
+    }
+
+    private ContactFilters BuildFilters()
+    {
+        var f = BaseFilters();
+        f.Page = _page;
+        f.PageSize = _pageSize;
+        f.Sort = _sort;
+        f.Dir = _dir;
+        switch (_tab)
+        {
+            case "key":
+                f.OnlyKeyContacts = true;
+                break;
+            case "recent":
+                f.RecentlyAdded = true;
+                break;
+        }
+
+        return f;
+    }
+
+    private ContactFilters BaseFilters() => new()
+    {
+        Q = _q,
+        OwnerId = _owner?.Id,
+        AccountId = _account?.Id,
+        RelationshipType = _relType,
+        IncludeCounts = true
+    };
+
+    private void BuildColumns()
+    {
+        _columns =
+        [
+            GridColumn<ContactListItemDto>.Templated(
+                "مخاطب", "name",
+                c => @<div class="row">
+                    <Avatar Name="@c.FullName" Small="true" />
+                    <div class="col">
+                        <span class="strong truncate">@c.FullName</span>
+                        <span class="tiny muted truncate">@CompanyHint(c)</span>
+                    </div>
+                </div>,
+                c => c.FullName, primary: true),
+            GridColumn<ContactListItemDto>.Templated(
+                "شرکت‌ها", null,
+                c => @<div class="row">
+                    @if (c.CompanyCount > 0)
+                    {
+                        <Badge Tone="Tone.Neutral" Label="@OrbitFormat.Number(c.CompanyCount)" />
+                        <span class="tiny muted truncate">@(c.CompanyLabel ?? "—")</span>
+                    }
+                    else
+                    {
+                        <span class="muted">بدون شرکت</span>
+                    }
+                </div>,
+                c => c.CompanyLabel),
+            GridColumn<ContactListItemDto>.Plain("ایمیل", "email", c => c.Email, hideOnMobile: true),
+            GridColumn<ContactListItemDto>.Plain("موبایل", null, c => OrbitFormat.Phone(c.Mobile), hideOnMobile: true),
+            GridColumn<ContactListItemDto>.Templated(
+                "نقش اصلی", null,
+                c => @<StatusBadge Value="@c.PrimaryRelationship" />,
+                c => c.PrimaryRelationship is { } r ? OrbitLabels.RelationshipTypeLabel(r) : null,
+                hideOnMobile: true),
+            GridColumn<ContactListItemDto>.Templated(
+                "ثبت", "created",
+                c => @<DateText Utc="@c.CreatedAtUtc" Relative="true" />,
+                c => OrbitFormat.JalaliDate(c.CreatedAtUtc, Session.TimeZoneId), hideOnMobile: true),
+            GridColumn<ContactListItemDto>.Templated(
+                "", null,
+                c => @<div class="row">
+                    @if (Session.Can(Permissions.ContactsEdit))
+                    {
+                        <Btn Size="sm" Variant="ghost" Icon="edit" OnClick="() => OpenEditAsync(c)">ویرایش</Btn>
+                    }
+                    @if (Session.Can(Permissions.ContactsDelete))
+                    {
+                        <Btn Size="sm" Variant="ghost" Icon="trash" OnClick="() => DeleteAsync(c)">حذف</Btn>
+                    }
+                </div>,
+                align: "end")
+        ];
+    }
+
+    private static string CompanyHint(ContactListItemDto c) =>
+        c.CompanyLabel ?? (c.PrimaryRelationship is { } r ? OrbitLabels.RelationshipTypeLabel(r) : "بدون نقش");
+
+    private async Task SetQ(string? value)
+    {
+        _q = value;
+        _page = 1;
+        await ReloadAsync();
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        _page = 1;
+        await ReloadAsync();
+    }
+
+    private async Task SetOwnerAsync(TeamMemberDto? value)
+    {
+        _owner = value;
+        _page = 1;
+        await ReloadAsync();
+    }
+
+    private async Task SetAccountAsync(AccountListItemDto? value)
+    {
+        _account = value;
+        _page = 1;
+        await ReloadAsync();
+    }
+
+    private async Task SetRelTypeAsync(RelationshipType value)
+    {
+        _relType = value == default ? null : value;
+        _page = 1;
+        await ReloadAsync();
+    }
+
+    private async Task SetSortAsync(string key)
+    {
+        _sort = key;
+        await ReloadAsync();
+    }
+
+    private async Task SetDirAsync(string dir)
+    {
+        _dir = dir;
+        await ReloadAsync();
+    }
+
+    private async Task SetPageAsync(int page)
+    {
+        _page = page;
+        await ReloadAsync();
+    }
+
+    private async Task ClearFilters()
+    {
+        _q = null;
+        _owner = null;
+        _account = null;
+        _relType = null;
+        _tab = "all";
+        _page = 1;
+        await ReloadAsync();
+    }
+
+    private void OpenCreate()
+    {
+        _editingId = null;
+        _form = new CreateContactRequest();
+        _ownerForm = _team.FirstOrDefault(m => m.Id == Session.User?.Id);
+        _accountForm = null;
+        _relTypeForm = RelationshipType.PrimaryContact;
+        ResetDup();
+        _formError = null;
+        _formOpen = true;
+    }
+
+    private async Task OpenEditAsync(ContactListItemDto c)
+    {
+        try
+        {
+            var full = await ContactSvc.GetAsync(c.Id);
+            _editingId = full.Id;
+            _form = new CreateContactRequest
+            {
+                FirstName = full.FirstName,
+                LastName = full.LastName,
+                Email = full.Email,
+                Phone = full.Phone,
+                Mobile = full.Mobile,
+                City = full.City,
+                PreferredChannel = full.PreferredChannel,
+                TimeZoneId = full.TimeZoneId,
+                OwnerId = full.OwnerId,
+                LeadSourceId = full.LeadSourceId,
+                Notes = full.Notes
+            };
+            _ownerForm = _team.FirstOrDefault(m => m.Id == full.OwnerId);
+            _accountForm = null;
+            _relTypeForm = full.Companies.FirstOrDefault()?.RelationshipType ?? RelationshipType.PrimaryContact;
+            ResetDup();
+            _formError = null;
+            _formOpen = true;
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void CloseForm()
+    {
+        if (_saving) return;
+        _formOpen = false;
+    }
+
+    private void ResetDup()
+    {
+        _dupWarning = false;
+        _dupAcknowledged = false;
+        _similar = [];
+    }
+
+    private void SetOwnerForm(TeamMemberDto? value) => _ownerForm = value;
+    private void SetAccountForm(AccountListItemDto? value) => _accountForm = value;
+    private void SetRelTypeForm(RelationshipType value) => _relTypeForm = value;
+
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_form.FirstName) || string.IsNullOrWhiteSpace(_form.LastName))
+        {
+            _formError = "نام و نام خانوادگی الزامی است.";
+            return;
+        }
+
+        _formError = null;
+
+        if (_editingId is null && !_dupAcknowledged)
+        {
+            try
+            {
+                _similar = (await ContactSvc.FindSimilarAsync(_form.Email, $"{_form.FirstName} {_form.LastName}"))
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                _similar = [];
+                _formError = ex.Message;
+                return;
+            }
+
+            if (_similar.Count > 0)
+            {
+                _dupWarning = true;
+                _dupAcknowledged = true;
+                return;
+            }
+        }
+
+        _form.OwnerId = _ownerForm?.Id;
+        _form.RelationshipType = _relTypeForm;
+        _saving = true;
+        try
+        {
+            if (_editingId is { } id)
+            {
+                await ContactSvc.UpdateAsync(id, new UpdateContactRequest
+                {
+                    FirstName = _form.FirstName,
+                    LastName = _form.LastName,
+                    Email = _form.Email,
+                    Phone = _form.Phone,
+                    Mobile = _form.Mobile,
+                    City = _form.City,
+                    PreferredChannel = _form.PreferredChannel,
+                    TimeZoneId = _form.TimeZoneId,
+                    OwnerId = _form.OwnerId,
+                    LeadSourceId = _form.LeadSourceId,
+                    Notes = _form.Notes
+                });
+                Toasts.Success("تغییرات ذخیره شد.");
+            }
+            else
+            {
+                _form.AccountId = _accountForm?.Id;
+                var created = await ContactSvc.CreateAsync(_form);
+                Toasts.Success($"«{created.FullName}» افزوده شد.");
+            }
+
+            _formOpen = false;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteAsync(ContactListItemDto c)
+    {
+        var ok = await Confirm.ConfirmAsync(
+            "حذف مخاطب",
+            $"""با حذف «{c.FullName}» همهٔ ارتباط‌های او نیز بسته می‌شود. این عمل قابل بازگشت نیست.""",
+            okText: "حذف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await ContactSvc.DeleteAsync(c.Id);
+            Toasts.Info($"«{c.FullName}» حذف شد.");
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+}

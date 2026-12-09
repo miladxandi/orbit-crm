@@ -1,0 +1,31 @@
+@namespace Orbit.Ui.Components
+
+<span class="@($"avatar {(Large ? "avatar-lg" : "")} {(Small ? "avatar-sm" : "")}")"
+      style="@($"background:{Bg};color:{Fg}")" title="@Title" aria-hidden="true">
+    @Initials
+</span>
+
+@code {
+    [Parameter] public string? Name { get; set; }
+
+    /// <summary>Brand colour from the record (user avatar colour) — never random per render.</summary>
+    [Parameter] public string? Color { get; set; }
+
+    [Parameter] public string? Title { get; set; }
+
+    [Parameter] public bool Large { get; set; }
+
+    [Parameter] public bool Small { get; set; }
+
+    private string Initials => OrbitFormat.Initials(Name ?? "");
+
+    private string Bg => string.IsNullOrEmpty(Color) ? "var(--brand-pale)" : Color;
+
+    /// <summary>
+    /// A coloured background is the same colour in both palettes, so the initials are measured against it
+    /// and get whichever of white and the dark ink reads better. Pale record colours hide a white label.
+    /// </summary>
+    private string Fg => string.IsNullOrEmpty(Color)
+        ? "var(--brand)"
+        : OrbitColor.NeedsDarkLabel(Color) ? OrbitColor.DarkInk : "#ffffff";
+}

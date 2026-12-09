@@ -1,0 +1,614 @@
+# =====================================================================
+#  Orbit CRM — iOS Ad-Hoc Build (نصب مستقیم روی آیفون، بدون اپ‌استور)
+# ---------------------------------------------------------------------
+#  - خروجی: فایل IPA با امضای Ad-Hoc + بسته‌ی OTA (manifest.plist + صفحه‌ی نصب)
+#  - هویت برنامه در همه‌جا ir.admetrix.orbit است؛ همان چیزی که در بسته‌ی اندروید
+#    (package) و در Platforms/iOS/{Info.plist,Entitlements.plist} نوشته شده.
+#    مرحله‌ی «Verify the built bundle» همین را از داخل خودِ .ipa می‌خواند و
+#    اگر با p apk اندروید فرق داشت، بیلد را رد می‌کند.
+#  - نسخه از ApplicationDisplayVersion (نسخهٔ نمایشی) و ApplicationVersion (شمارهٔ بیلد)
+#    داخل src/Orbit.Maui/Orbit.Maui.csproj خوانده می‌شود؛ همان دو عددی که زنجیره‌ی
+#    انتشار ویندوز/اندروید (builds/chain-drawer-fix.ps1) عوض می‌کنند. پس
+#    Orbit-iOS-1.0-13-AdHoc.ipa و apk اندروید 1.0-13 همیشه هم‌شماره‌اند.
+#  - AOT خاموش: بیلد چند دقیقه طول می‌کشد (دقیقاً مثل بلاک Release|net10.0-ios در csproj).
+#  - روی تگ‌های v* و به‌صورت دستی (workflow_dispatch) اجرا می‌شود.
+#  - Secret های لازم (Settings → Secrets and variables → Actions → New repository secret):
+#      IOS_CERTIFICATE_BASE64            -> پ.۱۲ گواهی Apple Distribution (base64)
+#      IOS_CERTIFICATE_PASSWORD          -> رمز همان پ.۱۲ (رمز خام، نه base64)
+#      IOS_PROVISIONING_PROFILE_BASE64   -> پروفایل Ad-Hoc برای ir.admetrix.orbit (base64)
+#  - پیش‌نیاز سمت اپل: App ID با پرفیکس تیم 8JWK38Z6S3 برای ir.admetrix.orbit،
+#    گواهی Apple Distribution، و پروفایل Ad-Hoc که UDID آیفون مقصد داخلش ثبت شده باشد.
+#  - برای نسخه‌ی اپ‌استور: RunAOTCompilation/PublishAot را true و MtouchLink را SdkOnly
+#    کنید و پروفایل App Store بگذارید (تِریمینگ SdkOnly قبل از یک اجرای واقعی روی
+#    دستگاه تأیید نشده است: BlazorWebView و System.Text.Json این پروژه با reflection کار می‌کنند).
+# =====================================================================
+
+name: iOS Ad-Hoc Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'ساخت GitHub Release برای این بیلد؟'
+        type: boolean
+        default: false
+      workload_version:
+        description: 'پِین‌کردنِ نسخه‌ی workload set (خالی = خودکار بر اساس Xcode رانر). مثال: 10.0.401'
+        type: string
+        default: ''
+      ota_base_url:
+        description: 'آدرس پایه‌ی HTTPS پوشه‌ی OTA روی سرور خودی (خالی = مقدار پیش‌فرضِ env.OTA_BASE_URL)'
+        type: string
+        default: ''
+      display_version:
+        description: 'نسخهٔ نمایشی (خالی = ApplicationDisplayVersion داخل csproj). مثال: 1.0'
+        type: string
+        default: ''
+      build_number:
+        description: 'شمارهٔ بیلد (خالی = ApplicationVersion داخل csproj). مثال: 13'
+        type: string
+        default: ''
+
+permissions:
+  contents: write   # برای ساخت گیتهاب ریلیز و پیوستِ فایل لازم است؛ توکن پیش‌فرض بدون این، خطای ۴۰۳ می‌دهد.
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  # پوشه‌ای که روی سرور خودی سرو می‌شود؛ باید HTTPS با گواهی معتبر باشد
+  # (iOS برای itms-services HTTP یا گواهی self-signed را نمی‌پذیرد).
+  OTA_BASE_URL: 'https://orbit.admetrix.ir/ios'
+  CSPROJ: 'src/Orbit.Maui/Orbit.Maui.csproj'
+  # هویت برنامه: همان package نسخه‌ی اندروید.
+  BUNDLE_ID: 'ir.admetrix.orbit'
+  TEAM_ID: '8JWK38Z6S3'
+  # نامِ ثابتِ فایل IPA داخل بسته‌ی OTA؛ برای هر بیلد فقط bundle-version عوض می‌شود
+  # تا لینک‌هایی که برای مشتری فرستاده‌اید نشکنند.
+  OTA_IPA: 'Orbit.ipa'
+
+jobs:
+  build-ios:
+    name: Build & Sign IPA
+    runs-on: macos-26          # این ایمیج فقط Xcode 26.0.1 تا 26.6 را دارد (Xcode 27 هنوز فقط preview است)
+    timeout-minutes: 60        # بدون AOT بیلد معمولاً زیر ۲۰ دقیقه است
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # ---------- ابزارها ----------
+      # جدیدترین ایکس‌کدهِ «واقعی» (نه لینک‌های نمادینِ نام مستعار) را انتخاب می‌کنیم.
+      # بعد از انتخاب، اگر لینک‌های نمادینِ SDK مک‌اوس روی ایمیج خراب بودند خودشان را ترمیم می‌کنیم؛
+      # خطای معروف "MacOSX.sdk cannot be located" در ایمیج‌های جدید از همین‌جا می‌آید.
+      - name: Select newest available Xcode & repair SDK symlinks
+        id: xcode
+        run: |
+          XCODE_APP=""
+          for app in $(ls -d /Applications/Xcode_*.app | sort -rV); do
+            if [ -L "$app" ]; then
+              continue   # ردکردن نام‌های مستعار؛ فقط خودِ اپلیکیشن اصلی معتبر است.
+            fi
+            XCODE_APP="$app"
+            break
+          done
+          if [ -z "$XCODE_APP" ]; then
+            echo "::error::هیچ نسخه‌ی واقعی از ایکس‌کد در /Applications پیدا نشد!"
+            exit 1
+          fi
+          echo "Selected: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+
+          # نسخه‌ی واقعی را بیرون بکشید؛ مرحله‌ی workload بر همین تصمیم می‌گیرد.
+          XC_VER=$(xcodebuild -version | awk 'NR==1{print $2}')
+          echo "version=$XC_VER" >> "$GITHUB_OUTPUT"
+          echo "Selected Xcode version: $XC_VER"
+
+          # --- ترمیم SDK میزبان (رفعِ خطای MacOSX.sdk cannot be located) ---
+          SDK_DIR="$XCODE_APP/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs"
+          if [ ! -e "$SDK_DIR/MacOSX.sdk" ]; then
+            REAL_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+            if [ -z "$REAL_SDK" ] && [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk ]; then
+              REAL_SDK="/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
+            fi
+            if [ -n "$REAL_SDK" ]; then
+              echo "MacOSX.sdk پیدا نشد؛ لینک نمادین به $REAL_SDK ساخته می‌شود."
+              sudo mkdir -p "$SDK_DIR"
+              sudo ln -s "$REAL_SDK" "$SDK_DIR/MacOSX.sdk"
+            else
+              echo "::warning::هیچ منبعی برای ساختِ لینکِ نمادینِ مک‌اس‌دی‌کی مک‌اوس پیدا نشد."
+            fi
+          fi
+          echo "Host SDK: $(xcrun --sdk macosx --show-sdk-path)"
+          echo "actool:   $(xcrun -f actool)"
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          # نسخه‌ی دقیق و پین‌شده: workload set های .NET for iOS برای Xcode 26.6/27.0
+          # روی باند 10.0.4xx منتشر شده‌اند؛ با '10.0.x' یک باند جدیدتر (مثلاً 10.0.5xx)
+          # خودش workload newest را می‌کشد و دوباره به خطای «requires Xcode 27» می‌خوریم.
+          dotnet-version: '10.0.401'
+
+      # global.json مخزن روی باند 3xx پین شده تا ماشین توسعه‌ی ویندوزی (که فقط همان بندها
+      # sdk-manifests دارد) برای اندروید/ویندوز نشکنَد؛ با rollForward: latestPatch روی
+      # رانرِ مک هیچ SDK ده‌دازاری پیدا نمی‌شود و همه‌چیز با «A compatible .NET SDK was not
+      # found» می‌میرد. این مرحله فقط در فضای کاریِ همین رانر global.json را بازنویسی می‌کند؛
+      # فایلِ داخل مخزن دست‌نخورده است و بیلدهای ویندوز/اندروید همان پین را نگه می‌دارند.
+      - name: Pin the runner SDK (runner-local, repository global.json untouched)
+        run: |
+          cat > global.json <<'JSON'
+          {
+            "sdk": {
+              "version": "10.0.401",
+              "rollForward": "disable"
+            }
+          }
+          JSON
+          echo "runner global.json: $(tr -d '\n' < global.json)"
+          echo "sdk: $(dotnet --version)"
+
+      - name: Show toolchain versions
+        run: |
+          dotnet --list-sdks | sed 's/^/installed sdk: /'
+          dotnet workload --info || true
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-ios-${{ hashFiles('src/Orbit.Maui/Orbit.Maui.csproj', 'Directory.Build.props') }}
+          restore-keys: |
+            nuget-ios-
+
+      # ---------- workload ----------
+      # چرا پین می‌شود: هر نسخه‌ی .NET for iOS «دقیقاً» یک نسخه‌ی Xcode می‌خواهد و
+      # «dotnet workload install maui-ios» بدون نسخه، newest را نصب می‌کند. newest می‌تواند
+      # Microsoft.iOS 27.0.x شود که Xcode 27.0 می‌خواهد، ولی رانر macos-26 فقط تا 26.6 دارد ⇒
+      # خطای “This version of .NET for iOS (27.0.10722) requires Xcode 27.0”.
+      # جدول از https://github.com/dotnet/macios/releases :
+      #   workload set 10.0.401   -> Microsoft.iOS 26.5.10318  (needs Xcode 26.6)
+      #   workload set 10.0.401.1 -> Microsoft.iOS 27.0.10722  (needs Xcode 27.0)
+      - name: Install MAUI iOS workload (matched to the runner's Xcode)
+        env:
+          XCODE_VERSION: ${{ steps.xcode.outputs.version }}
+          WORKLOAD_OVERRIDE: ${{ inputs.workload_version }}
+        run: |
+          WV="$WORKLOAD_OVERRIDE"
+          if [ -z "$WV" ]; then
+            case "$XCODE_VERSION" in
+              26.6|26.7|26.8|26.9) WV="10.0.401" ;;
+              27.*)                WV="10.0.401.1" ;;
+            esac
+          fi
+          if [ -z "$WV" ]; then
+            echo "::error::هیچ workload set شناخته‌شده‌ای برای Xcode $XCODE_VERSION نداریم. نسخه‌های موجود روی رانر:"
+            ls -d /Applications/Xcode_*.app
+            echo "::error::یا از فیلد «workload_version» در اجرای دستی استفاده کنید، یا جدول را با https://github.com/dotnet/macios/releases به‌روز کنید."
+            exit 1
+          fi
+          echo "Xcode $XCODE_VERSION  ->  workload set $WV"
+          dotnet workload install maui-ios --version "$WV"
+          dotnet workload --info
+
+      # ---------- پیش‌اعتبارسنجیِ Secret ها ----------
+      # چرا لازم است: ${{ secrets.X }} اگر آن Secret ثبت نشده باشد (اشتباهِ نام، ثبت در تبِ
+      # Variables به‌جای Secrets، یا ریپوی دیگر) بی‌صدا به رشته‌ی خالی تبدیل می‌شود؛ نتیجه
+      # خطای گیج‌کننده‌ی «base64: error decoding base64 input stream» است که هیچ اشاره‌ای به
+      # Secret نمی‌کند.
+      - name: Verify signing secrets exist
+        env:
+          CERT: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          PROF: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          PASS: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+        run: |
+          fail=0
+          if [ -z "$CERT" ]; then
+            echo "::error::Secret «IOS_CERTIFICATE_BASE64» خالی است یا در این ریپو وجود ندارد."; fail=1
+          else
+            echo "IOS_CERTIFICATE_BASE64 length=${#CERT}"
+          fi
+          if [ -z "$PROF" ]; then
+            echo "::error::Secret «IOS_PROVISIONING_PROFILE_BASE64» خالی است یا در این ریپو وجود ندارد."; fail=1
+          else
+            echo "IOS_PROVISIONING_PROFILE_BASE64 length=${#PROF}"
+          fi
+          if [ -z "$PASS" ]; then
+            echo "::error::Secret «IOS_CERTIFICATE_PASSWORD» خالی است یا در این ریپو وجود ندارد."; fail=1
+          else
+            echo "IOS_CERTIFICATE_PASSWORD length=${#PASS} (این باید رمزِ خام باشد، نه base64)"
+          fi
+          case "$CERT$PROF" in
+            *-----*)
+              echo "::warning::مقدارِ یکی از Secret ها هدرِ PEM دارد (-----BEGIN ... -----). این workflow خودش حذفش می‌کند، ولی بهتر است مقدارِ تمیز را ذخیره کنید." ;;
+          esac
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::Secret ها باید در همین ریپو ثبت شوند: Settings → Secrets and variables → Actions → New repository secret (NOT the «Variables» tab)."
+            exit 1
+          fi
+
+      # ---------- امضا (Signing) ----------
+      - name: Import distribution certificate
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+        run: |
+          CERT_PATH="$RUNNER_TEMP/orbit_dist.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/orbit-signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+
+          # نرمال‌سازی: خطوط BEGIN/END و هر کاراکتر سفید (از جمله \r ویندوزی) را پاک می‌کند
+          # تا خروجیِ certutil -encode یا Paste دستی هم کار کند.
+          CERT_B64=$(printf '%s' "$IOS_CERTIFICATE_BASE64" | tr -d '[:space:]' \
+            | sed -e 's/-----BEGIN[^-]*-----//g' -e 's/-----END[^-]*-----//g')
+
+          if ! printf '%s' "$CERT_B64" | base64 --decode > "$CERT_PATH" 2>/dev/null; then
+            echo "::error::مقدار IOS_CERTIFICATE_BASE64 با base64 --decode باز نشد: یا Secret خالی/بدل نام است، یا کاراکتر غیرمجاز دارد."
+            exit 1
+          fi
+          CERT_SIZE=$(wc -c < "$CERT_PATH" | tr -d ' ')
+          echo "decoded p12 bytes: $CERT_SIZE"
+          if [ "$CERT_SIZE" -lt 500 ]; then
+            echo "::error::پ.۱۲ رمزگشا شده فقط $CERT_SIZE بایت است — احتمالاً Secret اشتباهی را Paste کرده‌اید."
+            exit 1
+          fi
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security import "$CERT_PATH" \
+            -P "$IOS_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" || {
+            echo "::error::security import شکست خورد. دو علتِ محتمل: ۱) IOS_CERTIFICATE_PASSWORD غلط است. ۲) فایل پ.۱۲ کلید خصوصی ندارد (از تب Certificates اکسپورت شده نه از My Certificates)."
+            exit 1
+          }
+
+          security set-key-partition-list -S apple-tool:,apple: \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          rm -f "$CERT_PATH"
+
+          # --- cross-check با هویتِ امضای داخل csproj ---
+          # mtouch هویت امضا را با «نام» پیدا می‌کند. اگر پ.۱۲ از نوع
+          # "iPhone Distribution: ..." باشد ولی csproj "Apple Distribution: ..." بخواهد
+          # (یا برعکس)، بیلد با خطای "No valid signing identity" شکست می‌خورد.
+          # توجه: در این مخزن مقدارِ خام در <AppleOrbitDistributionIdentity> نوشته شده و
+          # <CodesignKey> فقط به آن ارجاع می‌دهد، پس grep باید همین اولی را بخواند.
+          echo "هویت‌های کدساین در کی‌چین:"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+          CS_KEY=$(grep -o '<AppleOrbitDistributionIdentity[^>]*>[^<]*' "$CSPROJ" | sed 's/^[^>]*>//' | head -n 1 || true)
+          echo "AppleOrbitDistributionIdentity در csproj: [$CS_KEY]"
+          if [ -z "$CS_KEY" ]; then
+            echo "::error::بلوک <AppleOrbitDistributionIdentity> در $CSPROJ پیدا نشد؛ الگوی grep را به‌روز کنید."
+            exit 1
+          fi
+          if ! printf '%s\n' "$CS_KEY" | grep -qF "$TEAM_ID"; then
+            echo "::warning::هویتِ داخل csproj پرفیکس تیم $TEAM_ID را ندارد؛ Entitlements.plist بدون آن تیم امضا نمی‌شود."
+          fi
+          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -Fq "$CS_KEY"; then
+            echo "::error::نام CodesignKey داخل csproj با هویتِ پ.۱۲ مطابقت ندارد؛ یا csproj را اصلاح کنید یا پ.۱۲ را عوض کنید."
+            exit 1
+          fi
+
+      - name: Install provisioning profile
+        id: profile
+        env:
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILE_DIR"
+          PROFILE_PATH="$PROFILE_DIR/Orbit-AdHoc.mobileprovision"
+          PROFILE_B64=$(printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' \
+            | sed -e 's/-----BEGIN[^-]*-----//g' -e 's/-----END[^-]*-----//g')
+          if ! printf '%s' "$PROFILE_B64" | base64 --decode > "$PROFILE_PATH" 2>/dev/null; then
+            echo "::error::مقدار IOS_PROVISIONING_PROFILE_BASE64 با base64 --decode باز نشد (Secret خالی/بدل نام، یا کاراکتر غیرمجاز)."
+            exit 1
+          fi
+
+          PLIST_INFO=$(security cms -D -i "$PROFILE_PATH" 2>/dev/null || true)
+          if [ -z "$PLIST_INFO" ]; then
+            echo "::error::پروفایل پروویژن قابل خواندن نیست (Secret خالی یا base64 غلط)."
+            exit 1
+          fi
+          echo "$PLIST_INFO" > "$RUNNER_TEMP/profile.plist"
+
+          NAME=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '?')
+          UUID=$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '')
+          APP_ID=$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '?')
+          echo "نام پروفایل: $NAME"
+          echo "UUID: ${UUID:-(نامشخص)}"
+          echo "application-identifier: $APP_ID"
+          if [ -z "$UUID" ]; then
+            echo "::error::کلید UUID داخل پروفایل پیدا نشد؛ این فایل پروفایل معتبر نیست."
+            exit 1
+          fi
+
+          # --- تشخیص نوع و مالکیتِ پروفایل (جلوگیری از خطای گیج‌کننده‌ی مرحله‌ی codesign) ---
+          if grep -q "get-task-allow" "$RUNNER_TEMP/profile.plist"; then
+            echo "::warning::این پروفایل get-task-allow دارد یعنی Development است، نه Ad-Hoc."
+          fi
+          if grep -q "<key>ProvisionsAllDevices</key>" "$RUNNER_TEMP/profile.plist"; then
+            echo "::warning::پروفایل In-House (Enterprise) به‌نظر می‌رسد؛ برای Ad-Hoc نیست."
+          fi
+          DEV_COUNT=$(sed -n '/<key>ProvisionedDevices<\/key>/,/<\/array>/p' "$RUNNER_TEMP/profile.plist" | grep -c "<string>" || true)
+          echo "دستگاه‌های ثبت‌شده در پروفایل: ${DEV_COUNT:-0} (برای Ad-Hoc، UDID آیفون مقصد باید داخل همین لیست باشد)"
+
+          # پروفایل باید همین برنامه را پوشش دهد: یا دقیقاً ir.admetrix.orbit یا وایلدکارت تیم.
+          case "$APP_ID" in
+            "$TEAM_ID.$BUNDLE_ID"|"$TEAM_ID.*"|*".$BUNDLE_ID") ;;
+            *)
+              echo "::error::پروفایل برای «$APP_ID» صادر شده، نه برای «$TEAM_ID.$BUNDLE_ID». پروفایلِ همان App ID را در Secret بگذارید (احتمالاً پروفایل پروژه‌ی دیگر است)."
+              exit 1 ;;
+          esac
+          # اگر نامِ داخل csproj با نامِ واقعی پروفایل فرق داشته باشد، بیلد محلی (از روی
+          # <CodesignProvision>) اشتباه می‌کند. اینجا پروفایل را با UUID به dotnet می‌دهیم،
+          # پس خودِ رانر سالم می‌ماند و فقط هشدار می‌دهیم.
+          CS_PROF=$(grep -o '<AppleOrbitProvisioningProfile[^>]*>[^<]*' "$CSPROJ" | sed 's/^[^>]*>//' | head -n 1 || true)
+          echo "AppleOrbitProvisioningProfile در csproj: [$CS_PROF]"
+          if [ "$CS_PROF" != "$NAME" ]; then
+            echo "::warning::نام پروفایل در csproj («$CS_PROF») با پروفایلِ این رانر («$NAME») فرق دارد؛ بیلد با UUID انجام می‌شود ولی csproj را هم‌نام کنید تا بیلد محلی نشکند."
+          fi
+          echo "uuid=$UUID" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "devices=${DEV_COUNT:-0}" >> "$GITHUB_OUTPUT"
+
+      # ---------- بیلد ----------
+      # نکته‌ها:
+      #  - از «dotnet publish» استفاده می‌کنیم: self-contained بودنِ بیلدِ دستگاه لازم است.
+      #  - «-r ios-arm64» ضروری است: بدون RID صریح، ILLink در .NET 10 به اشتباه RID میزبان (osx-arm64)
+      #    را جست‌وجو می‌کند و خطای IL1032 می‌دهد.
+      #  - TargetFrameworks=net10.0-ios برای این است که restore فقط ورک‌لود iOS را بخواهد؛
+      #    csproj اندروید و ویندوز را هم هدف می‌گیرد و رانرِ مک ورک‌لود آن‌ها را ندارد.
+      #  - MtouchLink=None + PublishTrimmed=false (میراثِ بلاک Release|net10.0-ios در csproj):
+      #    BlazorWebView و System.Text.Json این پروژه با reflection کار می‌کنند؛ تا یک اجرای
+      #    واقعی روی دستگاه تِریمینگ را تأیید نکند، تِریمینگ خاموش می‌ماند (همان دلیلی که R8 روی
+      #    اندروید خاموش است). برخلاف پروژه‌ی مرجع، Microsoft.iOS PublishTrimmed=true الزامی ندارد:
+      #    در Xamarin.Shared.targets فقط یک شرط اختیاری است.
+      #  - CodesignProvision با UUID داده می‌شود تا فاصله و نام‌های فارسی پروفایل بهانه نشوند.
+      #  - NuGetAudit=false: همان پرچمی که در بیلد اندروید هم لازم است.
+      - name: Build Ad-Hoc IPA (Release, بدون AOT)
+        env:
+          PROFILE_UUID: ${{ steps.profile.outputs.uuid }}
+          DISPLAY_IN: ${{ inputs.display_version }}
+          BUILD_IN: ${{ inputs.build_number }}
+        run: |
+          DISPLAY="$DISPLAY_IN"
+          if [ -z "$DISPLAY" ]; then
+            DISPLAY=$(sed -n 's:.*<ApplicationDisplayVersion>\(.*\)</ApplicationDisplayVersion>.*:\1:p' "$CSPROJ" | head -n 1)
+          fi
+          BUILD="$BUILD_IN"
+          if [ -z "$BUILD" ]; then
+            BUILD=$(sed -n 's:.*<ApplicationVersion>\(.*\)</ApplicationVersion>.*:\1:p' "$CSPROJ" | head -n 1)
+          fi
+          if [ -z "$DISPLAY" ] || [ -z "$BUILD" ]; then
+            echo "::error::نسخه از $CSPROJ خوانده نشد (display=[$DISPLAY] build=[$BUILD])."
+            exit 1
+          fi
+          echo "DISPLAY_VERSION=$DISPLAY" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD" >> "$GITHUB_ENV"
+          echo "ساخت Orbit iOS $DISPLAY (build $BUILD)"
+
+          dotnet publish "$CSPROJ" \
+            -f net10.0-ios \
+            -c Release \
+            -r ios-arm64 \
+            -p:TargetFrameworks=net10.0-ios \
+            -p:ApplicationDisplayVersion="$DISPLAY" \
+            -p:ApplicationVersion="$BUILD" \
+            -p:BuildIpa=true \
+            -p:RunAOTCompilation=false \
+            -p:PublishAot=false \
+            -p:MtouchLink=None \
+            -p:CodesignProvision="$PROFILE_UUID" \
+            -p:NuGetAudit=false
+
+      - name: Locate & rename IPA
+        id: ipa
+        run: |
+          IPA_PATH=$(find bin -type f -name "*.ipa" -path "*net10.0-ios*" | head -n 1 || true)
+          if [ -z "$IPA_PATH" ]; then
+            echo "::error::فایل IPA پیدا نشد!"
+            find bin -type f | head -n 50
+            exit 1
+          fi
+          OUT_NAME="Orbit-iOS-${DISPLAY_VERSION}-${BUILD_NUMBER}-AdHoc.ipa"
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          cp "$IPA_PATH" "$RUNNER_TEMP/artifacts/$OUT_NAME"
+          echo "ipa_path=$IPA_PATH" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "size=$(du -h "$RUNNER_TEMP/artifacts/$OUT_NAME" | cut -f1)" >> "$GITHUB_OUTPUT"
+          echo "IPA: $OUT_NAME ($(du -h "$RUNNER_TEMP/artifacts/$OUT_NAME" | cut -f1))"
+
+      # ---------- بررسی هویت و امضای بیلد ----------
+      # این مرحله همان «هرجا app bundle نیاز بود با اندروید یکی باشد» را اثبات می‌کند:
+      # عدد را از csproj حدس نمی‌زنیم، از داخل خودِ باندلِ امضاشده می‌خوانیم.
+      - name: Verify the built bundle
+        id: verify
+        env:
+          IPA_PATH: ${{ steps.ipa.outputs.ipa_path }}
+        run: |
+          rm -rf "$RUNNER_TEMP/ipa"
+          mkdir -p "$RUNNER_TEMP/ipa"
+          unzip -q -o "$IPA_PATH" -d "$RUNNER_TEMP/ipa"
+          APP_DIR=$(ls -d "$RUNNER_TEMP/ipa/Payload"/*.app | head -n 1 || true)
+          if [ -z "$APP_DIR" ]; then
+            echo "::error::داخل IPA پوشه‌ی Payload/*.app نیست!"
+            exit 1
+          fi
+          echo "bundle: $(basename "$APP_DIR")"
+          plutil -extract CFBundleIdentifier raw "$APP_DIR/Info.plist"
+          plutil -extract CFBundleVersion raw "$APP_DIR/Info.plist"
+          plutil -extract CFBundleShortVersionString raw "$APP_DIR/Info.plist"
+
+          ID=$(plutil -extract CFBundleIdentifier raw "$APP_DIR/Info.plist" 2>/dev/null || echo '')
+          if [ "$ID" != "$BUNDLE_ID" ]; then
+            echo "::error::CFBundleIdentifier داخل بیلد «$ID» است، نه «$BUNDLE_ID» (پکيجِ اندروید)."
+            exit 1
+          fi
+          echo "build_version=$(plutil -extract CFBundleVersion raw "$APP_DIR/Info.plist")" >> "$GITHUB_OUTPUT"
+          echo "display_version=$(plutil -extract CFBundleShortVersionString raw "$APP_DIR/Info.plist")" >> "$GITHUB_OUTPUT"
+          TITLE=$(plutil -extract CFBundleDisplayName raw "$APP_DIR/Info.plist" 2>/dev/null || echo 'اوربیت')
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+          echo "نام نمایشی روی دستگاه: $TITLE"
+          codesign -dvvv "$APP_DIR" 2>&1 | grep -E "^Authority|^TeamIdentifier|^Identifier" | sed 's/^/signing: /' || true
+          codesign --verify --deep --strict --verbose=2 "$APP_DIR" && echo "codesign: OK"
+
+      # ---------- بسته‌ی OTA (manifest + صفحه‌ی نصب) ----------
+      # خروجی: یک zip که داخلش پوشه‌ی ios/ هست؛ کافی است آن را داخل ریشه‌ی HTTPS
+      # سرور خودی extract کنید و آدرس صفحه را برای کاربر بفرستید.
+      # نام فایل IPA ثابت (Orbit.ipa) می‌ماند تا لینک‌ها نشکنند.
+      - name: Prepare OTA bundle
+        id: ota
+        env:
+          OTA_URL_INPUT: ${{ inputs.ota_base_url }}
+          IPA_NAME: ${{ steps.ipa.outputs.ipa_name }}
+          VER_BUILD: ${{ steps.verify.outputs.build_version }}
+          VER_DISPLAY: ${{ steps.verify.outputs.display_version }}
+          APP_TITLE: ${{ steps.verify.outputs.title }}
+        run: |
+          BASE="${OTA_URL_INPUT:-$OTA_BASE_URL}"
+          BASE="${BASE%/}"
+          case "$BASE" in
+            https://*) ;;
+            *) echo "::error::آدرس OTA باید HTTPS باشد (دریافت شد: $BASE). iOS روی HTTP نصب نمی‌کند."; exit 1 ;;
+          esac
+
+          STAGE="$RUNNER_TEMP/ota/ios"
+          rm -rf "$RUNNER_TEMP/ota"
+          mkdir -p "$STAGE"
+          cp "$RUNNER_TEMP/artifacts/$IPA_NAME" "$STAGE/$OTA_IPA"
+          cp ipa-serve/manifest.plist ipa-serve/index.html "$STAGE/"
+          # لوگو و فونت‌های خود برنامه، تا صفحه‌ی نصب همان هویت را داشته باشد
+          [ -f src/Orbit.Ui/wwwroot/img/orbit-logo.svg ] && cp src/Orbit.Ui/wwwroot/img/orbit-logo.svg "$STAGE/orbit-logo.svg" || true
+          [ -d src/Orbit.Ui/wwwroot/fonts ] && cp -r src/Orbit.Ui/wwwroot/fonts "$STAGE/fonts" || true
+
+          # --- بازنویسی آدرس و نسخه ---
+          # الگوی آدرس میزبان‌ناشناس است (هر https://.../Orbit.ipa) تا اگر دامنه داخل
+          # ipa-serve/manifest.plist عوض شود، بازنویسی بی‌صدا نشکند.
+          sed -i.bak "s|https://[^<\"]*${OTA_IPA}|$BASE/$OTA_IPA|g" "$STAGE/manifest.plist"
+          # bundle-version با perl بازنویسی می‌شود، نه sed: sed مک (BSD) بلوک تک‌خطیِ
+          # `{n;s|…|…|}` را نمی‌پذیرد و `}` را پرچمِ ناشناخته می‌داند؛ فقط GNU sed (لینوکس)
+          # آن را تحمل می‌کند. نسخه هم از محیط خوانده می‌شود تا لایه‌های quoting نشکنند.
+          export VER_BUILD
+          perl -0777 -pi -e 's{(<key>bundle-version</key>\s*<string>)[^<]*(</string>)}{$1$ENV{VER_BUILD}$2}s' "$STAGE/manifest.plist"
+          sed -i.bak -e "s|data-base=\"[^\"]*\"|data-base=\"$BASE\"|" \
+                     -e "s|data-build=\"[^\"]*\"|data-build=\"$VER_BUILD\"|" \
+                     -e "s|data-version=\"[^\"]*\"|data-version=\"$VER_DISPLAY\"|" "$STAGE/index.html"
+          find "$STAGE" -name "*.bak" -delete
+
+          # --- اعتبارسنجی: plist خوش‌فرم است و نسخه/آدرس درست نشسته ---
+          plutil -lint "$STAGE/manifest.plist"
+          grep -q "$BASE/$OTA_IPA" "$STAGE/manifest.plist" \
+            || { echo "::error::بازنویسیِ آدرسِ IPA در manifest شکست خورد."; exit 1; }
+          # بررسی باید «کلید + مقدار» را با هم ببیند: جست‌وجوی تنها <string>$VER</string>
+          # وقتی مقدارِ قالبِ مخزن با نسخه‌ی این بیلد برابر است همیشه موفق می‌شود و
+          # بازنویسیِ بی‌صدای شکست‌خورده را لو نمی‌دهد.
+          tr -d '\t\r\n ' < "$STAGE/manifest.plist" \
+            | grep -q "<key>bundle-version</key><string>$VER_BUILD</string>" \
+            || { echo "::error::بازنویسیِ bundle-version شکست خورد."; exit 1; }
+
+          ZIP_NAME="Orbit-iOS-${VER_DISPLAY}-${VER_BUILD}-ota.zip"
+          (cd "$RUNNER_TEMP/ota" && zip -qr "$RUNNER_TEMP/artifacts/$ZIP_NAME" ios)
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+
+          # percent-encode با sed (بدون وابستگی به python)؛ خودِ صفحه با
+          # encodeURIComponent هم همین رشته را می‌سازد، پس این فقط برای لاگ/ریلیز است.
+          ENC=$(printf '%s' "$BASE/manifest.plist" \
+            | sed -e 's|%|%25|g' -e 's|:|%3A|g' -e 's|/|%2F|g' -e 's|?|%3F|g' -e 's|&|%26|g' -e 's|=|%3D|g')
+          ITMS="itms-services://?action=download-manifest&url=$ENC"
+          echo "itms=$ITMS" >> "$GITHUB_OUTPUT"
+          echo "OTA page : $BASE/"
+          echo "manifest : $BASE/manifest.plist"
+          echo "install  : $ITMS"
+          ls -lh "$STAGE"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.ipa.outputs.ipa_name }}
+          path: ${{ runner.temp }}/artifacts/${{ steps.ipa.outputs.ipa_name }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload OTA bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.ota.outputs.zip_name }}
+          path: ${{ runner.temp }}/artifacts/${{ steps.ota.outputs.zip_name }}
+          if-no-files-found: error
+          retention-days: 30
+
+      # ---------- انتشار ----------
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('ios-nightly-{0}', github.run_number) }}
+          name: Orbit iOS ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('(run {0})', github.run_number) }}
+          draft: false
+          prerelease: false
+          body: |
+            نسخه: **${{ steps.verify.outputs.display_version }}** (build **${{ steps.verify.outputs.build_version }}**، Ad-Hoc، بدون AOT)
+            باندل: `${{ env.BUNDLE_ID }}` — همان package نسخه‌ی اندروید.
+
+            ## نصب روی آیفون (OTA)
+            1. محتویاتِ فایل **${{ steps.ota.outputs.zip_name }}** را داخل ریشه‌ی HTTPS سرور extract کنید (پوشه‌ی `ios/`).
+            2. آدرس صفحه را در **Safari** باز کنید: `${{ steps.ota.outputs.base }}/`
+            3. دکمه‌ی «نصب روی iPhone» لینک زیر را باز می‌کند:
+               `itms-services://?action=download-manifest&url=...`
+
+            پیش‌نیاز: UDID دستگاه داخل پروفایل Ad-Hoc ثبت شده باشد و پروفایل/گواهی منقضی نشده باشد.
+          files: |
+            ${{ runner.temp }}/artifacts/${{ steps.ipa.outputs.ipa_name }}
+            ${{ runner.temp }}/artifacts/${{ steps.ota.outputs.zip_name }}
+
+      # ---------- خلاصه برای لاگ ----------
+      - name: Job summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          IPA_NAME: ${{ steps.ipa.outputs.ipa_name }}
+          IPA_SIZE: ${{ steps.ipa.outputs.size }}
+          OTA_ZIP: ${{ steps.ota.outputs.zip_name }}
+          OTA_BASE: ${{ steps.ota.outputs.base }}
+          OTA_ITMS: ${{ steps.ota.outputs.itms }}
+          V_BUILD: ${{ steps.verify.outputs.build_version }}
+          V_DISPLAY: ${{ steps.verify.outputs.display_version }}
+          P_NAME: ${{ steps.profile.outputs.name }}
+          P_DEVICES: ${{ steps.profile.outputs.devices }}
+        run: |
+          {
+            echo "## Orbit iOS Ad-Hoc"
+            echo "- نتیجه: **$JOB_STATUS**"
+            echo "- باندل: \`$BUNDLE_ID\` — نسخه $V_DISPLAY (build $V_BUILD)"
+            echo "- پروفایل: \`$P_NAME\` · دستگاه‌های مجاز: ${P_DEVICES:-?}"
+            echo "- فایل: \`$IPA_NAME\` ($IPA_SIZE)"
+            echo "- بسته‌ی OTA: \`$OTA_ZIP\`"
+            echo "- صفحه‌ی نصب: $OTA_BASE/"
+            echo "- لینک itms: \`$OTA_ITMS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---------- پاک‌سازی امنیتی (حتی در صورت شکست بیلد) ----------
+      - name: Cleanup keychain & profile
+        if: always()
+        run: |
+          [ -n "${KEYCHAIN_PATH:-}" ] && security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          security delete-keychain "$RUNNER_TEMP/orbit-signing.keychain-db" 2>/dev/null || true
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/Orbit-AdHoc.mobileprovision" || true
+          rm -f "$RUNNER_TEMP/profile.plist" || true
+          rm -rf "$RUNNER_TEMP/ota" "$RUNNER_TEMP/ipa" || true

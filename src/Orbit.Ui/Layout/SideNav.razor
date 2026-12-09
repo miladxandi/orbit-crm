@@ -1,0 +1,58 @@
+@namespace Orbit.Ui.Layout
+@inject ICurrentUser User
+
+@* Two boxes: the shell is the fixed chrome and reserves the status band, the nav inside it scrolls. See
+   .orbit-sidenav-shell in orbit-ui.css — the band must not be padding on the scroll container, or a list longer
+   than the viewport carries it up over the clock. *@
+<div class="orbit-sidenav-shell">
+    <nav class="orbit-sidenav" aria-label="ناوبری اصلی">
+        <a class="orbit-brand" href="/">
+            <img class="orbit-brand-mark" src="/_content/Orbit.Ui/img/orbit-logo.svg" width="34" height="34" alt="" aria-hidden="true" />
+            <span class="orbit-brand-name">اوربیت</span>
+        </a>
+
+        @foreach (var group in OrbitNav.For(User))
+        {
+            <div class="orbit-nav-group">
+                <div class="orbit-nav-label">@group.Title</div>
+                @foreach (var item in group.Items)
+                {
+                    <a class="orbit-nav-item @(item.Key == Active ? "active" : "")" href="@item.Href"
+                       aria-current="@(item.Key == Active ? "page" : null)"
+                       @onclick="() => OnItemClicked()">
+                        <span class="icon"><Icon Name="@item.Icon" /></span>
+                        <span class="label">@(Short ? item.ShortLabel : item.Label)</span>
+                        @if (Counts is not null && Counts.TryGetValue(item.Key, out var count) && count > 0)
+                        {
+                            <span class="count orbit-num">@OrbitFormat.Number(count)</span>
+                        }
+                    </a>
+                }
+            </div>
+        }
+
+        <div class="grow"></div>
+    </nav>
+</div>
+
+@code {
+    /// <summary>Nav key of the current route.</summary>
+    [Parameter] public string? Active { get; set; }
+
+    /// <summary>Badge numbers per nav key (today's calls, open tasks).</summary>
+    [Parameter] public IReadOnlyDictionary<string, int>? Counts { get; set; }
+
+    /// <summary>Used on phones to close the drawer after choosing a screen.</summary>
+    [Parameter] public EventCallback OnNavigate { get; set; }
+
+    /// <summary>
+    /// One-line labels. The drawer is only reachable behind the `show-mobile` menu button, so this is the
+    /// narrow panel in both hosts; the desktop sidebar keeps the full names.
+    /// </summary>
+    [Parameter] public bool Short { get; set; }
+
+    private async Task OnItemClicked()
+    {
+        if (OnNavigate.HasDelegate) await OnNavigate.InvokeAsync();
+    }
+}

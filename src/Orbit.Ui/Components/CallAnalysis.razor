@@ -1,0 +1,73 @@
+@namespace Orbit.Ui.Components
+
+@if (State is { } state && state != TelefonchyAnalysisState.None)
+{
+    if (Compact)
+    {
+        <div class="ca-line">
+            <StatusBadge Value="@state" Dot="true" />
+            @if (state == TelefonchyAnalysisState.Completed && Summary is { Length: > 0 } brief)
+            {
+                <span class="ca-brief">@brief</span>
+            }
+            else
+            {
+                <span class="muted">@WaitingText(state)</span>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="ca-block">
+            <div class="row-between">
+                <span class="strong">تحلیل هوشمند تماس</span>
+                <StatusBadge Value="@state" Dot="true" />
+            </div>
+
+            @if (state == TelefonchyAnalysisState.Completed)
+            {
+                @if (Summary is { Length: > 0 } text)
+                {
+                    <p class="ca-summary">@text</p>
+                }
+                @if (Facts(Outcome, Sentiment) is { Length: > 0 } facts)
+                {
+                    <p class="small muted">@facts</p>
+                }
+            }
+            else
+            {
+                <p class="small muted">@WaitingText(state)</p>
+            }
+        </div>
+    }
+}
+
+@code {
+    /// <summary>Null on a hand-scheduled call, and the whole block stays out of the way.</summary>
+    [Parameter] public TelefonchyAnalysisState? State { get; set; }
+
+    [Parameter] public string? Summary { get; set; }
+
+    [Parameter] public string? Outcome { get; set; }
+
+    [Parameter] public string? Sentiment { get; set; }
+
+    /// <summary>One badge plus the first sentence, for a call row inside a record card.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    private static string? Facts(string? outcome, string? sentiment)
+    {
+        var parts = new List<string>();
+        if (outcome is { Length: > 0 }) parts.Add($"پیامد: {outcome}");
+        if (sentiment is { Length: > 0 }) parts.Add($"لحن: {sentiment}");
+
+        return parts.Count == 0 ? null : string.Join(" · ", parts);
+    }
+
+    private static string WaitingText(TelefonchyAnalysisState state) => state switch
+    {
+        TelefonchyAnalysisState.Failed => "تحلیل این تماس ناموفق بود.",
+        _ => "تحلیل این تماس در جریان است و خودش در کارت ثبت می‌شود."
+    };
+}

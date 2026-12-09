@@ -1,0 +1,1005 @@
+@page "/contacts/{Id:guid}"
+@namespace Orbit.Ui.Pages
+@inject IContactService ContactSvc
+@inject IRelationshipService RelSvc
+@inject IAccountService AccountSvc
+@inject ICallService Calls
+@inject ITaskService Tasks
+@inject IActivityService Activities
+@inject INoteService Notes
+@inject IAttachmentService Attachments
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+@inject IJSRuntime JS
+
+<PageTitle>مخاطب</PageTitle>
+
+@if (_error is not null && _contact is null)
+{
+    <StatePanel Icon="alert" Title="مخاطب بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+            <a class="btn btn-ghost" href="/contacts">بازگشت به مخاطبان</a>
+        </Actions>
+    </StatePanel>
+}
+else if (_contact is null)
+{
+    <div class="card card-pad">
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+    </div>
+}
+else
+{
+    <div class="orbit-page-head">
+        <div class="row">
+            <a class="btn btn-ghost btn-icon" href="/contacts" title="بازگشت" aria-label="بازگشت به مخاطبان">
+                <Icon Name="chevron-right" Size="20" />
+            </a>
+            <Avatar Name="@_contact.FullName" Large="true" />
+            <div class="col">
+                <h1 class="orbit-page-title">@_contact.FullName</h1>
+                <p class="orbit-page-sub">
+                    <span>@PrimaryRole</span>
+                    <span aria-hidden="true">·</span>
+                    <span>@_contact.OwnerName</span>
+                </p>
+            </div>
+            @if (_contact.Companies.Count > 0)
+            {
+                <StatusBadge Value="@(_contact.Companies[0].RelationshipType)" />
+            }
+        </div>
+
+        <div class="row">
+            @if (Session.Can(Permissions.ContactsEdit))
+            {
+                <Btn Variant="outline" Icon="edit" OnClick="OpenEdit">ویرایش</Btn>
+            }
+            @if (Session.Can(Permissions.ContactsDelete))
+            {
+                <Btn Variant="ghost" Icon="trash" OnClick="DeleteContactAsync">حذف</Btn>
+            }
+        </div>
+    </div>
+
+    <div class="grid-sidebar">
+        <div>
+            <Card Title="شرکت‌ها و نقش‌ها"
+                  Subtitle="هر مخاطب می‌تواند در چند شرکت، با نقش‌های متفاوت باشد">
+                <Actions>
+                    @if (Session.Can(Permissions.RelationshipsManage))
+                    {
+                        <Btn Size="sm" Variant="primary" Icon="plus" OnClick="OpenLink">افزودن ارتباط</Btn>
+                    }
+                </Actions>
+                <ChildContent>
+                    @if (_contact.Companies.Count == 0)
+                    {
+                        <StatePanel Icon="customers" Title="ارتباطی ثبت نشده"
+                                    Body="این مخاطب را به یک شرکت متصل کنید تا نقش او آنجا مشخص شود." />
+                    }
+                    else
+                    {
+                        <div class="record-list">
+                            @foreach (var rel in _contact.Companies)
+                            {
+                                <div class="record-card">
+                                    <div class="record-card-head">
+                                        <a class="record-card-title truncate" href="/customers/@rel.AccountId">
+                                            @rel.AccountName
+                                        </a>
+                                        <div class="row">
+                                            <StatusBadge Value="@rel.Status" />
+                                            @if (rel.IsPrimaryContact)
+                                            {
+                                                <Badge Tone="Tone.Brand" Label="مخاطب اصلی" />
+                                            }
+                                        </div>
+                                    </div>
+                                    <div class="record-card-meta">
+                                        <Badge Tone="Tone.Neutral" Label="@OrbitLabels.RelationshipTypeLabel(rel.RelationshipType)" />
+                                        <span class="truncate">@(string.IsNullOrWhiteSpace(rel.JobTitle) ? "بدون عنوان" : rel.JobTitle)</span>
+                                        <StatusBadge Value="@rel.AccountType" />
+                                        @if (rel.CanApproveBudget)
+                                        {
+                                            <Badge Tone="Tone.Info" Label="تأیید بودجه" />
+                                        }
+                                        <span>
+                                            شروع: <DateText Utc="@rel.StartDateUtc" />
+                                        </span>
+                                        @if (rel.EndDateUtc is not null)
+                                        {
+                                            <span>
+                                                پایان: <DateText Utc="@rel.EndDateUtc" />
+                                            </span>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(rel.Notes))
+                                    {
+                                        <p class="small muted">@rel.Notes</p>
+                                    }
+                                    @if (Session.Can(Permissions.RelationshipsManage))
+                                    {
+                                        <div class="record-card-foot row">
+                                            <Btn Size="sm" Variant="ghost" Icon="edit" OnClick="() => OpenRelEdit(rel)">ویرایش</Btn>
+                                            @if (rel.Status != RelationshipStatus.Ended)
+                                            {
+                                                <Btn Size="sm" Variant="ghost" OnClick="() => EndRelationshipAsync(rel)">پایان</Btn>
+                                            }
+                                            <Btn Size="sm" Variant="ghost" Icon="trash" OnClick="() => RemoveRelationshipAsync(rel)">حذف</Btn>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <div style="margin-top:var(--sp-5)">
+                <Tabs Items="_detailTabs" Active="@_tab" ActiveChanged="SetTabAsync" />
+
+                <div style="margin-top:var(--sp-4)">
+                    @if (_tabBusy)
+                    {
+                        <Loading Rows="3" />
+                    }
+                    else if (_tab == "deals")
+                    {
+                        @if (_contact.Opportunities.Count == 0)
+                        {
+                            <StatePanel Icon="deals" Title="فرصتی درگیر این مخاطب نیست"
+                                        Body="با افزودن این مخاطب به کمیتهٔ یک فرصت، اینجا نمایش داده می‌شود." />
+                        }
+                        else
+                        {
+                            <div class="record-list">
+                                @foreach (var deal in _contact.Opportunities)
+                                {
+                                    <a class="record-card" href="/deals/@deal.Id">
+                                        <div class="record-card-head">
+                                            <span class="record-card-title truncate">@deal.Title</span>
+                                            <span class="strong orbit-num">@OrbitFormat.Money(deal.Amount, deal.CurrencyCode, compact: true)</span>
+                                        </div>
+                                        <div class="record-card-meta">
+                                            <Badge Tone="Tone.Neutral" Label="@deal.StageName" />
+                                            <StatusBadge Value="@deal.Status" />
+                                            <StatusBadge Value="@deal.Priority" />
+                                            <span>@deal.OwnerName</span>
+                                        </div>
+                                    </a>
+                                }
+                            </div>
+                        }
+                    }
+                    else if (_tab == "calls")
+                    {
+                        @if (_calls.Count == 0)
+                        {
+                            <StatePanel Icon="calls" Title="تماسی ثبت نشده"
+                                        Body="برای این مخاطب تماسی در برنامه یا تاریخچه نیست." />
+                        }
+                        else
+                        {
+                            <div class="record-list">
+                                @foreach (var call in _calls)
+                                {
+                                    <a class="record-card" href="/calls/@call.Id">
+                                        <div class="record-card-head">
+                                            <span class="record-card-title truncate">@call.Purpose</span>
+                                            <StatusBadge Value="@call.Status" />
+                                        </div>
+                                        <div class="record-card-meta">
+                                            <span class="orbit-num"><DateText Utc="@call.ScheduledAtUtc" ShowTime="true" /></span>
+                                            <StatusBadge Value="@call.Direction" />
+                                            @if (call.Outcome is { } outcome)
+                                            {
+                                                <StatusBadge Value="@outcome" />
+                                            }
+                                            <span>@call.OwnerName</span>
+                                        </div>
+                                    </a>
+                                }
+                            </div>
+                        }
+                    }
+                    else if (_tab == "tasks")
+                    {
+                        @if (_tasks.Count == 0)
+                        {
+                            <StatePanel Icon="tasks" Title="کاری ثبت نشده"
+                                        Body="برای پیگیری این مخاطب کار جدیدی تعریف نشده است." />
+                        }
+                        else
+                        {
+                            <div class="record-list">
+                                @foreach (var task in _tasks)
+                                {
+                                    <div class="record-card">
+                                        <div class="record-card-head">
+                                            <span class="record-card-title truncate">@task.Title</span>
+                                            <StatusBadge Value="@task.Status" />
+                                        </div>
+                                        <div class="record-card-meta">
+                                            <span>سررسید: <DateText Utc="@task.DueAtUtc" ShowTime="true" /></span>
+                                            <StatusBadge Value="@task.Priority" />
+                                            @if (task.IsOverdue)
+                                            {
+                                                <Badge Tone="Tone.Danger" Label="عقب‌افتاده" />
+                                            }
+                                            <span>@task.OwnerName</span>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                    else if (_tab == "notes")
+                    {
+                        @if (Session.Can(Permissions.ContactsEdit))
+                        {
+                            <div class="row" style="margin-bottom:var(--sp-4)">
+                                <div class="grow">
+                                    <TextAreaField Label="یادداشت جدید" Value="@_newNote" ValueChanged="@(v => _newNote = v)"
+                                                   Rows="2" Placeholder="یادداشتی دربارهٔ این مخاطب بنویسید…" />
+                                </div>
+                                <Btn Variant="primary" Icon="plus" OnClick="AddNoteAsync">ثبت</Btn>
+                            </div>
+                        }
+
+                        @if (_notes.Count == 0)
+                        {
+                            <StatePanel Icon="note" Title="یادداشتی ثبت نشده"
+                                        Body="نکات مذاکره و جزئیات ارتباط را اینجا یادداشت کنید." />
+                        }
+                        else
+                        {
+                            <div class="record-list">
+                                @foreach (var note in _notes)
+                                {
+                                    <div class="record-card">
+                                        <div class="record-card-head">
+                                            <span class="record-card-title">@note.AuthorName</span>
+                                            <div class="row">
+                                                @if (note.IsPinned)
+                                                {
+                                                    <Badge Tone="Tone.Warning" Label="سنجاق‌شده" />
+                                                }
+                                                <span class="tiny muted"><DateText Utc="@note.CreatedAtUtc" Relative="true" /></span>
+                                            </div>
+                                        </div>
+                                        <p class="small">@note.Body</p>
+                                        @if (Session.Can(Permissions.ContactsEdit))
+                                        {
+                                            <div class="record-card-foot row">
+                                                <Btn Size="sm" Variant="ghost" Icon="trash" OnClick="() => DeleteNoteAsync(note)">حذف</Btn>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                    else if (_tab == "files")
+                    {
+                        @if (Session.Can(Permissions.ContactsEdit))
+                        {
+                            <div class="row" style="margin-bottom:var(--sp-4)">
+                                <label class="btn btn-outline">
+                                    بارگذاری فایل
+                                    <InputFile OnChange="OnFileSelected" disabled="@_uploading" />
+                                </label>
+                                @if (_uploading)
+                                {
+                                    <span class="spinner" aria-label="در حال بارگذاری"></span>
+                                }
+                            </div>
+                        }
+
+                        @if (_attachments.Count == 0)
+                        {
+                            <StatePanel Icon="folder" Title="فایلی ثبت نشده"
+                                        Body="قرارداد، پروفرما یا هر سند مرتبط با این مخاطب را بارگذاری کنید." />
+                        }
+                        else
+                        {
+                            <div class="record-list">
+                                @foreach (var file in _attachments)
+                                {
+                                    <div class="record-card">
+                                        <div class="record-card-head">
+                                            <span class="record-card-title truncate">@file.FileName</span>
+                                            <div class="row">
+                                                <Btn Size="sm" Variant="ghost" Icon="download" OnClick="() => DownloadAsync(file)">دانلود</Btn>
+                                                @if (Session.Can(Permissions.ContactsEdit))
+                                                {
+                                                    <Btn Size="sm" Variant="ghost" Icon="trash" OnClick="() => DeleteAttachmentAsync(file)">حذف</Btn>
+                                                }
+                                            </div>
+                                        </div>
+                                        <div class="record-card-meta">
+                                            <span class="orbit-num">@OrbitFormat.Number(file.SizeBytes / 1024m) کیلوبایت</span>
+                                            <span>@file.CreatedByName</span>
+                                            <span><DateText Utc="@file.CreatedAtUtc" Relative="true" /></span>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+
+            <div style="margin-top:var(--sp-5)">
+                <Card Title="خط زمانی فعالیت‌ها" Subtitle="تماس‌ها، یادداشت‌ها و تغییرات این مخاطب">
+                    <ChildContent>
+                        @if (_timelineBusy)
+                        {
+                            <Loading Rows="3" />
+                        }
+                        else
+                        {
+                            <Timeline Items="_timeline" EmptyBody="با ثبت تماس، یادداشت یا تغییر وضعیت، اینجا پر می‌شود." />
+                        }
+                    </ChildContent>
+                </Card>
+            </div>
+        </div>
+
+        <div>
+            <Card Title="مشخصات مخاطب">
+                <ChildContent>
+                    <dl class="dl">
+                        <dt>ایمیل</dt>
+                        @if (!string.IsNullOrWhiteSpace(_contact.Email))
+                        {
+                            <dd><a class="link truncate" dir="ltr" href="mailto:@_contact.Email">@_contact.Email</a></dd>
+                        }
+                        else
+                        {
+                            <dd class="muted">—</dd>
+                        }
+                        <dt>موبایل</dt>
+                        <dd class="orbit-num">@OrbitFormat.Phone(_contact.Mobile)</dd>
+                        <dt>تلفن</dt>
+                        <dd class="orbit-num">@OrbitFormat.Phone(_contact.Phone)</dd>
+                        <dt>شهر</dt>
+                        <dd>@(_contact.City ?? "—")</dd>
+                        <dt>کانال ترجیحی</dt>
+                        <dd>@(_contact.PreferredChannel ?? "—")</dd>
+                        <dt>منطقه زمانی</dt>
+                        <dd dir="ltr">@(_contact.TimeZoneId ?? "—")</dd>
+                        <dt>مسئول</dt>
+                        <dd>@_contact.OwnerName</dd>
+                        <dt>منبع</dt>
+                        <dd>@(_contact.LeadSourceName ?? "—")</dd>
+                        <dt>تاریخ تولد</dt>
+                        <dd><DateText Utc="@_contact.BirthdayUtc" /></dd>
+                        <dt>ثبت</dt>
+                        <dd><DateText Utc="@_contact.CreatedAtUtc" ShowTime="true" /></dd>
+                        <dt>آخرین ویرایش</dt>
+                        <dd><DateText Utc="@_contact.UpdatedAtUtc" ShowTime="true" /></dd>
+                        @if (_contact.ConvertedFromLeadId is { } leadId)
+                        {
+                            <dt>سرنخ مبدأ</dt>
+                            <dd><a class="link" href="/leads/@leadId">مشاهده سرنخ</a></dd>
+                        }
+                    </dl>
+                </ChildContent>
+                <Footer>
+                    @if (string.IsNullOrWhiteSpace(_contact.Notes))
+                    {
+                        <span class="tiny muted">یادداشت پروفایلی ثبت نشده است.</span>
+                    }
+                    else
+                    {
+                        <div>
+                            <span class="tiny muted">یادداشت پروفایل</span>
+                            <p class="small">@_contact.Notes</p>
+                        </div>
+                    }
+                </Footer>
+            </Card>
+        </div>
+    </div>
+}
+
+<Modal IsOpen="@(_formOpen)" Title="ویرایش مخاطب" Wide="true" Dismissable="@(!_saving)" OnClose="CloseForm">
+    <ChildContent>
+        <div class="form-grid">
+            <TextField Label="نام" Value="@_form.FirstName" ValueChanged="@(v => _form.FirstName = v ?? "")" Required="true" />
+            <TextField Label="نام خانوادگی" Value="@_form.LastName" ValueChanged="@(v => _form.LastName = v ?? "")" Required="true" />
+            <TextField Label="ایمیل" HtmlType="email" Value="@_form.Email" ValueChanged="@(v => _form.Email = v)" />
+            <TextField Label="موبایل" HtmlType="tel" Value="@_form.Mobile" ValueChanged="@(v => _form.Mobile = v)" />
+            <TextField Label="تلفن" HtmlType="tel" Value="@_form.Phone" ValueChanged="@(v => _form.Phone = v)" />
+            <TextField Label="شهر" Value="@_form.City" ValueChanged="@(v => _form.City = v)" />
+            <TextField Label="کانال ترجیحی" Value="@_form.PreferredChannel" ValueChanged="@(v => _form.PreferredChannel = v)" />
+            <TextField Label="منطقه زمانی" Value="@_form.TimeZoneId" ValueChanged="@(v => _form.TimeZoneId = v)" />
+            <div class="form-span">
+                <TextAreaField Label="یادداشت" Value="@_form.Notes" ValueChanged="@(v => _form.Notes = v)" Rows="3" MaxLength="2000" />
+            </div>
+        </div>
+        @if (!string.IsNullOrEmpty(_formError))
+        {
+            <div class="alert alert--danger" role="alert">@_formError</div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row">
+            <Btn Variant="ghost" OnClick="CloseForm" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Busy="@_saving" OnClick="SaveContactAsync">ذخیره تغییرات</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@(_relOpen)" Title="@(_relEditingId is null ? "افزودن ارتباط با شرکت" : "ویرایش ارتباط")" Wide="true"
+       Dismissable="@(!_savingRel)" OnClose="CloseRel">
+    <ChildContent>
+        <div class="form-grid">
+            @if (_relEditingId is null)
+            {
+                <div class="form-span">
+                    <div class="chip-row">
+                        <Btn Size="sm" Variant="@(_linkExisting ? "primary" : "outline")" OnClick="() => _linkExisting = true">
+                            شرکت موجود
+                        </Btn>
+                        <Btn Size="sm" Variant="@(_linkExisting ? "outline" : "primary")" OnClick="() => _linkExisting = false">
+                            شرکت جدید
+                        </Btn>
+                    </div>
+                </div>
+
+                @if (_linkExisting)
+                {
+                    <div class="form-span">
+                        <div class="row">
+                            <div class="input-affix grow">
+                                <input class="input-affix-field input" placeholder="جستجوی شرکت…" value="@_accountQ"
+                                       @oninput="@(e => _accountQ = e.Value?.ToString())"
+                                       @onkeydown="OnAccountKeyAsync" />
+                            </div>
+                            <Btn Variant="outline" Icon="search" OnClick="SearchAccountsAsync">جستجو</Btn>
+                        </div>
+                    </div>
+                    <div class="form-span">
+                        <SelectField TValue="AccountListItemDto" Items="_accounts" TextField="@(a => a.Name)"
+                                     KeyField="@(a => a.Id.ToString())" Value="@_pickedAccount"
+                                     ValueChanged="@(a => { _pickedAccount = a; })"
+                                     Placeholder="یک شرکت انتخاب کنید" />
+                    </div>
+                }
+                else
+                {
+                    <div class="form-span">
+                        <TextField Label="نام شرکت جدید" Value="@_newAccountName" ValueChanged="@(v => _newAccountName = v)"
+                                   Required="true" Placeholder="نام شرکت" />
+                    </div>
+                }
+            }
+
+            <TextField Label="عنوان شغلی در این شرکت" Value="@_rel.JobTitle" ValueChanged="@(v => _rel.JobTitle = v ?? "")"
+                       Required="true" Placeholder="مثلاً مدیر مالی" />
+            <SelectField TValue="RelationshipType" Items="_relTypes"
+                         TextField="@(t => OrbitLabels.RelationshipTypeLabel(t))"
+                         KeyField="@(t => ((int)t).ToString())" Value="@_rel.RelationshipType"
+                         ValueChanged="@(v => { _rel.RelationshipType = v == default ? RelationshipType.PrimaryContact : v; })" />
+            <SelectField TValue="RelationshipStatus" Items="_relStatuses"
+                         TextField="@(s => OrbitLabels.RelationshipStatusLabel(s))"
+                         KeyField="@(s => ((int)s).ToString())" Value="@_rel.Status"
+                         ValueChanged="@(v => { _rel.Status = v == default ? RelationshipStatus.Active : v; })" />
+            <JalaliDateField Label="تاریخ شروع" Value="@_rel.StartDateUtc" ValueChanged="@(v => _rel.StartDateUtc = v)" />
+            <JalaliDateField Label="تاریخ پایان" Value="@_rel.EndDateUtc" ValueChanged="@(v => _rel.EndDateUtc = v)" />
+            <div class="form-span">
+                <SwitchField Label="مخاطب اصلی این شرکت" Value="@_rel.IsPrimaryContact"
+                             ValueChanged="@(v => _rel.IsPrimaryContact = v)" />
+                <SwitchField Label="توانایی تأیید بودجه" Value="@_rel.CanApproveBudget"
+                             ValueChanged="@(v => _rel.CanApproveBudget = v)" />
+            </div>
+            <div class="form-span">
+                <TextAreaField Label="یادداشت ارتباط" Value="@_rel.Notes" ValueChanged="@(v => _rel.Notes = v)" Rows="2" MaxLength="1000" />
+            </div>
+        </div>
+        @if (!string.IsNullOrEmpty(_relError))
+        {
+            <div class="alert alert--danger" role="alert">@_relError</div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row">
+            <Btn Variant="ghost" OnClick="CloseRel" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Busy="@_saving" OnClick="SaveRelationshipAsync">
+                @(_relEditingId is null ? "افزودن" : "ذخیره")
+            </Btn>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    private static readonly RelationshipType[] _relTypes =
+    [
+        RelationshipType.PrimaryContact, RelationshipType.DecisionMaker, RelationshipType.TechnicalEvaluator,
+        RelationshipType.Procurement, RelationshipType.Influencer, RelationshipType.Champion,
+        RelationshipType.User, RelationshipType.Other
+    ];
+
+    private static readonly RelationshipStatus[] _relStatuses =
+    [
+        RelationshipStatus.Active, RelationshipStatus.Inactive, RelationshipStatus.Ended
+    ];
+
+    private static readonly Tabs.TabItem[] _detailTabs =
+    [
+        new("deals", "فرصت‌ها"), new("calls", "تماس‌ها"), new("tasks", "کارها"),
+        new("notes", "یادداشت‌ها"), new("files", "فایل‌ها")
+    ];
+
+    [Parameter] public Guid Id { get; set; }
+
+    private ContactDto? _contact;
+    private string? _error;
+
+    private string _tab = "deals";
+    private bool _tabBusy;
+    private bool _timelineBusy;
+    private bool _callsLoaded, _tasksLoaded, _notesLoaded, _filesLoaded;
+
+    private List<CallListItemDto> _calls = [];
+    private List<TaskDto> _tasks = [];
+    private List<NoteDto> _notes = [];
+    private List<AttachmentDto> _attachments = [];
+    private List<ActivityDto> _timeline = [];
+
+    private bool _saving;
+    private bool _uploading;
+    private string? _newNote;
+
+    private bool _formOpen;
+    private string? _formError;
+    private UpdateContactRequest _form = new();
+
+    private bool _relOpen;
+    private bool _savingRel;
+    private bool _linkExisting = true;
+    private Guid? _relEditingId;
+    private string? _relError;
+    private string? _accountQ;
+    private List<AccountListItemDto> _accounts = [];
+    private AccountListItemDto? _pickedAccount;
+    private string? _newAccountName;
+    private UpsertRelationshipRequest _rel = new();
+
+    private string PrimaryRole =>
+        _contact?.Companies.FirstOrDefault(r => r.IsPrimaryContact)?.JobTitle
+        ?? _contact?.Companies.FirstOrDefault()?.JobTitle
+        ?? "بدون نقش ثبت‌شده";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _timelineBusy = true;
+        try
+        {
+            _contact = await ContactSvc.GetAsync(Id);
+            await LoadTimelineAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _timelineBusy = false;
+        }
+    }
+
+    private async Task LoadTimelineAsync()
+    {
+        try
+        {
+            _timeline = (await Activities.TimelineAsync("contact", Id)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        await EnsureTabLoadedAsync();
+    }
+
+    private async Task EnsureTabLoadedAsync()
+    {
+        if (_tab == "deals" || TabLoaded()) return;
+
+        _tabBusy = true;
+        try
+        {
+            switch (_tab)
+            {
+                case "calls":
+                    _calls = (await Calls.ListAsync(new CallFilters { ContactId = Id, PageSize = 50 })).Items.ToList();
+                    _callsLoaded = true;
+                    break;
+                case "tasks":
+                    _tasks = (await Tasks.ListAsync(new TaskFilters { ContactId = Id, PageSize = 50 })).Items.ToList();
+                    _tasksLoaded = true;
+                    break;
+                case "notes":
+                    _notes = (await Notes.ListForAsync(null, null, Id, null)).ToList();
+                    _notesLoaded = true;
+                    break;
+                case "files":
+                    _attachments = (await Attachments.ListForAsync(null, null, Id, null)).ToList();
+                    _filesLoaded = true;
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _tabBusy = false;
+        }
+
+        bool TabLoaded() => _tab switch
+        {
+            "calls" => _callsLoaded,
+            "tasks" => _tasksLoaded,
+            "notes" => _notesLoaded,
+            "files" => _filesLoaded,
+            _ => false
+        };
+    }
+
+    private void OpenEdit()
+    {
+        if (_contact is null) return;
+
+        _form = new UpdateContactRequest
+        {
+            FirstName = _contact.FirstName,
+            LastName = _contact.LastName,
+            Email = _contact.Email,
+            Phone = _contact.Phone,
+            Mobile = _contact.Mobile,
+            City = _contact.City,
+            PreferredChannel = _contact.PreferredChannel,
+            TimeZoneId = _contact.TimeZoneId,
+            OwnerId = _contact.OwnerId,
+            LeadSourceId = _contact.LeadSourceId,
+            Notes = _contact.Notes
+        };
+        _formError = null;
+        _formOpen = true;
+    }
+
+    private void CloseForm()
+    {
+        if (_saving) return;
+        _formOpen = false;
+    }
+
+    private async Task SaveContactAsync()
+    {
+        if (_saving) return;
+        if (string.IsNullOrWhiteSpace(_form.FirstName) || string.IsNullOrWhiteSpace(_form.LastName))
+        {
+            _formError = "نام و نام خانوادگی الزامی است.";
+            return;
+        }
+
+        _saving = true;
+        _formError = null;
+        try
+        {
+            await ContactSvc.UpdateAsync(Id, _form);
+            _contact = await ContactSvc.GetAsync(Id);
+            _formOpen = false;
+            Toasts.Success("تغییرات ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteContactAsync()
+    {
+        if (_contact is null) return;
+        var ok = await Confirm.ConfirmAsync(
+            "حذف مخاطب",
+            $"""با حذف «{_contact.FullName}» همهٔ ارتباط‌های او بسته می‌شود. این عمل قابل بازگشت نیست.""",
+            okText: "حذف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await ContactSvc.DeleteAsync(Id);
+            Toasts.Info("مخاطب حذف شد.");
+            Nav.NavigateTo("/contacts");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenLink()
+    {
+        _relEditingId = null;
+        _linkExisting = true;
+        _rel = new UpsertRelationshipRequest { ContactId = Id, RelationshipType = RelationshipType.DecisionMaker };
+        _pickedAccount = null;
+        _newAccountName = null;
+        _accountQ = null;
+        _relError = null;
+        _ = SearchAccountsAsync();
+        _relOpen = true;
+    }
+
+    private void OpenRelEdit(RelationshipDto rel)
+    {
+        _relEditingId = rel.Id;
+        _rel = new UpsertRelationshipRequest
+        {
+            ContactId = Id,
+            AccountId = rel.AccountId,
+            JobTitle = rel.JobTitle,
+            RelationshipType = rel.RelationshipType,
+            Status = rel.Status,
+            IsPrimaryContact = rel.IsPrimaryContact,
+            CanApproveBudget = rel.CanApproveBudget,
+            Notes = rel.Notes,
+            StartDateUtc = rel.StartDateUtc,
+            EndDateUtc = rel.EndDateUtc
+        };
+        _relError = null;
+        _relOpen = true;
+    }
+
+    private void CloseRel()
+    {
+        if (_savingRel) return;
+        _relOpen = false;
+    }
+
+    private async Task SearchAccountsAsync()
+    {
+        try
+        {
+            var page = await AccountSvc.ListAsync(new AccountFilters { Q = _accountQ, PageSize = 50 });
+            _accounts = page.Items.ToList();
+            _pickedAccount = null;
+        }
+        catch (Exception ex)
+        {
+            _relError = ex.Message;
+        }
+    }
+
+    private async Task SaveRelationshipAsync()
+    {
+        if (_savingRel) return;
+        _relError = null;
+
+        if (string.IsNullOrWhiteSpace(_rel.JobTitle))
+        {
+            _relError = "عنوان شغلی در این شرکت الزامی است.";
+            return;
+        }
+
+        _savingRel = true;
+        try
+        {
+            if (_relEditingId is { } relId)
+            {
+                await RelSvc.UpdateAsync(relId, _rel);
+            }
+            else
+            {
+                if (_linkExisting)
+                {
+                    if (_pickedAccount is null)
+                    {
+                        _relError = "یک شرکت انتخاب کنید.";
+                        return;
+                    }
+
+                    _rel.AccountId = _pickedAccount.Id;
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(_newAccountName))
+                    {
+                        _relError = "نام شرکت جدید را وارد کنید.";
+                        return;
+                    }
+
+                    var created = await AccountSvc.CreateAsync(new CreateAccountRequest
+                    {
+                        Name = _newAccountName.Trim(),
+                        Type = AccountType.Corporate
+                    });
+                    _rel.AccountId = created.Id;
+                }
+
+                _rel.ContactId = Id;
+                await RelSvc.CreateAsync(_rel);
+            }
+
+            _contact = await ContactSvc.GetAsync(Id);
+            _relOpen = false;
+            Toasts.Success("ارتباط ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _relError = ex.Message;
+        }
+        finally
+        {
+            _savingRel = false;
+        }
+    }
+
+    private async Task EndRelationshipAsync(RelationshipDto rel)
+    {
+        var ok = await Confirm.ConfirmAsync(
+            "پایان ارتباط",
+            $"""ارتباط «{rel.ContactName}» با «{rel.AccountName}» به وضعیت «پایان یافته» تغییر می‌کند.""",
+            okText: "پایان ارتباط", destructive: false);
+        if (!ok) return;
+
+        try
+        {
+            await RelSvc.UpdateAsync(rel.Id, new UpsertRelationshipRequest
+            {
+                ContactId = rel.ContactId,
+                AccountId = rel.AccountId,
+                JobTitle = rel.JobTitle,
+                RelationshipType = rel.RelationshipType,
+                Status = RelationshipStatus.Ended,
+                IsPrimaryContact = rel.IsPrimaryContact,
+                CanApproveBudget = rel.CanApproveBudget,
+                Notes = rel.Notes,
+                StartDateUtc = rel.StartDateUtc,
+                EndDateUtc = DateTime.UtcNow
+            });
+            _contact = await ContactSvc.GetAsync(Id);
+            Toasts.Info("ارتباط پایان یافت.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task RemoveRelationshipAsync(RelationshipDto rel)
+    {
+        var ok = await Confirm.ConfirmAsync(
+            "حذف ارتباط",
+            $"""ارتباط «{rel.ContactName}» با «{rel.AccountName}» حذف شود؟""",
+            okText: "حذف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await RelSvc.DeleteAsync(rel.Id);
+            _contact = await ContactSvc.GetAsync(Id);
+            Toasts.Info("ارتباط حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task AddNoteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newNote)) return;
+        try
+        {
+            await Notes.CreateAsync(new CreateNoteRequest { Body = _newNote.Trim(), ContactId = Id });
+            _newNote = null;
+            _notes = (await Notes.ListForAsync(null, null, Id, null)).ToList();
+            Toasts.Success("یادداشت ثبت شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task DeleteNoteAsync(NoteDto note)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف یادداشت", "این یادداشت حذف شود؟", okText: "حذف");
+        if (!ok) return;
+
+        try
+        {
+            await Notes.DeleteAsync(note.Id);
+            _notes = (await Notes.ListForAsync(null, null, Id, null)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file is null || file.Size == 0) return;
+
+        _uploading = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(25L * 1024 * 1024);
+            await Attachments.UploadAsync(null, null, Id, null, file.Name, file.ContentType, stream);
+            _attachments = (await Attachments.ListForAsync(null, null, Id, null)).ToList();
+            Toasts.Success("فایل بارگذاری شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task DeleteAttachmentAsync(AttachmentDto file)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف فایل", $"""«{file.FileName}» حذف شود؟""", okText: "حذف");
+        if (!ok) return;
+
+        try
+        {
+            await Attachments.DeleteAsync(file.Id);
+            _attachments = (await Attachments.ListForAsync(null, null, Id, null)).ToList();
+            Toasts.Info("فایل حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task DownloadAsync(AttachmentDto file)
+    {
+        try
+        {
+            var (meta, content) = await Attachments.OpenAsync(file.Id);
+            using var ms = new MemoryStream();
+            await content.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            var base64 = Convert.ToBase64String(bytes);
+            var dataUrl = $"data:{meta.ContentType};base64,{base64}";
+            await JS.InvokeVoidAsync("open", dataUrl, "_blank");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task OnAccountKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SearchAccountsAsync();
+    }
+}

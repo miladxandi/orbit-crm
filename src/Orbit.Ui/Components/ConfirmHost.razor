@@ -1,0 +1,36 @@
+@namespace Orbit.Ui.Components
+@implements IDisposable
+@inject ConfirmService Confirm
+
+<Modal IsOpen="@(Confirm.Current is not null)"
+       Title="@Confirm.Current?.Title"
+       ShowClose="false"
+       OnClose="Cancel">
+    <ChildContent>
+        <p class="state-body" style="max-width:none">@Confirm.Current?.Body</p>
+    </ChildContent>
+    <Footer>
+        <div class="row" style="gap:var(--sp-2);justify-content:flex-start">
+            <Btn Variant="outline" OnClick="Cancel">@CancelLabel</Btn>
+            @if (Confirm.Current is { } request)
+            {
+                <Btn Variant="@(request.Destructive ? "danger" : "primary")"
+                     OnClick="() => Answer(true)">@request.OkText</Btn>
+            }
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    private string CancelLabel => Confirm.Current?.CancelText ?? "انصراف";
+
+    protected override void OnInitialized() => Confirm.Changed += OnChanged;
+
+    public void Dispose() => Confirm.Changed -= OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private void Cancel() => Confirm.Resolve(false);
+
+    private void Answer(bool accepted) => Confirm.Resolve(accepted);
+}

@@ -1,0 +1,53 @@
+@namespace Orbit.Ui.Components
+
+<div class="card kpi @(Href is null ? "" : "kpi--link")" title="@Note">
+    <span class="kpi-label">@Text</span>
+    <span class="kpi-value orbit-num">@Value</span>
+    <span class="kpi-foot">
+        @if (Metric?.ChangePercent is { } change)
+        {
+            <Badge Tone="@(change >= 0 ? Tone.Success : Tone.Danger)" Label="@FormatDelta(change)" />
+        }
+        @if (!string.IsNullOrEmpty(Change))
+        {
+            <span>@Change</span>
+        }
+    </span>
+    @if (Href is not null)
+    {
+        <a class="kpi-anchor" href="@Href" aria-label="@Text"></a>
+    }
+</div>
+
+@code {
+    /// <summary>Dashboard card: label, value, delta and hint arrive together.</summary>
+    [Parameter] public MetricCardDto? Metric { get; set; }
+
+    /// <summary>Overrides from the page win over the metric, e.g. a formatted money value.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Display { get; set; }
+
+    [Parameter] public string? ChangeLabel { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    /// <summary>Relative address the whole card points at.</summary>
+    [Parameter] public string? Href { get; set; }
+
+    /// <summary>
+    /// The metric's own caption and hint are composed on the server, so only their digits are remapped
+    /// here; a value the card formats itself is already Persian.
+    /// </summary>
+    private string Text => OrbitFormat.Digits(Label ?? Metric?.Label ?? "");
+
+    private string Value => OrbitFormat.Digits(
+        Display ?? (Metric is null ? "—" : Metric.DisplayValue ?? OrbitFormat.Number(Metric.Value)));
+
+    private string? Change => OrbitFormat.DigitsIf(ChangeLabel ?? Metric?.ChangeLabel);
+
+    private string? Note => OrbitFormat.DigitsIf(Hint ?? Metric?.Hint);
+
+    private static string FormatDelta(decimal change)
+        => $"{(change >= 0 ? "▲" : "▼")} {OrbitFormat.Number(Math.Abs(change), 1)}٪";
+}

@@ -1,0 +1,1535 @@
+/* Orbit design tokens, lifted from the Figma export: ink #1D2538, muted #657087, line #E5E8EF,
+   canvas #F6F7FB, brand #5546DE on pale #EEECFC, success #147D61. Spacing is a 4px rhythm. */
+
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("../fonts/vazirmatn-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  /* Lets the browser paint native scrollbars, form fields and the overscroll area per theme, and opts
+     the page out of Android WebView's forced dark mode. */
+  color-scheme: light dark;
+
+  --ink: #1d2538;
+  --ink-soft: #3b4560;
+  --muted: #657087;
+  --line: #e5e8ef;
+  --line-strong: #d5dae6;
+  --canvas: #f6f7fb;
+  --surface: #ffffff;
+  --surface-hover: #f9fafc;
+
+  --brand: #5546de;
+  --brand-dark: #4436b8;
+  --brand-pale: #eeecfc;
+  --brand-ring: rgba(85, 70, 222, 0.18);
+  --brand-line: #c6c0f5;
+
+  /* Fills carry --on-brand text; accents (links, dots, bars) use --brand directly. A dark theme has to
+     brighten the accent but keep the fill deep, or white button labels fall below AA contrast. */
+  --brand-fill: #5546de;
+  --brand-fill-hover: #4436b8;
+  --on-brand: #ffffff;
+  --on-ink: #ffffff;
+
+  --success: #147d61;
+  --success-pale: #e6f4ef;
+  --success-fill: #147d61;
+  /* Same green, one shade deeper: on --success-pale the brand value lands at 4.49:1, just under AA. */
+  --success-ink: #11664f;
+  --success-line: #a9d9c6;
+  --warning: #b54708;
+  --warning-pale: #fdf2e4;
+  --warning-line: #fbd38d;
+  --danger: #b42318;
+  --danger-pale: #fdeceb;
+  --danger-fill: #b42318;
+  --danger-fill-hover: #981c12;
+  --danger-line: #f5b1ac;
+  --info: #175cd3;
+  --info-pale: #eaf1fd;
+
+  --overlay: rgba(29, 37, 56, 0.45);
+  --placeholder: #9aa3b5;
+  --switch-knob: #ffffff;
+  --skeleton: #eef0f5;
+  --skeleton-hi: #f7f8fb;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  --shadow-sm: 0 1px 2px rgba(29, 37, 56, 0.06);
+  --shadow: 0 4px 16px rgba(29, 37, 56, 0.08);
+  --shadow-lg: 0 18px 48px rgba(29, 37, 56, 0.16);
+
+  /* The chart tooltip is deliberately not themed: it floats over both skins, so it keeps one dark
+     plate and white text in light and dark alike. Declared only here, never in the dark block. */
+  --tooltip-bg: #1b2233;
+  --tooltip-line: rgba(255, 255, 255, 0.16);
+  --tooltip-ink: #ffffff;
+  --tooltip-ink-soft: rgba(255, 255, 255, 0.72);
+
+  --fs-xs: 11px;
+  --fs-sm: 12.5px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 21px;
+  --fs-2xl: 26px;
+  --fs-3xl: 32px;
+
+  --control: 36px;
+  --control-lg: 44px;
+  --sidebar-w: 216px;
+  --sidebar-w-compact: 76px;
+  --topbar-h: 64px;
+  --bottomnav-h: 64px;
+
+  --tap: 44px;
+
+  /* Native bands: a browser knows them through env(), a hybrid host reports them on the two
+     --orbit-safe-native-* variables. max() keeps whichever answer is larger. */
+  --orbit-safe-native-top: 0px;
+  --orbit-safe-native-bottom: 0px;
+  --orbit-safe-top: max(env(safe-area-inset-top, 0px), var(--orbit-safe-native-top));
+  --orbit-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--orbit-safe-native-bottom));
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+/*
+ * Dark palette. orbit-theme-boot.js resolves system|light|dark into this one attribute before the
+ * first paint, so there is exactly one place where dark values live — a duplicated
+ * @media (prefers-color-scheme: dark) block would drift from it.
+ */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ink: #e7eaf4;
+  --ink-soft: #c3cadd;
+  --muted: #8f99b2;
+  --line: #262c3d;
+  --line-strong: #343c52;
+  --canvas: #0e111b;
+  --surface: #161a27;
+  --surface-hover: #1c2231;
+
+  --brand: #9a90f7;
+  --brand-dark: #b3abff;
+  --brand-pale: #221d47;
+  --brand-ring: rgba(154, 144, 247, 0.32);
+  --brand-line: #3b3572;
+
+  --brand-fill: #5b4ee6;
+  --brand-fill-hover: #6f63f0;
+  --on-brand: #ffffff;
+  --on-ink: #0e111b;
+
+  --success: #46c79a;
+  --success-pale: #10312a;
+  --success-fill: #087458;
+  --success-ink: #46c79a;
+  --success-line: #1e4f42;
+  --warning: #f5b642;
+  --warning-pale: #32240f;
+  --warning-line: #5c4620;
+  --danger: #ff7a6b;
+  --danger-pale: #36191a;
+  --danger-fill: #b42318;
+  --danger-fill-hover: #d92d20;
+  --danger-line: #5c2b28;
+  --info: #6cb2ff;
+  --info-pale: #14263f;
+
+  --overlay: rgba(3, 5, 10, 0.66);
+  --placeholder: #6d7791;
+  --switch-knob: #dfe4f0;
+  --skeleton: #1e2433;
+  --skeleton-hi: #2a3140;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.62);
+}
+
+/* The paint before the boot script runs: only the document shell, so a dark device never flashes white. */
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    color-scheme: dark;
+    background: #0e111b;
+    color: #e7eaf4;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  font-size: var(--fs-base);
+  color: var(--ink);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+  /* Inherited: kills the translucent flash Android WebView paints over a tapped control. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; }
+h1, h2, h3, h4, p { margin: 0; }
+
+.orbit-num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.tiny { font-size: var(--fs-xs); }
+.small { font-size: var(--fs-sm); }
+.strong { font-weight: 600; }
+.center { text-align: center; }
+.start { text-align: start; }
+.row { display: flex; align-items: center; gap: var(--sp-2); }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.scroll-x { overflow-x: auto; }
+
+/* ---------- shell ---------- */
+
+.orbit-app {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+/*
+  Two boxes, because the status band must not live inside the scroll container. The shell is the fixed chrome:
+  it owns --orbit-safe-top/--orbit-safe-bottom and paints the surface; the nav inside it is the scroller. With the
+  padding on the scroller instead, a list taller than the viewport carries the band up with it — measured on a
+  360x800 phone viewport where 13 rows overflow by 84 px: one 56 px flick put .orbit-brand at top: -6px, half
+  under the clock, while the drawer's ✕ (anchored to the panel, outside that scroll) stayed at 38 px.
+*/
+.orbit-sidenav-shell {
+  background: var(--surface);
+  border-inline-start: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding-block-start: var(--orbit-safe-top);
+  padding-block-end: var(--orbit-safe-bottom);
+  position: sticky;
+  top: 0;
+}
+
+.orbit-sidenav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-3);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.orbit-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-2);
+}
+
+/* The identity row is pinned at the scrollport's top edge — which the shell already places below the band — so
+   it survives a scroll to the end of a long list instead of sliding over the clock. The ::after covers the
+   --sp-4 flex gap below the row; without that strip a nav row shows through the gap. */
+.orbit-sidenav .orbit-brand { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.orbit-sidenav .orbit-brand::after { content: ""; position: absolute; inset-inline: 0; inset-block-start: 100%; height: var(--sp-4); background: var(--surface); }
+
+/* The brand mark is the shipped logo: the plate, its gradient and the corner radius all live inside
+   orbit-logo.svg, so no background or radius is painted here and the mark is identical in both themes. */
+.orbit-brand-mark {
+  width: 34px;
+  height: 34px;
+  display: block;
+  flex: none;
+}
+
+.orbit-brand-name { font-weight: 700; font-size: var(--fs-md); }
+
+.orbit-nav-group { display: flex; flex-direction: column; gap: 2px; }
+
+.orbit-nav-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  padding: var(--sp-3) var(--sp-3) var(--sp-1);
+}
+
+.orbit-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0 var(--sp-3);
+  min-height: 40px;
+  border-radius: var(--radius);
+  color: var(--ink-soft);
+  font-size: var(--fs-base);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.orbit-nav-item:hover { background: var(--canvas); color: var(--ink); }
+
+.orbit-nav-item.active {
+  background: var(--brand-pale);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.orbit-nav-item .icon { flex: none; width: 24px; height: 24px; display: grid; place-items: center; }
+.orbit-nav-item .count {
+  margin-inline-start: auto;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--canvas);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+.orbit-nav-item.active .count { background: var(--surface); color: var(--brand); }
+
+.orbit-main { display: flex; flex-direction: column; min-width: 0; }
+
+/*
+ * The safe-area band: an empty sticky rectangle above the header, pinned at the very top of the
+ * viewport, so a translucent system status bar sits over this and never over the page content.
+ * Height is 0 wherever there is no inset, which keeps the web layout pixel-identical.
+ */
+.orbit-safearea {
+  flex: none;
+  height: var(--orbit-safe-top);
+  background: var(--surface);
+  position: sticky;
+  top: 0;
+  z-index: 21;
+}
+
+.orbit-topbar {
+  height: var(--topbar-h);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 0 var(--sp-6);
+  position: sticky;
+  top: var(--orbit-safe-top);
+  z-index: 20;
+}
+
+.topbar-search {
+  display: flex; align-items: center; gap: var(--sp-2);
+  min-width: 260px; max-width: 420px; height: var(--control);
+  padding: 0 var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--canvas); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+}
+.topbar-search:hover { border-color: var(--brand); color: var(--ink); }
+.topbar-search .palette-kbd { margin-inline-start: auto; }
+.topbar-actions { display: flex; align-items: center; gap: var(--sp-2); }
+.topbar-bell { position: relative; }
+.topbar-flag {
+  position: absolute; inset-block-start: 2px; inset-inline-end: 2px;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-pill);
+  background: var(--danger-fill); color: var(--on-brand); font-size: 10px; line-height: 16px; text-align: center;
+}
+.topbar-user { position: relative; }
+.topbar-user-btn {
+  display: flex; align-items: center; gap: var(--sp-2);
+  background: none; border: 0; cursor: pointer; font: inherit; color: var(--ink);
+  padding: 4px var(--sp-2); border-radius: var(--radius); max-width: 240px;
+}
+.topbar-user-btn:hover { background: var(--canvas); }
+.topbar-user-name { font-size: var(--fs-sm); }
+
+.menu-backdrop { position: fixed; inset: 0; z-index: 70; }
+.menu-pop {
+  position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 80;
+  min-width: 232px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: var(--sp-2);
+  display: flex; flex-direction: column; gap: 2px; animation: orbit-rise 140ms ease;
+}
+.menu-pop-head { padding: var(--sp-2) var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: 2px; }
+.menu-pop-item {
+  display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3);
+  border: 0; background: none; border-radius: var(--radius-sm); cursor: pointer; font: inherit;
+  font-size: var(--fs-sm); color: var(--ink); text-align: start; min-height: var(--tap);
+}
+.menu-pop-item:hover { background: var(--brand-pale); color: var(--brand); }
+.menu-pop-theme { padding: var(--sp-1) var(--sp-1) var(--sp-2); }
+
+/* Anchored to the leading edge, which in RTL is the right: the same side the hamburger and the
+   desktop sidebar live on, so the panel opens where the control that summoned it does. The status band is the
+   shell's job in both hosts (see .orbit-sidenav-shell), so the panel is only the fixed frame and the ✕ anchor. */
+.drawer { position: fixed; inset-block: 0; inset-inline-start: 0; width: min(300px, 86vw); z-index: 100; animation: orbit-slide 180ms ease; }
+.drawer .orbit-sidenav-shell { height: 100%; position: static; border-inline-start: 0; border-inline-end: 1px solid var(--line); box-shadow: var(--shadow-lg); }
+/* RTL paints the vertical scrollbar on the box's trailing edge — the panel's inner LEFT side, where it
+   reads as a stray strip beside the backdrop. The panel itself is anchored to the screen's right edge, so
+   the bar belongs there: only the scroll container is flipped, and its children are flipped back, so every
+   row stays RTL. The two 1px borders already cover both edges, so the inline-start/inline-end swap shows
+   nothing. */
+.drawer .orbit-sidenav { direction: ltr; }
+.drawer .orbit-sidenav > * { direction: rtl; }
+.drawer-backdrop { position: fixed; inset: 0; background: var(--overlay); z-index: 90; }
+/* The backdrop and the nav items already dismiss the drawer, but neither reads as a close control: the
+   hamburger is under the backdrop while it is open. Corner-anchored so the brand row stays clear — under the
+   status band, because the panel is fixed to inset-block:0 and the hybrid host paints under the clock.
+   min-inline/block-size rather than width/height: .btn-icon fixes the box to --control and is declared
+   later in this file, so a plain width would lose the cascade. */
+.drawer-close { position: absolute; inset-block-start: calc(var(--orbit-safe-top) + var(--sp-1)); inset-inline-end: var(--sp-1); z-index: 1; min-width: 44px; min-height: 44px; }
+@keyframes orbit-slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* The install card is absent in the hybrid shell, so its gap travels on the card itself: a wrapper div
+   around it would leave an empty spacer where nothing renders. */
+.pwa-install { margin-block-start: var(--sp-5); }
+
+.orbit-page { padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-5); }
+.orbit-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+.orbit-page-title { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: -0.01em; }
+.orbit-page-sub { color: var(--muted); font-size: var(--fs-sm); margin-top: var(--sp-1); }
+
+.orbit-bottomnav { display: none; }
+
+/* ---------- surfaces ---------- */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.card-pad { padding: var(--sp-5); }
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+.card-title { font-size: var(--fs-md); font-weight: 600; }
+.card-body { padding: var(--sp-5); }
+
+/* The modifier classes are used on their own (class="grid-2"), so each one has to establish the grid
+   itself; grid-template-columns alone on a block box is ignored and the children stack with no gap at all. */
+.grid, .grid-kpi, .grid-2, .grid-3, .grid-sidebar { display: grid; gap: var(--sp-4); }
+/* A KPI strip is the one grid whose child count is not a multiple of the column count (5 on /reports,
+   6 on the dashboard), and empty tracks read as a broken layout. The cards share the row instead:
+   flex-basis keeps the designed columns, flex-grow makes a partial last row fill the leftover width. */
+.grid-kpi { display: flex; flex-wrap: wrap; }
+/* The 1px is not slack for looks: line fitting uses the hypothetical size BEFORE growth, so an exact
+   100 % basis wraps to three-per-row whenever the container width is fractional. */
+.grid-kpi > * { flex: 1 1 calc(25% - (3 * var(--sp-4)) / 4 - 1px); min-width: 0; }
+/* Five and six do not divide four columns, and the leftover card then stretches across the whole row, so
+   the hole only moves inside it. Those two counts get three columns: every row stays full and the cards
+   stay close in size. Six already divides two columns, so the tablet band keeps its three full rows of
+   two and only five needs the third column. :has() is progressive enhancement - where it is unsupported
+   the rule is dropped and the grow above still leaves no empty track. */
+@media (min-width: 834px) and (max-width: 1679px) {
+  .grid-kpi:has(> :nth-child(5):last-child) > * { flex-basis: calc((100% - 2 * var(--sp-4)) / 3 - 1px); }
+}
+@media (min-width: 1181px) and (max-width: 1679px) {
+  .grid-kpi:has(> :nth-child(6):last-child) > * { flex-basis: calc((100% - 2 * var(--sp-4)) / 3 - 1px); }
+}
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-sidebar { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+
+.kpi { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-5); }
+.kpi-label { color: var(--muted); font-size: var(--fs-sm); }
+.kpi-value { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: -0.02em; }
+.kpi-foot { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+.kpi--link { position: relative; transition: border-color 120ms ease, transform 120ms ease; }
+.kpi--link:hover { border-color: var(--brand); transform: translateY(-1px); }
+.kpi-anchor { position: absolute; inset: 0; border-radius: inherit; }
+.kpi-anchor:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* ---------- buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: var(--control);
+  padding: 0 var(--sp-4);
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-primary { background: var(--brand-fill); color: var(--on-brand); }
+.btn-primary:hover:not(:disabled) { background: var(--brand-fill-hover); }
+.btn-ghost { background: transparent; color: var(--ink-soft); }
+.btn-ghost:hover:not(:disabled) { background: var(--canvas); color: var(--ink); }
+.btn-outline { border-color: var(--line-strong); background: var(--surface); }
+.btn-outline:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); background: var(--brand-pale); }
+.btn-danger { background: var(--danger-fill); color: var(--on-brand); }
+.btn-danger:hover:not(:disabled) { background: var(--danger-fill-hover); }
+.btn-success { background: var(--success-fill); color: var(--on-brand); }
+.btn-sm { min-height: 30px; padding: 0 var(--sp-3); font-size: var(--fs-sm); }
+.btn-lg { min-height: var(--control-lg); padding: 0 var(--sp-5); }
+.btn-block { width: 100%; }
+.btn-icon { width: var(--control); padding: 0; }
+
+/* Btn.razor wraps its glyph in a span. display: contents removes that span from the layout so the <svg>
+   itself is the button's flex item: align-items then centres it exactly. Left as a box, the wrapper took
+   the 36px .btn-icon width and the drawing sat on the text baseline inside it — a few px too high in an
+   icon-only button and a whole 18px off-centre beside a label. */
+.btn-glyph { display: contents; }
+
+/* ---------- glyph alignment ---------- */
+
+/* An <svg> is an inline replaced element, so it rides the text baseline: an icon inside a wrapper that is
+   not a flex or grid box lands a few pixels too high next to Persian text. The two wrapper families get a
+   centring box of their own, and vertical-align covers the icons that stay inline in a line of text. */
+span.icon, .input-icon { display: inline-grid; place-items: center; }
+svg.icon { vertical-align: middle; }
+
+.link { color: var(--brand); cursor: pointer; font-size: var(--fs-sm); }
+.link:hover { text-decoration: underline; }
+
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* FocusOnNavigate puts tabindex="-1" on each page heading and moves focus there so a screen reader
+   announces the new page. Chrome counts that programmatic focus as keyboard focus, so the heading
+   would otherwise wear the ring on every load. Non-tabbable containers keep the focus, lose the paint. */
+[tabindex="-1"]:focus, [tabindex="-1"]:focus-visible { outline: none; }
+
+/* Android WebView can treat a tap as keyboard focus, leaving a ring on a control after release. A
+   touch-only device has no caret to track, so the ring is noise there; hover devices keep it. */
+@media (hover: none) and (pointer: coarse) {
+  a:focus, button:focus, [role="button"]:focus, .btn:focus, .tab:focus { outline: none; }
+}
+
+/* ---------- forms ---------- */
+
+.field { display: flex; flex-direction: column; gap: var(--sp-2); }
+.field-label { font-size: var(--fs-sm); color: var(--ink-soft); font-weight: 500; }
+.field-hint { font-size: var(--fs-xs); color: var(--muted); }
+.field-error { font-size: var(--fs-xs); color: var(--danger); }
+.field-required { color: var(--danger); }
+
+.input, .select, .textarea {
+  width: 100%;
+  min-height: var(--control);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-base);
+}
+
+.textarea { min-height: 92px; padding: var(--sp-3); resize: vertical; line-height: 1.7; }
+.input:hover, .select:hover, .textarea:hover { border-color: var(--muted); }
+.input:focus, .select:focus, .textarea:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-ring);
+  outline: none;
+}
+.input.invalid, .select.invalid, .textarea.invalid { border-color: var(--danger); }
+.input::placeholder, .textarea::placeholder { color: var(--placeholder); }
+.input:disabled, .select:disabled, .textarea:disabled { background: var(--canvas); color: var(--muted); }
+
+.input-group { display: flex; align-items: stretch; gap: var(--sp-2); flex-wrap: wrap; }
+/* A select with width:100% takes the whole row as its flex basis, so three of them overflow. */
+.input-group .select { flex: 1 1 88px; min-width: 0; width: auto; }
+
+/* ---------- select: bespoke picker ----------
+   The popup of a plain <select> is drawn by the OS: it ignores the theme, the font and the RTL direction,
+   so a dark install shows a white system list. appearance: base-select hands both halves to CSS — the
+   closed box and ::picker(select) — while the element stays a real <select>, so every binding, the
+   keyboard (arrows, typeahead, Esc) and the accessible name are unchanged. Browsers that do not know the
+   property keep the styled box and show their own list; nothing here is needed for the control to work.
+   Keyed on the element, not on .select: Pipeline.razor and KanbanBoard.razor put class="input" on their
+   <select> filters, and a class selector would have left those two with the system popup. */
+select,
+select::picker(select) { appearance: base-select; }
+
+select {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  /* the selected option is the box's own content, so the chevron has to sit at the trailing edge */
+  justify-content: space-between;
+  /* Each select announces itself as a position anchor under the name its markup carries in --orbit-field
+     (SelectField emits a per-instance one). The picker reads the same property, so a popup lines up with its
+     own field instead of the last select on the page. A field without the property falls back to `none` and
+     simply sizes its popup to the option text — never to the viewport. */
+  anchor-name: var(--orbit-field, none);
+}
+
+select::picker-icon {
+  flex: none;
+  /* The default affordance is an OS triangle. content:"" drops it and the Tabler chevron-down — the same
+     icon family the rest of the app draws from — is painted through a mask so it follows currentColor. */
+  content: "";
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  color: var(--muted);
+  transition: transform 160ms ease, color 160ms ease;
+}
+
+select:hover::picker-icon { color: var(--ink-soft); }
+select:open { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-ring); }
+select:open::picker-icon { color: var(--brand); transform: rotate(180deg); }
+
+select::picker(select) {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  padding: var(--sp-1);
+  /* The rule for every dropdown: never narrower than the field it belongs to, never wider than its longest
+     option, drawn directly under that field. A percentage cannot express that — on this pseudo-element it
+     resolves against the VIEWPORT, not the select, so the old min-inline-size:100% stretched a 537px field's
+     list to 1497px, all the way to the window edge (measured in Chromium 158). anchor-size() is the field. */
+  position-anchor: var(--orbit-field, auto);
+  inline-size: max-content;
+  min-inline-size: anchor-size(width);
+  max-inline-size: calc(100vw - 2 * var(--sp-4));
+  /* Same call as the navigation drawer: RTL puts a long list's scrollbar on the panel's inner left edge,
+     where it reads as a stray strip. The list box flips, the options flip back, so rows stay RTL. */
+  direction: ltr;
+  /* discrete transitions let the list fade and rise instead of popping; @starting-style is the from-state */
+  transition: opacity 140ms ease, transform 140ms ease,
+              display 140ms allow-discrete, overlay 140ms allow-discrete;
+}
+
+@starting-style {
+  select::picker(select) { opacity: 0; transform: translateY(-6px) scaleY(0.97); }
+}
+
+select option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  direction: rtl;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+select option:hover,
+select option:focus-visible { background: var(--canvas); color: var(--ink); outline: none; }
+select option:checked { background: var(--brand-pale); color: var(--brand-dark); font-weight: 600; }
+select option:disabled { color: var(--muted); cursor: default; }
+select option:disabled:hover { background: none; }
+/* The tick on the selected row is drawn by the picker itself, not by a pseudo-element: with both
+   option::before and option::after measured as content:none the mark still renders. It stays inside the
+   list and does not mirror into the closed box, so there is nothing to hide here. */
+.input-affix {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  min-height: var(--control);
+}
+.input-affix:focus-within {
+  border-color: var(--brand);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--brand-ring);
+}
+/* NumberField puts a real .input inside this box, so the field was a bordered box inside a bordered box
+   and the inner width:100% made its flex basis the whole row: the unit chip was pushed past the border and
+   squeezed until «ریال» wrapped onto two lines. The box owns the outline, the input owns the text. */
+.input-affix > :is(.input, .select) {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding-inline: 0;
+  color: var(--ink);
+}
+.input-affix > :is(.input, .select):focus { box-shadow: none; }
+.input-affix > span { flex: none; white-space: nowrap; }
+.input-affix-field {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: none;
+  font: inherit; color: var(--ink); padding: 0 var(--sp-2);
+}
+.input-icon { flex: none; }
+
+/* A filter row mixes labelled fields (label + gap above the control, ~64px) with bare controls (36px).
+   Centering that line parks every bare select and button ~14px above its labelled neighbour, so the row
+   reads as steps. Anchoring it at the bottom gives all controls one shared baseline and lets a label grow
+   upwards instead of pushing its own field down. */
+.filterbar { display: flex; align-items: flex-end; gap: var(--sp-3); flex-wrap: wrap; }
+.filterbar-fields { display: flex; align-items: flex-end; gap: var(--sp-2); flex-wrap: wrap; }
+.filterbar-fields .select { min-width: 140px; }
+/* The 140px floor is for a standalone filter. Inside a Jalali triad the day/month/year selects share one
+   field, and the floor grew every date group to 436px — enough to spill the row onto another line, which is
+   where the multi-step rows came from. */
+.filterbar-fields .input-group .select, .filterbar .input-group .select { min-width: 0; }
+/* Without this the triad wraps inside its own box and a date field becomes two rows tall. */
+.filterbar-fields .input-group, .filterbar .input-group { flex-wrap: nowrap; }
+/* A control hand-rolled straight into the row (the Pipeline owner and priority selects) keeps width:100%,
+   whose flex basis is the entire row, so each one claimed a line of its own and the bar became a staircase. */
+.filterbar-fields > :is(.input, .select) { width: auto; }
+.filterbar-actions { display: flex; align-items: flex-end; gap: var(--sp-2); margin-inline-start: auto; }
+
+.check { display: flex; align-items: flex-start; gap: var(--sp-2); cursor: pointer; font-size: var(--fs-sm); }
+.check input { width: 18px; height: 18px; accent-color: var(--brand-fill); margin: 0; flex: none; }
+
+.switch { display: inline-flex; align-items: center; gap: var(--sp-3); cursor: pointer; }
+.switch input { position: absolute; opacity: 0; }
+.switch-track {
+  width: 40px; height: 22px; border-radius: var(--radius-pill);
+  background: var(--line-strong); transition: background 140ms ease; flex: none;
+  position: relative;
+}
+.switch-track::after {
+  content: ""; position: absolute; top: 3px; inset-inline-start: 3px;
+  width: 16px; height: 16px; border-radius: 50%; background: var(--switch-knob); transition: transform 140ms ease;
+  box-shadow: var(--shadow-sm);
+}
+.switch input:checked + .switch-track { background: var(--brand-fill); }
+.switch input:checked + .switch-track::after { transform: translateX(-18px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--brand); outline-offset: 2px; }
+.switch-label { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.switch.disabled { opacity: .55; cursor: not-allowed; }
+
+/* Bottom-anchored rows put short items on the baseline, which drops them below the selects they belong to.
+   Boxed to the control band instead, their text still reads centered against the neighbouring fields. */
+.filterbar :is(.check, .switch) {
+  min-height: var(--control);
+  align-items: center;
+}
+.filterbar > .small, .filterbar-actions > :is(.small, .muted) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+}
+.filterbar > .spinner {
+  align-self: flex-end;
+  margin-block-end: calc((var(--control) - 18px) / 2);
+}
+
+/* A hint or a validation error renders BELOW its control, which would lift that control off the shared
+   baseline again. Inside a filter row the caption is supplementary, so it hangs under the field. */
+.filterbar .field { position: relative; }
+.filterbar .field-hint, .filterbar .field-error {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  margin: 2px 0 0;
+  width: max-content;
+  max-width: 220px;
+}
+/* Room for the hung caption, so it cannot land on the panel below the bar. */
+.filterbar:has(.field-hint), .filterbar:has(.field-error) { padding-block-end: calc(var(--fs-xs) * 1.8 + var(--sp-1)); }
+
+.segmented {
+  display: inline-flex;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 2px;
+  gap: 2px;
+}
+.segmented button {
+  border: 0; background: transparent; border-radius: calc(var(--radius) - 2px);
+  padding: 0 var(--sp-3); min-height: 30px; cursor: pointer; color: var(--muted); font-size: var(--fs-sm);
+}
+.segmented button.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+.segmented--full { display: flex; width: 100%; }
+.segmented--full button { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); }
+
+/* Segmented options are the accessible way to offer three mutually exclusive choices in a menu. */
+.menu-pop-sep { height: 1px; background: var(--line); margin: var(--sp-1) var(--sp-1); }
+.menu-pop-caption {
+  font-size: var(--fs-xs); color: var(--muted); padding: var(--sp-2) var(--sp-3) var(--sp-1);
+}
+
+/* ---------- badges ---------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  background: var(--canvas);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge-brand { background: var(--brand-pale); color: var(--brand); }
+.badge-success { background: var(--success-pale); color: var(--success-ink); }
+.badge-warning { background: var(--warning-pale); color: var(--warning); }
+.badge-danger { background: var(--danger-pale); color: var(--danger); }
+.badge-info { background: var(--info-pale); color: var(--info); }
+.badge-outline { background: transparent; border: 1px solid var(--line-strong); color: var(--ink-soft); }
+
+.avatar {
+  width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center; font-size: var(--fs-sm); font-weight: 600;
+  color: var(--on-brand); background: var(--brand-fill); flex: none;
+}
+.avatar-sm { width: 26px; height: 26px; font-size: var(--fs-xs); }
+.avatar-lg { width: 44px; height: 44px; font-size: var(--fs-md); }
+
+/* ---------- tabs ---------- */
+
+.tabs { display: flex; gap: var(--sp-1); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tab {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 0 var(--sp-4); min-height: 44px;
+  color: var(--muted); font-size: var(--fs-base);
+  border-bottom: 2px solid transparent; white-space: nowrap;
+}
+.tab:hover { color: var(--ink); }
+.tab.active { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+.tab .count { font-size: var(--fs-xs); color: var(--muted); margin-inline-start: var(--sp-1); }
+
+/* ---------- tables ---------- */
+
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-base); }
+.table th {
+  text-align: start; font-weight: 600; color: var(--muted); font-size: var(--fs-xs);
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line);
+  background: var(--surface); white-space: nowrap; position: sticky; top: 0; z-index: 2;
+}
+.table th.sortable { cursor: pointer; user-select: none; }
+.table th.sortable:hover { color: var(--ink); }
+.table td { padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); vertical-align: middle; }
+/* Every cell body is one wrapper (DataGrid), so the card layout can keep the label and the value on the same
+   line without knowing what the column renders. */
+.table .cell-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.table tbody tr { transition: background 100ms ease; }
+.table tbody tr:hover { background: var(--surface-hover); }
+.table tbody tr:last-child td { border-bottom: 0; }
+.table .col-check { width: 40px; }
+.table .sort-mark { color: var(--brand); font-size: 9px; margin-inline-start: 4px; }
+.table .text-end { text-align: end; }
+.table .text-center { text-align: center; }
+.table tbody tr.tr--link { cursor: pointer; }
+.table-wrap { overflow: auto; max-height: calc(100vh - 260px); border-radius: var(--radius-lg); }
+
+/* ---------- mobile record cards ---------- */
+
+.record-list { display: flex; flex-direction: column; gap: var(--sp-3); }
+.record-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.record-card:hover { border-color: var(--brand); }
+.record-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+.record-card-title { font-weight: 600; font-size: var(--fs-md); }
+.record-card-meta { display: flex; flex-wrap: wrap; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.record-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+
+/* ---------- api keys ---------- */
+
+.orbit-key {
+  direction: ltr;
+  text-align: start;
+  min-width: 0;
+  margin-block-start: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: var(--canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-sm);
+  line-height: 1.9;
+  word-break: break-all;
+  user-select: all;
+}
+
+/* A latin token (header name, key prefix) inside a right-to-left sentence. */
+.orbit-key-inline {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  padding-inline-start: var(--sp-2);
+}
+
+/* ---------- outbound webhooks ---------- */
+
+/* The address is latin text inside a right-to-left card. It is isolated so the scheme stays on the correct
+   side and broken anywhere so a long URL widens the card rather than escaping it, as the tables used to. */
+.orbit-hook-url {
+  display: block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* The event list is a form of its own inside the modal: one column on a phone, two once there is room. */
+.orbit-hook-events {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  margin-block-start: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--canvas);
+}
+
+.orbit-hook-body { margin-block-start: var(--sp-2); }
+.orbit-hook-body > summary { cursor: pointer; }
+
+.orbit-hook-json {
+  direction: ltr;
+  text-align: start;
+  margin: var(--sp-2) 0 0;
+  padding: var(--sp-3);
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  white-space: pre;
+}
+
+@media (min-width: 834px) {
+  .orbit-hook-events { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--sp-5); }
+}
+
+/* ---------- live currency rates ---------- */
+
+/* The rate table talks to one feed, so its controls are a small form of their own above the grid. The field and
+   the switch share one baseline (align-items: end) and the buttons wrap under them on a phone, which is what kept
+   the filter bars from stepping. */
+.orbit-fx {
+  display: grid;
+  gap: var(--sp-3);
+  margin-block: var(--sp-4);
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.orbit-fx__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: end;
+}
+
+.orbit-fx__src { min-width: 0; }
+
+.orbit-fx__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.orbit-fx__result { display: grid; gap: var(--sp-2); }
+.orbit-fx__result .alert { margin: 0; }
+
+/* The deltas read as a ledger, not a paragraph: one line per currency, with the latin code isolated so the
+   numbers cannot flip sides inside the right-to-left sentence. */
+.orbit-fx__changes {
+  list-style: none;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.orbit-fx__changes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding-block: var(--sp-1);
+  border-block-start: 1px dashed var(--line);
+  font-size: var(--fs-sm);
+}
+
+.orbit-fx__changes li b {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.orbit-fx__up { color: var(--success); }
+.orbit-fx__down { color: var(--danger); }
+
+/* Provenance hangs under the number it explains, so the currency grid keeps its column count. */
+.orbit-rate-cell { display: grid; gap: 2px; min-width: 0; }
+
+@media (min-width: 834px) {
+  .orbit-fx__fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+
+/* ---------- kanban ---------- */
+
+.kanban { display: flex; gap: var(--sp-4); overflow-x: auto; padding-bottom: var(--sp-4); align-items: flex-start; }
+.kanban-col {
+  flex: 0 0 288px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 220px);
+}
+.kanban-col-head { padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-1); border-bottom: 1px solid var(--line); }
+.kanban-col-title { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-base); }
+.kanban-col-sum { font-size: var(--fs-xs); color: var(--muted); }
+.kanban-col-body { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); overflow-y: auto; min-height: 80px; }
+.kanban-col-body.drop-target { background: var(--brand-pale); outline: 2px dashed var(--brand); outline-offset: -6px; }
+.kanban-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2);
+  cursor: grab; box-shadow: var(--shadow-sm);
+}
+.kanban-card.dragging { opacity: 0.5; }
+.kanban-empty {
+  border: 1px dashed var(--line-strong); border-radius: var(--radius); padding: var(--sp-4);
+  color: var(--muted); font-size: var(--fs-xs); text-align: center;
+}
+.kanban-move { margin-block-start: var(--sp-1); }
+.input--sm { min-height: 32px; height: 32px; font-size: var(--fs-xs); padding-block: 2px; }
+.kanban-card-title { font-weight: 600; font-size: var(--fs-sm); }
+.stage-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* ---------- overlays ---------- */
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: var(--overlay);
+  display: grid; place-items: center; padding: var(--sp-4); z-index: 80;
+  animation: orbit-fade 140ms ease;
+}
+.modal {
+  background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+  width: min(560px, 100%); max-height: calc(100vh - 64px); display: flex; flex-direction: column;
+  animation: orbit-rise 160ms ease;
+}
+.modal-wide { width: min(920px, 100%); }
+.modal-head { padding: var(--sp-5); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
+.modal-body { padding: var(--sp-5); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-4); }
+.modal-foot { padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: var(--sp-2); }
+
+@keyframes orbit-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes orbit-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+.toast-stack {
+  position: fixed; inset-block-end: var(--sp-6); inset-inline-start: var(--sp-6);
+  display: flex; flex-direction: column; gap: var(--sp-2); z-index: 120;
+  /* Above every modal (z 80), and on a phone it is full width — without this the empty strip ate taps. */
+  pointer-events: none;
+}
+.toast {
+  background: var(--ink); color: var(--on-ink); border-radius: var(--radius);
+  padding: var(--sp-3) var(--sp-4); font-size: var(--fs-sm); box-shadow: var(--shadow-lg);
+  display: flex; align-items: flex-start; gap: var(--sp-3);
+  pointer-events: auto;
+  /* The stack is inset by --sp-6 on a phone, so a flat 380px cap overflowed a 360px viewport by 44px. */
+  max-width: min(380px, calc(100vw - (var(--sp-6) * 2)));
+  animation: orbit-rise 160ms ease;
+}
+.toast-success { background: var(--success); }
+.toast-danger { background: var(--danger); }
+.toast-warning { background: var(--warning); }
+.toast-info { background: var(--ink); }
+.toast-text { flex: 1; line-height: 1.7; }
+.toast-close {
+  background: none; border: 0; color: inherit; cursor: pointer; font: inherit;
+  padding: 0 2px; opacity: .75; flex: none;
+}
+.toast-close:hover { opacity: 1; }
+.toast-errors { margin: var(--sp-1) 0 0; padding-inline-start: var(--sp-4); font-size: var(--fs-xs); }
+
+.palette-backdrop {
+  position: fixed; inset: 0; background: var(--overlay); z-index: 90;
+  display: flex; justify-content: center; padding-top: 12vh;
+}
+.palette {
+  background: var(--surface); width: min(680px, calc(100% - 32px)); height: max-content;
+  max-height: 70vh; border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.palette-input { border: 0; outline: 0; padding: var(--sp-4) var(--sp-5); font-size: var(--fs-lg); font-family: inherit; }
+.palette-results { overflow-y: auto; padding: var(--sp-2) 0; }
+.palette-section { padding: var(--sp-3) var(--sp-5) var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
+.palette-item { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5); cursor: pointer; }
+.palette-item:hover, .palette-item.active { background: var(--brand-pale); }
+.palette-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); flex: none; max-width: 46%; }
+.palette-sub { flex: 1; min-width: 0; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-empty { padding: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); text-align: center; }
+.palette-kbd {
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 1px 6px;
+  font-size: var(--fs-xs); color: var(--muted); background: var(--canvas);
+}
+
+/* ---------- states ---------- */
+
+.state { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-12) var(--sp-6); text-align: center; }
+.state-icon { width: 48px; height: 48px; border-radius: 50%; background: var(--canvas); display: grid; place-items: center; color: var(--muted); }
+.state-title { font-weight: 600; font-size: var(--fs-md); }
+.state-body { color: var(--muted); font-size: var(--fs-sm); max-width: 46ch; line-height: 1.8; }
+
+.skeleton { background: linear-gradient(90deg, var(--skeleton) 25%, var(--skeleton-hi) 37%, var(--skeleton) 63%); background-size: 400% 100%; animation: orbit-shimmer 1.2s infinite; border-radius: var(--radius-sm); }
+@keyframes orbit-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+.skeleton-line { height: 12px; }
+.skeleton-row { height: 56px; }
+
+.spinner {
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--line-strong); border-top-color: var(--brand);
+  animation: orbit-spin 700ms linear infinite; flex: none;
+}
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+
+.progress { height: 6px; border-radius: var(--radius-pill); background: var(--line); overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--brand); border-radius: inherit; }
+
+/* ---------- misc ---------- */
+
+.divider { height: 1px; background: var(--line); border: 0; margin: var(--sp-4) 0; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+/* Base state for the phone/tablet toggles; the media queries below flip them. */
+.show-mobile { display: none; }
+.chip-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.chip {
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
+  padding: 4px 10px; font-size: var(--fs-xs); background: var(--surface); color: var(--ink-soft); cursor: pointer;
+}
+.chip.active { background: var(--brand-pale); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+
+.timeline { display: flex; flex-direction: column; }
+.timeline-item { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--sp-3); padding-bottom: var(--sp-4); }
+.timeline-marker { width: 28px; height: 28px; border-radius: 50%; background: var(--brand-pale); color: var(--brand); display: grid; place-items: center; font-size: var(--fs-xs); }
+.timeline-body { display: flex; flex-direction: column; gap: 2px; }
+.timeline-tags { margin-block-start: var(--sp-1); align-items: center; }
+
+.pager { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); flex-wrap: wrap; }
+.pager-pages { display: flex; align-items: center; gap: var(--sp-1); }
+.pager-page { min-width: 32px; height: 32px; border-radius: var(--radius-sm); border: 1px solid transparent; background: transparent; cursor: pointer; }
+.pager-page.active { background: var(--brand-pale); color: var(--brand); font-weight: 600; border-color: var(--brand); }
+
+/* Charts paint through the vendored ApexCharts build, so every figure is a string .NET already formatted
+   and this block only dresses the SVG: page font, page colours, and a tooltip that matches the palette. */
+.orbit-chart { position: relative; min-width: 0; }
+.orbit-chart-canvas { width: 100%; overflow: visible; }
+.orbit-chart--ring, .orbit-chart--ring .orbit-chart-canvas { height: 100%; }
+.orbit-chart-fallback { padding: var(--sp-5) 0; text-align: center; font-size: var(--fs-sm); color: var(--muted); }
+
+.apexcharts-canvas text,
+.apexcharts-tooltip,
+.apexcharts-xaxistooltip,
+.apexcharts-yaxistooltip,
+.apexcharts-legend-text,
+.apexcharts-no-data { font-family: "Vazirmatn", system-ui, sans-serif; }
+
+/* Apex writes its own background into the tooltip's style attribute, so a token needs !important. */
+.apexcharts-tooltip {
+  background: var(--tooltip-bg) !important;
+  border: 1px solid var(--tooltip-line) !important;
+  color: var(--tooltip-ink) !important;
+  border-radius: var(--radius) !important;
+  box-shadow: var(--shadow-lg) !important;
+  font-size: var(--fs-sm) !important;
+}
+.apexcharts-tooltip .apexcharts-tooltip-title {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-bottom: 1px solid var(--tooltip-line) !important;
+  color: var(--tooltip-ink) !important;
+  font-weight: 600;
+}
+.apexcharts-tooltip .apexcharts-tooltip-series-group,
+.apexcharts-tooltip .apexcharts-tooltip-text-y-value { color: var(--tooltip-ink) !important; font-weight: 600; }
+.apexcharts-tooltip .apexcharts-tooltip-text-y-label { color: var(--tooltip-ink-soft) !important; }
+.apexcharts-xaxistooltip, .apexcharts-yaxistooltip {
+  background: var(--tooltip-bg) !important;
+  border-color: var(--tooltip-line) !important;
+  color: var(--tooltip-ink) !important;
+}
+/* The pointer triangles are borders, so they need the plate colour too. */
+.apexcharts-xaxistooltip-bottom::before { border-bottom-color: var(--tooltip-line) !important; }
+.apexcharts-xaxistooltip-bottom::after { border-bottom-color: var(--tooltip-bg) !important; }
+.apexcharts-xaxistooltip-top::before { border-top-color: var(--tooltip-line) !important; }
+.apexcharts-xaxistooltip-top::after { border-top-color: var(--tooltip-bg) !important; }
+.apexcharts-tooltip-marker { width: 9px; height: 9px; }
+.apexcharts-datalabel { font-weight: 600; }
+.apexcharts-gridline { stroke: var(--line); }
+
+.chart-donut { display: flex; align-items: center; gap: var(--sp-5); flex-wrap: wrap; }
+.chart-donut-ring { position: relative; width: 196px; height: 196px; flex: none; }
+.chart-donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 2px; padding-inline: 32px; pointer-events: none; }
+.chart-donut-total { font-size: var(--fs-md); font-weight: 700; line-height: 1.25; }
+.chart-donut-caption { font-size: var(--fs-xs); color: var(--muted); }
+.chart-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); flex: 1; min-width: 180px; }
+.chart-legend li { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
+.chart-legend-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-legend-value { font-weight: 600; }
+.chart-legend-share { color: var(--muted); font-size: var(--fs-xs); min-width: 46px; text-align: end; }
+
+.funnel { display: flex; flex-direction: column; gap: var(--sp-4); }
+.funnel-row { display: flex; flex-direction: column; gap: var(--sp-1); }
+.funnel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-sm); }
+.funnel-label { color: var(--ink-soft); }
+.funnel-value { font-weight: 700; }
+.funnel-track { height: 12px; border-radius: var(--radius-pill); background: var(--canvas); overflow: hidden; }
+.funnel-fill { height: 100%; background: var(--brand); border-radius: inherit; min-width: 2px; transition: width 200ms ease; }
+.funnel-step { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); }
+.funnel-drop { color: var(--danger); }
+.funnel-rise { color: var(--success); }
+
+.dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: var(--sp-3) var(--sp-4); font-size: var(--fs-sm); }
+.dl dt { color: var(--muted); }
+.dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; word-break: normal; }
+/* max-width only bites once the truncated child is blockified; an inline anchor ignores it. */
+.dl dd .truncate { display: inline-block; max-width: 100%; vertical-align: bottom; }
+
+/* ---------- tablet: icon rail ---------- */
+
+@media (max-width: 1180px) {
+  .orbit-app { grid-template-columns: var(--sidebar-w-compact) minmax(0, 1fr); }
+  .orbit-nav-item { justify-content: center; padding: 0; }
+  .orbit-nav-item .label, .orbit-nav-item .count, .orbit-nav-label, .orbit-brand-name { display: none; }
+  .orbit-brand { justify-content: center; }
+  .grid-kpi > * { flex-basis: calc(50% - var(--sp-4) / 2 - 1px); }
+  .grid-sidebar { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- mobile: bottom nav + cards replace wide tables ---------- */
+
+@media (max-width: 833px) {
+  .orbit-app { grid-template-columns: minmax(0, 1fr); }
+  /* Only the inline sidebar retires on phones. The drawer renders the same .orbit-sidenav markup,
+     and a blanket display:none here made the hamburger open an invisible panel. */
+  .orbit-app > .orbit-sidenav-shell { display: none; }
+  .drawer .orbit-brand { justify-content: flex-start; }
+  .drawer .orbit-nav-item { justify-content: flex-start; padding: 0 var(--sp-3); }
+  .drawer .orbit-nav-item .label, .drawer .orbit-brand-name { display: inline; }
+  .drawer .orbit-nav-item .count { display: inline-block; }
+  .drawer .orbit-nav-label { display: block; }
+  .orbit-page { padding: var(--sp-4); padding-bottom: calc(var(--bottomnav-h) + var(--orbit-safe-bottom) + var(--sp-6)); gap: var(--sp-4); }
+  .orbit-topbar { padding: 0 var(--sp-4); gap: var(--sp-2); }
+  .orbit-topbar .hide-mobile { display: none; }
+  .hide-mobile { display: none !important; }
+  .show-mobile { display: block; }
+  .btn.show-mobile { display: inline-flex; }  .orbit-page-title { font-size: var(--fs-xl); }
+  .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .grid-kpi > * { flex-basis: 100%; }
+  .filterbar-fields, .filterbar-actions { width: 100%; margin-inline-start: 0; }
+  .filterbar-fields .select { flex: 1; min-width: 0; }
+  .desktop-only { display: none !important; }
+  /* A plain .table is the only thing that stays a table on a phone (the /settings role×permission matrix; every
+     DataGrid is .table--cards). With overflow:visible its 408px of columns painted straight out of the 325px
+     card and off the screen — document.scrollWidth 445 at a 414 viewport. The wrap owns the scroll again, so the
+     card border is always the frame, and the two things that made the table wider than the card (nowrap headers
+     and 16px cell padding) give way so this matrix needs no horizontal scrolling at all. */
+  .table-wrap { overflow-x: auto; max-height: none; }
+  .table:not(.table--cards) th { white-space: normal; }
+  .table:not(.table--cards) th,
+  .table:not(.table--cards) td { padding-inline: var(--sp-2); }
+
+  /* A record card head is title + action strip in one nowrap line, and the team cards measured 281px of
+     buttons inside a 262px card: «خاموش» hung off the left edge of the card and of the screen (document
+     scrollWidth 444 at a 384 viewport). The card-ified tables already solve this below; the same treatment
+     here, because .record-card-head is shared by 39 spots across the pages. The title also carries .row, so
+     the strip is selected as .row without .record-card-title rather than by position. */
+  .record-card-head { flex-wrap: wrap; row-gap: var(--sp-2); }
+  .record-card-head > .row:not(.record-card-title) { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); }
+  .record-card-head > .row:not(.record-card-title) .btn { padding-inline: var(--sp-2); gap: var(--sp-1); }
+
+  .orbit-bottomnav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed; inset-block-end: 0; inset-inline: 0;
+    min-height: calc(var(--bottomnav-h) + var(--orbit-safe-bottom));
+    background: var(--surface); border-top: 1px solid var(--line); z-index: 60;
+    padding-block-start: var(--sp-1);
+    padding-bottom: calc(var(--orbit-safe-bottom) + var(--sp-2));
+  }
+  .orbit-bottomnav a { display: grid; place-items: center; gap: 2px; color: var(--muted); font-size: 10px; min-height: var(--tap); }
+  /* span.icon is the wrapper, never the glyph: Icon.razor puts .icon on its own <svg>, so a rule on
+     .icon would stretch the drawing into the pill's box and the shape would hug the artwork. Sized around
+     a 24px glyph it keeps ~15px at the sides, which is what makes it read as an ellipse around the icon. */
+  .orbit-bottomnav span.icon { display: grid; place-items: center; width: 54px; height: 34px; border-radius: 999px; transition: background-color 140ms ease; }
+  .orbit-bottomnav a:hover span.icon, .orbit-bottomnav a:active span.icon { background: var(--brand-ring); }
+  .orbit-bottomnav a.active { color: var(--brand-dark); font-weight: 600; }
+  .orbit-bottomnav a.active span.icon { background: var(--brand-pale); }
+
+  .modal-backdrop { padding: 0; align-items: flex-end; }
+  .modal, .modal-wide { width: 100%; max-height: 92vh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  /*
+    The sheet is pinned to the viewport bottom, so its footer buttons land in the OS gesture band: measured at
+    390x844 the «فهمیدم، ذخیره‌اش کردم» button ended 4px from the screen edge and a real tap hit the system bar.
+    .orbit-bottomnav above already reserves that band the same way.
+  */
+  .modal-foot { padding-block-end: calc(var(--orbit-safe-bottom) + var(--sp-4)); }
+  .kanban-col { flex-basis: 82vw; }
+  .toast-stack { inset-inline: var(--sp-4); inset-block-end: calc(var(--bottomnav-h) + var(--orbit-safe-bottom) + var(--sp-4)); }
+  .toast { max-width: none; }
+  .btn, .input, .select, .orbit-nav-item { min-height: var(--tap); }
+}
+
+/* ---------- large desktop ---------- */
+
+@media (min-width: 1680px) {
+  :root { --sidebar-w: 240px; }
+  .orbit-page { padding: var(--sp-8); }
+  .grid-kpi > * { flex-basis: calc((100% - 5 * var(--sp-4)) / 6 - 1px); }
+}
+
+/* ---------- wide tables become stacked record cards on phones ----------
+   One markup: every <td> carries data-label, so the same grid renders as a table on
+   desktop and as a card on mobile without a second component tree. */
+
+@media (max-width: 833px) {
+  /* A detail page carries five or six actions; on a phone they must wrap instead of pushing the whole
+     document into horizontal scroll. */
+  .orbit-page-head > .row { flex-wrap: wrap; row-gap: var(--sp-2); }
+  .record-card-foot { flex-wrap: wrap; row-gap: var(--sp-2); }
+
+  /* Long emails and URLs are the common value here; without this they widen the grid track. */
+  .dl { grid-template-columns: minmax(88px, 132px) minmax(0, 1fr); }
+
+  /* Filters go two per row: a bare flex:1 leaves every select at 40px, unreadable and un-tappable. */
+  .filterbar-fields > * { flex: 1 1 150px; min-width: 0; }
+  .filterbar-fields .select { flex: none; }
+
+  /* A date field is three selects in one line, so it never fits the 164px paired track: measured on
+     /deals the boxes kept their content widths (62/64/76 = 218px inside 164px), wrapped onto two lines
+     and left the control narrower than the fields around it. Only JalaliDateField renders .input-group,
+     so this selector is exactly the date fields, with or without a page-side wrapper: the field takes the
+     whole row and its boxes divide it into equal thirds, lining the strip's edges up with the fields above. */
+  .filterbar-fields > :has(.input-group) { flex: 1 1 100%; }
+  .filterbar-fields .input-group { flex-wrap: nowrap; }
+  .filterbar-fields .input-group .select { flex: 1 1 0; min-width: 0; }
+
+  .table--cards thead { display: none; }
+  .table--cards,
+  .table--cards tbody,
+  .table--cards tr,
+  .table--cards td { display: block; width: 100%; }
+
+  .table--cards tr {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    padding: var(--sp-3);
+    margin-block-end: var(--sp-3);
+  }
+  .table--cards tr:hover { background: var(--surface); }
+  .table--cards td {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-3);
+    padding: 6px 0;
+    border: 0;
+    text-align: start;
+  }
+  .table--cards td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    flex: 0 0 auto;
+  }
+  /* The value column, not the far end of the row: «سررسید» measured 44px, the date line 152px and the
+     «عقب‌افتاده · ۲ روز پیش» badge 130px, so space-between put the label at one edge and split the other two
+     across the rest of the card. Beside the label they stack on their own lines instead. */
+  .table--cards td > .cell-body { flex: 1 1 auto; min-width: 0; align-items: flex-start; }
+  /* A cell with no label is the card title: full width, larger, first. */
+  .table--cards td:not([data-label]) { display: block; text-align: start; padding-block: var(--sp-1) var(--sp-2); }
+  .table--cards td[data-primary] { font-size: var(--fs-base); font-weight: 600; color: var(--ink); }
+  .table--cards td[data-primary]::before { display: none; }
+
+  /* An action strip is the one cell that cannot fit beside its own column name: three labelled buttons
+     plus «عملیات» measured 367px inside a 318px card and pushed the delete button off the screen. The
+     name is dropped where the cell is a button row, the strip may wrap, and the buttons tighten up —
+     each keeps its text for the accessible name and the tooltip. */
+  .table--cards td.text-end:has(> .cell-body > .row)::before { display: none; }
+  .table--cards td > .cell-body > .row { min-width: 0; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-1); }
+  .table--cards td > .cell-body > .row .btn { padding-inline: var(--sp-2); gap: var(--sp-1); }
+  .table--cards tr:last-child { margin-block-end: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* ---------- sign-in ---------- */
+.auth {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    /* Full-viewport screens have no sticky header, so they reserve the bands themselves. */
+    padding: calc(var(--sp-5) + var(--orbit-safe-top)) var(--sp-5) calc(var(--sp-5) + var(--orbit-safe-bottom));
+    background: radial-gradient(120% 120% at 100% 0%, var(--brand-pale) 0%, var(--canvas) 45%);
+}
+
+.auth-card {
+    width: min(420px, 100%);
+    padding: var(--sp-6);
+    box-shadow: var(--shadow);
+}
+
+.auth-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-6);
+}
+
+.auth-mark {
+    width: 42px;
+    height: 42px;
+    display: block;
+    flex: none;
+}
+
+.auth-title {
+    margin: 0;
+    font-size: var(--fs-xl);
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.auth-sub {
+    margin: 2px 0 0;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+}
+
+.auth-form {
+    display: grid;
+    gap: var(--sp-4);
+}
+
+.auth-foot {
+    margin: var(--sp-5) 0 0;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+    text-align: center;
+}
+
+/* The hybrid login screen names the server it is about to dial, with the way to change it beside it. */
+.auth-server {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-2) var(--sp-3);
+    margin: var(--sp-4) 0 0;
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--line);
+    font-size: var(--fs-xs);
+    color: var(--muted);
+    text-align: center;
+}
+
+.auth-server-url {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    unicode-bidi: isolate;
+    overflow-wrap: anywhere;
+}
+
+.auth-server a {
+    white-space: nowrap;
+    color: var(--brand);
+}
+
+/* ---------- inline alerts ---------- */
+.alert {
+    border-radius: var(--radius);
+    padding: var(--sp-3) var(--sp-4);
+    font-size: var(--fs-sm);
+    line-height: 1.7;
+    border: 1px solid transparent;
+}
+
+.alert + form,
+.alert + .auth-form {
+    margin-top: var(--sp-4);
+}
+
+.alert--danger {
+    background: var(--danger-pale);
+    border-color: var(--danger-line);
+    color: var(--danger);
+}
+
+.alert--warning {
+    background: var(--warning-pale);
+    border-color: var(--warning-line);
+    color: var(--warning);
+}
+
+.alert--info {
+    background: var(--brand-pale);
+    border-color: var(--brand-line);
+    color: var(--brand);
+}
+
+/* The «تست ارسال» result of a webhook endpoint reads green only when the receiver actually answered. */
+.alert--success {
+    background: var(--success-pale);
+    border-color: var(--success-line);
+    color: var(--success-ink);
+}

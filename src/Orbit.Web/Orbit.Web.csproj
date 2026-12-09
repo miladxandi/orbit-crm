@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <Description>
+      The browser host: a Blazor Web App whose pages all live in Orbit.Ui and whose data comes from the
+      Open API over Orbit.ApiClient. Nothing here knows the CRM domain.
+    </Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Orbit.Ui\Orbit.Ui.csproj" />
+    <ProjectReference Include="..\Orbit.ApiClient\Orbit.ApiClient.csproj" />
+  </ItemGroup>
+
+</Project>

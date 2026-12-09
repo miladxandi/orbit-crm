@@ -1,0 +1,1083 @@
+@page "/deals/{Id:guid}"
+@namespace Orbit.Ui.Pages
+@inject IOpportunityService Opportunities
+@inject ISettingsService Settings
+@inject ITeamService Team
+@inject IContactService Contacts
+@inject INoteService Notes
+@inject IAttachmentService Attachments
+@inject IActivityService Activities
+@inject ICallService Calls
+@inject ITaskService Tasks
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirms
+
+<PageTitle>فرصت فروش</PageTitle>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="فرصت بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="ReloadAsync">تلاش دوباره</Btn>
+            <a class="btn btn-ghost" href="/deals">بازگشت به فرصت‌ها</a>
+        </Actions>
+    </StatePanel>
+}
+else if (_deal is null)
+{
+    <div class="card card-pad">
+        @if (_loading)
+        {
+            <p class="small muted" role="status">در حال بارگذاری فرصت…</p>
+        }
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+    </div>
+}
+else
+{
+    <div class="orbit-page-head">
+        <div>
+            <p class="orbit-page-sub">
+                <a class="link" href="/deals">فرصت‌های فروش</a>
+                <span aria-hidden="true"> ← </span>
+                <span>@_deal.Title</span>
+            </p>
+            <h1 class="orbit-page-title">@_deal.Title</h1>
+            <div class="chip-row" style="margin-block-start:var(--sp-2)">
+                <Badge Label="@_deal.StageName">
+                    <span class="stage-dot" style="@($"background:{_deal.StageColor ?? "var(--brand)"}")"></span>
+                </Badge>
+                <StatusBadge Value="@_deal.Status" />
+                <MoneyText Amount="@_deal.Amount" CurrencyCode="@_deal.CurrencyCode" Compact="false" />
+                <span class="small muted">مسئول: @_deal.OwnerName</span>
+                @if (_deal.Status == OpportunityStatus.Open)
+                {
+                    <span class="small muted">پیش‌بینی وزنی:
+                        <MoneyText Amount="@_deal.WeightedAmountInDefault" CurrencyCode="@_defaultCurrency" /></span>
+                }
+            </div>
+        </div>
+        <div class="row">
+            @if (_deal.Status == OpportunityStatus.Open && Session.Can(Permissions.DealsClose))
+            {
+                <Btn Variant="success" Icon="check" OnClick="OpenWon">بستن: برد</Btn>
+                <Btn Variant="danger" Icon="close" OnClick="OpenLost">بستن: باخت</Btn>
+            }
+            @if (Session.Can(Permissions.DealsEdit))
+            {
+                <Btn Variant="outline" Icon="edit" OnClick="OpenEdit">ویرایش</Btn>
+            }
+        </div>
+    </div>
+
+    @if (_deal.Status != OpportunityStatus.Open)
+    {
+        <div class="alert @(_deal.Status == OpportunityStatus.Won ? "alert-success" : "alert-danger")"
+             style="margin-block-start:var(--sp-4)">
+            @if (_deal.Status == OpportunityStatus.Lost && !string.IsNullOrWhiteSpace(_deal.LostReason))
+            {
+                <text>دلیل باخت: @_deal.LostReason · بستن <DateText Utc="@_deal.ClosedAtUtc" /></text>
+            }
+            else
+            {
+                <text>@ClosedSummary · بسته شد <DateText Utc="@_deal.ClosedAtUtc" /></text>
+            }
+        </div>
+    }
+
+    <div class="rail" role="list" aria-label="مراحل خطوط فروش">
+        @foreach (var stage in _activeStages)
+        {
+            var isCurrent = stage.Id == _deal.StageId;
+            var isDone = _stepRank.TryGetValue(stage.Id, out var rank) && rank < _currentRank;
+            <div class="rail-step @(isCurrent ? "rail-current" : isDone ? "rail-done" : "")" role="listitem">
+                @if (Session.Can(Permissions.DealsEdit) && _deal.Status == OpportunityStatus.Open && !isCurrent)
+                {
+                    <button type="button" class="rail-btn" @onclick="() => RequestStageAsync(stage)">
+                        <span class="stage-dot" style="@($"background:{stage.Color ?? "var(--brand)"}")"></span>
+                        @stage.Name
+                    </button>
+                }
+                else
+                {
+                    <span class="rail-static">
+                        <span class="stage-dot" style="@($"background:{stage.Color ?? "var(--brand)"}")"></span>
+                        @stage.Name
+                    </span>
+                }
+                @if (stage.Probability > 0)
+                {
+                    <span class="rail-prob orbit-num">@OrbitFormat.Percent(stage.Probability)</span>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="grid-sidebar" style="margin-block-start:var(--sp-5)">
+        <div class="stack">
+            @if (Session.Can(Permissions.DealsEdit) && _deal.Status == OpportunityStatus.Open)
+            {
+                <Card Title="ارزش و احتمال" Subtitle="درصد احتمال برد به‌صورت پیش‌فرض از خود مرحله می‌آید">
+                    <ChildContent>
+                        <div class="deal-form">
+                            <div>
+                                <NumberField Label="مبلغ" Value="@_vAmount" ValueChanged="@(v => _vAmount = v)"
+                                             Suffix="@OrbitFormat.CurrencyLabel(_vCurrency)" />
+                            </div>
+                            <SelectField TValue="CurrencyDto" Label="ارز" Items="_currencies" Value="@ValueCurrency"
+                                         ValueChanged="@(v => _vCurrency = v?.Code ?? _vCurrency)"
+                                         KeyField="@(c => c.Code)" TextField="@(c => $"""{c.Name} ({c.Code})""")" />
+                            <NumberField Label="درصد احتمال" Value="@_vProbability"
+                                         ValueChanged="@(v => _vProbability = v)"
+                                         Hint="@($"پیش‌فرض مرحلهٔ فعلی: {OrbitFormat.Percent(_dealStage?.Probability ?? 0)}")" />
+                            <JalaliDateField Label="تاریخ تخمینی بستن" Value="@_vCloseDate"
+                                             ValueChanged="@(v => _vCloseDate = v)" />
+                        </div>
+                        @if (_vAmountInDefault != _deal.AmountInDefault)
+                        {
+                            <p class="tiny muted">معادل در ارز پایه:
+                                <MoneyText Amount="@_vAmountInDefault" CurrencyCode="@_defaultCurrency" Compact="false" /></p>
+                        }
+                    </ChildContent>
+                    <Footer>
+                        <Btn Variant="primary" Size="sm" Busy="@_savingValue" OnClick="SaveValueAsync">ذخیرهٔ ارزش</Btn>
+                    </Footer>
+                </Card>
+            }
+
+            <Card Title="مشتری و مخاطبان">
+                <ChildContent>
+                    <div class="chip-row">
+                        @if (_deal.AccountId is { } accountId)
+                        {
+                            <a class="btn btn-outline btn-sm" href="/customers/@accountId">@_deal.AccountName</a>
+                            <Badge Tone="Tone.Info" Label="@OrbitLabels.AccountTypeLabel(_deal.AccountType ?? AccountType.Corporate)" />
+                        }
+                        @if (_deal.LeadId is { } leadId)
+                        {
+                            <a class="btn btn-outline btn-sm" href="/leads/@leadId">سرنخ: @_deal.LeadName</a>
+                        }
+                        @if (_deal.LeadSourceId is not null)
+                        {
+                            <Badge Tone="Tone.Neutral" Label="@($"منبع: {_deal.LeadSourceName}")" />
+                        }
+                        <span class="small muted">ایجاد: <DateText Utc="@_deal.CreatedAtUtc" ShowTime="true" />
+                            @if (!string.IsNullOrWhiteSpace(_deal.CreatedByName))
+                            {
+                                <text> توسط @_deal.CreatedByName</text>
+                            }
+                        </span>
+                    </div>
+                </ChildContent>
+            </Card>
+
+            <Card Title="رقبا">
+                <ChildContent>
+                    @if (string.IsNullOrWhiteSpace(_deal.Competitors))
+                    {
+                        <p class="small muted">رقیبی ثبت نشده است.</p>
+                    }
+                    else
+                    {
+                        <div class="chip-row">
+                            @foreach (var rival in _deal.Competitors
+                                           .Split(new[] { ',', '،', ';', '؛' },
+                                               StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            {
+                                <Badge Tone="Tone.Warning" Label="@rival" />
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="توضیحات">
+                <ChildContent>
+                    @if (string.IsNullOrWhiteSpace(_deal.Description))
+                    {
+                        <p class="small muted">توضیحی ثبت نشده است.</p>
+                    }
+                    else
+                    {
+                        <p class="small" style="line-height:2;white-space:pre-wrap">@_deal.Description</p>
+                    }
+                </ChildContent>
+            </Card>
+
+            @if (Session.Can(Permissions.DealsEdit) && _deal.Status == OpportunityStatus.Open)
+            {
+                <Card Title="کمیته خرید" Subtitle="نقش هر مخاطب در تصمیم خرید">
+                    <ChildContent>
+                        @if (_committee.Count == 0)
+                        {
+                            <p class="small muted">هنوز کسی به این فرصت متصل نیست.</p>
+                        }
+                        <div class="record-list">
+                            @foreach (var member in _committee)
+                            {
+                                var shown = _deal.Committee.FirstOrDefault(x => x.ContactId == member.ContactId)?.ContactName
+                                    ?? _candidates.FirstOrDefault(c => c.Id == member.ContactId)?.FullName;
+                                <div class="record-card">
+                                    <div class="record-card-head">
+                                        <span class="record-card-title truncate">
+                                            @(shown ?? member.ContactId.ToString("N"))
+                                        </span>
+                                        <div class="row">
+                                            @if (member.IsDecisionMaker)
+                                            {
+                                                <Badge Tone="Tone.Success" Label="تصمیم‌گیرنده" />
+                                            }
+                                            @if (member.IsBlocker)
+                                            {
+                                                <Badge Tone="Tone.Danger" Label="مانع" />
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(member.DealRole))
+                                            {
+                                                <Badge Tone="Tone.Neutral" Label="@member.DealRole" />
+                                            }
+                                            <Btn Variant="ghost" Size="sm" Icon="close" Title="حذف از کمیته"
+                                                 OnClick="() => RemoveMember(member.ContactId)" />
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                        @if (_candidates.Count > 0)
+                        {
+                            <div class="deal-form" style="margin-block-start:var(--sp-4)">
+                                <div>
+                                    <SelectField TValue="ContactListItemDto" Label="افزودن مخاطب" Items="_candidates"
+                                                 @bind-Value="@_newMember"
+                                                 KeyField="@(c => c.Id.ToString())" TextField="@(c => c.FullName)"
+                                                 Placeholder="انتخاب مخاطب" />
+                                </div>
+                                <TextField Label="نقش در این فرصت" Value="@_newRole" ValueChanged="@(v => _newRole = v)"
+                                           MaxLength="120" Placeholder="مثلاً مالک پروژه" />
+                                <CheckboxField Value="@_newDecision" ValueChanged="@(v => _newDecision = v)"
+                                               Label="تصمیم‌گیرنده" />
+                                <CheckboxField Value="@_newBlocker" ValueChanged="@(v => _newBlocker = v)" Label="مانع" />
+                            </div>
+                            <Btn Variant="outline" Size="sm" Icon="plus" OnClick="AddMember">افزودن به کمیته</Btn>
+                        }
+                        else if (_deal.AccountId is null)
+                        {
+                            <p class="tiny muted">برای افزودن کمیته، ابتدا یک مشتری متصل کنید. مخاطبان مشتری اینجا فهرست می‌شوند.</p>
+                        }
+                    </ChildContent>
+                    <Footer>
+                        <Btn Variant="primary" Size="sm" Busy="@_savingCommittee" OnClick="SaveCommitteeAsync">
+                            ذخیرهٔ کمیته
+                        </Btn>
+                    </Footer>
+                </Card>
+            }
+
+            <Card Title="یادداشت‌ها" Subtitle="@($"""{OrbitFormat.Number(_notes.Count)} یادداشت""")">
+                <ChildContent>
+                    @if (Session.Can(Permissions.DealsEdit))
+                    {
+                        <div class="stack-sm">
+                            <TextAreaField Value="@_noteDraft" ValueChanged="@(v => _noteDraft = v)" Rows="3"
+                                           Placeholder="یادداشت این دیدگاه یا تماس…" />
+                            <div class="row-between">
+                                <CheckboxField Value="@_notePin" ValueChanged="@(v => _notePin = v)" Label="سنجاق کردن" />
+                                <Btn Variant="outline" Size="sm" Icon="plus" Busy="@_savingNote" OnClick="AddNoteAsync">
+                                    ثبت یادداشت
+                                </Btn>
+                            </div>
+                        </div>
+                    }
+                    @if (_notes.Count == 0)
+                    {
+                        <p class="small muted">یادداشتی ثبت نشده است.</p>
+                    }
+                    else
+                    {
+                        <div class="record-list" style="margin-block-start:var(--sp-4)">
+                            @foreach (var note in _notes)
+                            {
+                                <div class="record-card">
+                                    <div class="record-card-head">
+                                        <span class="record-card-title">
+                                            @if (note.IsPinned)
+                                            {
+                                                <span title="سنجاق‌شده">⌖ </span>
+                                            }
+                                            @note.AuthorName
+                                        </span>
+                                        <span class="small muted"><DateText Utc="@note.CreatedAtUtc" Relative="true" /></span>
+                                    </div>
+                                    <p class="small" style="white-space:pre-wrap;line-height:1.9">@note.Body</p>
+                                    @if (Session.Can(Permissions.DealsEdit))
+                                    {
+                                        <div class="record-card-foot">
+                                            <Btn Variant="ghost" Size="sm" OnClick="() => TogglePinAsync(note)">
+                                                @(note.IsPinned ? "برداشتن سنجاق" : "سنجاق")
+                                            </Btn>
+                                            <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف یادداشت"
+                                                 OnClick="() => DeleteNoteAsync(note)" />
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="پیوست‌ها" Subtitle="@($"""{OrbitFormat.Number(_attachments.Count)} فایل""")">
+                <ChildContent>
+                    @if (Session.Can(Permissions.DealsEdit))
+                    {
+                        <div class="row">
+                            <InputFile OnChange="UploadAsync" class="input input--sm" aria-label="انتخاب فایل" />
+                            <span class="spinner @(_uploading ? "" : "hidden")" aria-hidden="true"></span>
+                        </div>
+                    }
+                    @if (_attachments.Count == 0)
+                    {
+                        <p class="small muted">فایلی ضمیمه نشده است.</p>
+                    }
+                    else
+                    {
+                        <div class="record-list" style="margin-block-start:var(--sp-3)">
+                            @foreach (var file in _attachments)
+                            {
+                                <div class="record-card">
+                                    <div class="record-card-head">
+                                        <a class="record-card-title truncate" href="@file.DownloadUrl" target="_blank"
+                                           rel="noopener">📎 @file.FileName</a>
+                                        <span class="small muted orbit-num">@OrbitFormat.Number(file.SizeBytes / 1024m) کیلوبایت</span>
+                                    </div>
+                                    <div class="record-card-meta">
+                                        <span>@file.CreatedByName</span>
+                                        <DateText Utc="@file.CreatedAtUtc" Relative="true" />
+                                        @if (Session.Can(Permissions.DealsEdit))
+                                        {
+                                            <button type="button" class="link" @onclick="() => DeleteFileAsync(file)">حذف</button>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+
+        <div class="stack">
+            <Card Title="اقدام بعدی">
+                <ChildContent>
+                    @if (_deal.Status == OpportunityStatus.Open && Session.Can(Permissions.DealsEdit))
+                    {
+                        <div class="stack-sm">
+                            <TextField Label="چه کاری، بعدی؟" Value="@_nextAction" ValueChanged="@(v => _nextAction = v)"
+                                       MaxLength="500" Placeholder="مثلاً ارسال پیش‌فاکتور" Hint="@(_deal.NextAction is null ? null : $"اقدام فعلی: {_deal.NextAction}")" />
+                            <JalaliDateField Label="تاریخ پیگیری" Value="@_nextDate" ValueChanged="@(v => _nextDate = v)" />
+                            <Btn Variant="primary" Size="sm" Busy="@_savingNext" OnClick="SaveNextAsync">ثبت قدم بعدی</Btn>
+                        </div>
+                    }
+                    else if (_deal.NextAction is null)
+                    {
+                        <p class="small muted">اقدام بعدی ثبت نشده است.</p>
+                    }
+                    else
+                    {
+                        <p class="strong">@_deal.NextAction</p>
+                        <p class="small muted">
+                            <DateText Utc="@_deal.NextActionDateUtc" />
+                            @if (_deal.NextActionDateUtc is { } due && _deal.NextActionDateUtc < DateTime.UtcNow)
+                            {
+                                <Badge Tone="Tone.Warning" Label="عقب افتاده" />
+                            }
+                        </p>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="تماس‌های مرتبط">
+                <Actions><a class="btn btn-ghost btn-sm" href="/calls">همهٔ تماس‌ها</a></Actions>
+                <ChildContent>
+                    @if (_calls.Count == 0)
+                    {
+                        <p class="small muted">تماسی برای این فرصت ثبت نشده است.</p>
+                    }
+                    else
+                    {
+                        <div class="record-list">
+                            @foreach (var call in _calls)
+                            {
+                                <a class="record-card" href="/calls/@call.Id">
+                                    <div class="record-card-head">
+                                        <span class="record-card-title truncate">@call.Purpose</span>
+                                        <StatusBadge Value="@call.Status" />
+                                    </div>
+                                    <div class="record-card-meta">
+                                        <span class="orbit-num"><DateText Utc="@call.ScheduledAtUtc" ShowTime="true" /></span>
+                                        <span>@call.OwnerName</span>
+                                    </div>
+                                </a>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="کارهای مرتبط">
+                <Actions><a class="btn btn-ghost btn-sm" href="/tasks">همهٔ کارها</a></Actions>
+                <ChildContent>
+                    @if (_tasks.Count == 0)
+                    {
+                        <p class="small muted">کاری برای این فرصت ثبت نشده است.</p>
+                    }
+                    else
+                    {
+                        <div class="record-list">
+                            @foreach (var task in _tasks)
+                            {
+                                <a class="record-card" href="/tasks/@task.Id">
+                                    <div class="record-card-head">
+                                        <span class="record-card-title truncate">@task.Title</span>
+                                        <StatusBadge Value="@task.Status" />
+                                    </div>
+                                    <div class="record-card-meta">
+                                        <span>سررسید <DateText Utc="@task.DueAtUtc" Relative="true" /></span>
+                                        <span>@task.OwnerName</span>
+                                    </div>
+                                </a>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="خط زمانی فعالیت">
+                <ChildContent>
+                    <Timeline Items="_timeline" />
+                </ChildContent>
+            </Card>
+        </div>
+    </div>
+}
+
+<Modal IsOpen="_editOpen" Title="ویرایش فرصت" Wide="true" Dismissable="@(!_savingEdit)" OnClose="CloseEdit">
+    <ChildContent>
+        @if (_editError is not null)
+        {
+            <StatePanel Icon="alert" Title="ذخیره نشد" Body="@_editError" />
+        }
+        <div class="deal-form">
+            <TextField Label="عنوان فرصت" Required="true" Value="@_eTitle" ValueChanged="@(v => _eTitle = v)"
+                       MaxLength="200" />
+            <SelectField TValue="TeamMemberDto" Label="مسئول" Items="_owners" @bind-Value="@_eOwner"
+                         KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)" Placeholder="خودم" />
+            <TextField Label="رقبا" Value="@_eCompetitors" ValueChanged="@(v => _eCompetitors = v)" MaxLength="1000" />
+            <SelectField TValue="LeadSourceDto" Label="منبع" Items="_sources" @bind-Value="@_eSource"
+                         KeyField="@(s => s.Id.ToString())" TextField="@(s => s.Name)" Placeholder="بدون منبع" />
+            <SelectField Label="اولویت" Items="_priorities" @bind-Value="@_ePriority"
+                         TextField="@(p => OrbitLabels.PriorityLabel(p))" />
+            <div class="deal-form-wide">
+                <TextAreaField Label="توضیحات" Value="@_eDescription" ValueChanged="@(v => _eDescription = v)" />
+            </div>
+        </div>
+    </ChildContent>
+    <Footer>
+        <Btn Variant="ghost" OnClick="CloseEdit" Disabled="@_savingEdit">انصراف</Btn>
+        <Btn Variant="primary" Busy="@_savingEdit" OnClick="SaveEditAsync">ذخیرهٔ تغییرات</Btn>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="_closeOpen" Title="@(_closingWon ? "ثبت برد" : "ثبت باخت")" Dismissable="@(!_saving)"
+       OnClose="() => _closeOpen = false">
+    <ChildContent>
+        <p class="small">
+            @_deal?.Title ·
+            @if (_deal is not null)
+            {
+                <MoneyText Amount="@_deal.Amount" CurrencyCode="@_deal.CurrencyCode" Compact="false" />
+            }
+        </p>
+        @if (_closingWon)
+        {
+            <p class="small muted">با تأیید، فرصت به مرحلهٔ «@(_stages.FirstOrDefault(s => s.IsWon && s.IsActive)?.Name ?? "برنده")» منتقل و وضعیت آن بسته می‌شود.</p>
+        }
+        else
+        {
+            <TextField Label="دلیل باخت" Required="true" Value="@_lostReason" ValueChanged="@(v => _lostReason = v)"
+                       MaxLength="500" Placeholder="مثلاً قیمت بالاتر یا رد بودجه" Error="@_lostReasonError" />
+        }
+    </ChildContent>
+    <Footer>
+        <Btn Variant="ghost" OnClick="() => _closeOpen = false" Disabled="@_saving">انصراف</Btn>
+        <Btn Variant="@(_closingWon ? "success" : "danger")" Busy="@_saving" OnClick="ConfirmCloseAsync">
+            @(_closingWon ? "ثبت برد" : "ثبت باخت")
+        </Btn>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="_moveLostStage is not null" Title="انتقال به مرحلهٔ باخت" Dismissable="@(!_saving)"
+       OnClose="() => _moveLostStage = null">
+    <ChildContent>
+        <p class="small">
+            برای بستن فرصت در مرحلهٔ «@_moveLostStage?.Name» دلیل باخت الزامی است.
+        </p>
+        <TextField Label="دلیل باخت" Required="true" Value="@_lostReason" ValueChanged="@(v => _lostReason = v)"
+                   MaxLength="500" Error="@_lostReasonError" />
+    </ChildContent>
+    <Footer>
+        <Btn Variant="ghost" OnClick="() => _moveLostStage = null" Disabled="@_saving">انصراف</Btn>
+        <Btn Variant="danger" Busy="@_saving" OnClick="MoveToLostAsync">انتقال و ثبت باخت</Btn>
+    </Footer>
+</Modal>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private OpportunityDto? _deal;
+    private IReadOnlyList<PipelineStageDto> _stages = [];
+    private IReadOnlyList<CurrencyDto> _currencies = [];
+    private IReadOnlyList<LeadSourceDto> _sources = [];
+    private IReadOnlyList<TeamMemberDto> _owners = [];
+    private IReadOnlyList<ContactListItemDto> _candidates = [];
+    private IReadOnlyList<NoteDto> _notes = [];
+    private IReadOnlyList<AttachmentDto> _attachments = [];
+    private IReadOnlyList<CallListItemDto> _calls = [];
+    private IReadOnlyList<TaskDto> _tasks = [];
+    private IReadOnlyList<ActivityDto> _timeline = [];
+    private static readonly Priority[] _priorities = Enum.GetValues<Priority>();
+
+    private string _defaultCurrency = Currencies.Default;
+    private bool _loading = true;
+    private string? _error;
+
+    private bool _savingValue;
+    private decimal _vAmount;
+    private string _vCurrency = Currencies.Default;
+    private decimal _vProbability;
+    private DateTime? _vCloseDate;
+
+    private bool _savingNext;
+    private string? _nextAction;
+    private DateTime? _nextDate;
+
+    private bool _editOpen;
+    private bool _savingEdit;
+    private string? _editError;
+    private string _eTitle = "";
+    private string? _eCompetitors;
+    private string? _eDescription;
+    private LeadSourceDto? _eSource;
+    private TeamMemberDto? _eOwner;
+    private Priority _ePriority;
+
+    private List<CommitteeMemberInput> _committee = [];
+    private ContactListItemDto? _newMember;
+    private string? _newRole;
+    private bool _newDecision;
+    private bool _newBlocker;
+    private bool _savingCommittee;
+
+    private string? _noteDraft;
+    private bool _notePin;
+    private bool _savingNote;
+    private bool _uploading;
+
+    private bool _closeOpen;
+    private bool _saving;
+    private bool _closingWon;
+    private string? _lostReason;
+    private string? _lostReasonError;
+    private PipelineStageDto? _moveLostStage;
+
+    private IReadOnlyList<PipelineStageDto> _activeStages => _stages.Where(s => s.IsActive).ToList();
+
+    private PipelineStageDto? _dealStage => _stages.FirstOrDefault(s => s.Id == _deal?.StageId);
+
+    private string ClosedSummary => _deal is { Status: OpportunityStatus.Won }
+        ? "این فرصت برنده شد"
+        : "این فرصت باخته شد";
+
+    private int _currentRank => _deal is { } deal && _stepRank.TryGetValue(deal.StageId, out var rank) ? rank : -1;
+
+    private Dictionary<Guid, int> _stepRank =>
+        _activeStages.Select((s, i) => (s.Id, i)).ToDictionary(x => x.Id, x => x.i);
+
+    private CurrencyDto? ValueCurrency => _currencies.FirstOrDefault(c => c.Code == _vCurrency);
+
+    private decimal _vAmountInDefault
+    {
+        get
+        {
+            if (_deal is null) return 0m;
+            var from = _currencies.FirstOrDefault(c => c.Code == _deal.CurrencyCode);
+            var to = _currencies.FirstOrDefault(c => c.Code == _defaultCurrency);
+            if (from is null || to is null || from.ToDefaultRate == 0m || to.ToDefaultRate == 0m)
+            {
+                return _deal.AmountInDefault;
+            }
+
+            return Math.Round(_vAmount * from.ToDefaultRate / to.ToDefaultRate, 2, MidpointRounding.AwayFromZero);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _stages = await Settings.ListStagesAsync();
+            _currencies = await Settings.ListCurrenciesAsync();
+            _sources = await Settings.ListSourcesAsync();
+            _owners = await Team.ListAsync();
+            _defaultCurrency = _currencies.FirstOrDefault(c => c.IsDefault)?.Code ?? Currencies.Default;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _error = null;
+        try
+        {
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _deal = await Opportunities.GetAsync(Id);
+        _vAmount = _deal.Amount;
+        _vCurrency = _deal.CurrencyCode;
+        _vProbability = _deal.Probability;
+        _vCloseDate = _deal.ExpectedCloseDateUtc;
+        _nextAction = _deal.NextAction;
+        _nextDate = _deal.NextActionDateUtc;
+        _committee = _deal.Committee.Select(c => new CommitteeMemberInput
+        {
+            ContactId = c.ContactId,
+            RelationshipId = c.RelationshipId,
+            DealRole = c.DealRole,
+            IsDecisionMaker = c.IsDecisionMaker,
+            IsBlocker = c.IsBlocker
+        }).ToList();
+
+        _notes = await Notes.ListForAsync(null, null, null, Id);
+        _attachments = await Attachments.ListForAsync(null, null, null, Id);
+        _timeline = await Activities.TimelineAsync("deal", Id);
+        var calls = await Calls.ListAsync(new CallFilters { OpportunityId = Id, PageSize = 20 });
+        _calls = calls.Items;
+        var tasks = await Tasks.ListAsync(new TaskFilters { OpportunityId = Id, PageSize = 20 });
+        _tasks = tasks.Items;
+
+        _candidates = _deal.AccountId is { } accountId
+            ? (await Contacts.ListAsync(new ContactFilters
+            {
+                AccountId = accountId,
+                Page = 1,
+                PageSize = ListQuery.MaxPageSize
+            })).Items
+            : [];
+    }
+
+    private decimal ToDefault(decimal amount, string code)
+    {
+        var from = _currencies.FirstOrDefault(c => c.Code == code);
+        var to = _currencies.FirstOrDefault(c => c.IsDefault);
+        if (from is null || to is null || to.ToDefaultRate == 0m) return amount;
+        return Math.Round(amount * from.ToDefaultRate / to.ToDefaultRate, 2, MidpointRounding.AwayFromZero);
+    }
+
+    private async Task SaveValueAsync()
+    {
+        if (_deal is not { } deal) return;
+        _savingValue = true;
+        try
+        {
+            await Opportunities.UpdateAsync(deal.Id, BuildUpdate(deal,
+                amountOverride: _vAmount, currencyOverride: _vCurrency,
+                probabilityOverride: _vProbability > 0 ? (int)_vProbability : (int?)null,
+                closeDateOverride: _vCloseDate));
+            Toasts.Success("ارزش و احتمال ذخیره شد.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _savingValue = false;
+        }
+    }
+
+    private static UpdateOpportunityRequest BuildUpdate(OpportunityDto deal, decimal? amountOverride = null,
+        string? currencyOverride = null, int? probabilityOverride = null, DateTime? closeDateOverride = null,
+        Priority? priorityOverride = null, Guid? ownerId = null, Guid? sourceId = null,
+        string? titleOverride = null, string? competitorsOverride = null, string? descriptionOverride = null)
+        => new()
+        {
+            Title = (titleOverride ?? deal.Title).Trim(),
+            AccountId = deal.AccountId,
+            LeadId = deal.LeadId,
+            StageId = deal.StageId,
+            OwnerId = ownerId ?? deal.OwnerId,
+            LeadSourceId = sourceId ?? deal.LeadSourceId,
+            Amount = amountOverride ?? deal.Amount,
+            CurrencyCode = currencyOverride ?? deal.CurrencyCode,
+            Probability = probabilityOverride ?? deal.Probability,
+            ExpectedCloseDateUtc = closeDateOverride ?? deal.ExpectedCloseDateUtc,
+            Priority = priorityOverride ?? deal.Priority,
+            Description = descriptionOverride ?? deal.Description,
+            NextAction = deal.NextAction,
+            NextActionDateUtc = deal.NextActionDateUtc,
+            Competitors = competitorsOverride ?? deal.Competitors
+        };
+
+    private async Task SaveNextAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_nextAction))
+        {
+            Toasts.Error("متن اقدام بعدی الزامی است.");
+            return;
+        }
+
+        _savingNext = true;
+        try
+        {
+            await Opportunities.UpdateNextStepAsync(Id, new UpdateNextStepRequest
+            {
+                NextAction = _nextAction.Trim(),
+                NextActionDateUtc = _nextDate
+            });
+            Toasts.Success("قدم بعدی ثبت شد.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _savingNext = false;
+        }
+    }
+
+    private void OpenEdit()
+    {
+        if (_deal is not { } deal) return;
+        _editError = null;
+        _eTitle = deal.Title;
+        _eCompetitors = deal.Competitors;
+        _eDescription = deal.Description;
+        _eSource = _sources.FirstOrDefault(s => s.Id == deal.LeadSourceId);
+        _eOwner = _owners.FirstOrDefault(m => m.Id == deal.OwnerId);
+        _ePriority = deal.Priority;
+        _editOpen = true;
+    }
+
+    private void CloseEdit()
+    {
+        if (!_savingEdit) _editOpen = false;
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (_deal is not { } deal) return;
+        if (string.IsNullOrWhiteSpace(_eTitle))
+        {
+            _editError = "عنوان فرصت الزامی است.";
+            return;
+        }
+
+        _savingEdit = true;
+        _editError = null;
+        try
+        {
+            await Opportunities.UpdateAsync(deal.Id, BuildUpdate(deal,
+                titleOverride: _eTitle, competitorsOverride: _eCompetitors, descriptionOverride: _eDescription,
+                sourceId: _eSource?.Id, ownerId: _eOwner?.Id, priorityOverride: _ePriority));
+            Toasts.Success("فرصت به‌روزرسانی شد.");
+            _editOpen = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _editError = ex.Message;
+        }
+        finally
+        {
+            _savingEdit = false;
+        }
+    }
+
+    private void AddMember()
+    {
+        if (_newMember is null)
+        {
+            Toasts.Error("ابتدا یک مخاطب انتخاب کنید.");
+            return;
+        }
+        if (_committee.Any(m => m.ContactId == _newMember.Id)) return;
+
+        _committee.Add(new CommitteeMemberInput
+        {
+            ContactId = _newMember.Id,
+            DealRole = string.IsNullOrWhiteSpace(_newRole) ? null : _newRole.Trim(),
+            IsDecisionMaker = _newDecision,
+            IsBlocker = _newBlocker
+        });
+        _newMember = null;
+        _newRole = null;
+        _newDecision = false;
+        _newBlocker = false;
+    }
+
+    private void RemoveMember(Guid contactId) => _committee.RemoveAll(m => m.ContactId == contactId);
+
+    private async Task SaveCommitteeAsync()
+    {
+        _savingCommittee = true;
+        try
+        {
+            await Opportunities.SetCommitteeAsync(Id, new UpdateCommitteeRequest { Members = _committee });
+            Toasts.Success("کمیته خرید ذخیره شد.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _savingCommittee = false;
+        }
+    }
+
+    private async Task AddNoteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_noteDraft)) return;
+        _savingNote = true;
+        try
+        {
+            await Notes.CreateAsync(new CreateNoteRequest
+            {
+                Body = _noteDraft.Trim(),
+                OpportunityId = Id,
+                Pin = _notePin
+            });
+            _noteDraft = null;
+            _notePin = false;
+            _notes = await Notes.ListForAsync(null, null, null, Id);
+            Toasts.Success("یادداشت ثبت شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _savingNote = false;
+        }
+    }
+
+    private async Task TogglePinAsync(NoteDto note)
+    {
+        try
+        {
+            await Notes.UpdateAsync(note.Id, new CreateNoteRequest
+            {
+                Body = note.Body,
+                OpportunityId = Id,
+                Pin = !note.IsPinned
+            });
+            _notes = await Notes.ListForAsync(null, null, null, Id);
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task DeleteNoteAsync(NoteDto note)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف یادداشت", "این یادداشت حذف شود؟", "حذف", "انصراف");
+        if (!ok) return;
+        try
+        {
+            await Notes.DeleteAsync(note.Id);
+            _notes = await Notes.ListForAsync(null, null, null, Id);
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        if (_deal is null) return;
+        _uploading = true;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(20 * 1024 * 1024);
+            await Attachments.UploadAsync(null, _deal.AccountId, null, Id, e.File.Name, e.File.ContentType, stream);
+            _attachments = await Attachments.ListForAsync(null, null, null, Id);
+            Toasts.Success($"«{e.File.Name}» ضمیمه شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task DeleteFileAsync(AttachmentDto file)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف فایل", $"""فایل «{file.FileName}» حذف شود؟""", "حذف", "انصراف");
+        if (!ok) return;
+        try
+        {
+            await Attachments.DeleteAsync(file.Id);
+            _attachments = await Attachments.ListForAsync(null, null, null, Id);
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task RequestStageAsync(PipelineStageDto stage)
+    {
+        if (_deal is null) return;
+        if (stage.IsLost)
+        {
+            _lostReason = null;
+            _lostReasonError = null;
+            _moveLostStage = stage;
+            return;
+        }
+        if (stage.IsWon && !Session.Can(Permissions.DealsClose))
+        {
+            Toasts.Error("ثبت برد فقط برای مسئول بسته‌شدن فرصت‌ها مجاز است.");
+            return;
+        }
+
+        try
+        {
+            await Opportunities.MoveStageAsync(Id, new MoveStageRequest { StageId = stage.Id });
+            Toasts.Success($"فرصت به مرحلهٔ «{stage.Name}» منتقل شد.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task MoveToLostAsync()
+    {
+        if (_moveLostStage is not { } stage) return;
+        if (string.IsNullOrWhiteSpace(_lostReason))
+        {
+            _lostReasonError = "برای بستن فرصت به‌عنوان «باخته» دلیل آن الزامی است.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Opportunities.MoveStageAsync(Id, new MoveStageRequest
+            {
+                StageId = stage.Id,
+                LostReason = _lostReason.Trim()
+            });
+            Toasts.Success("فرصت باخته ثبت شد.");
+            _moveLostStage = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _lostReasonError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void OpenWon()
+    {
+        if (!_stages.Any(s => s.IsWon && s.IsActive))
+        {
+            Toasts.Error("مرحلهٔ فعال «برنده» در تنظیمات خطوط فروش تعریف نشده است.");
+            return;
+        }
+        _closingWon = true;
+        _closeOpen = true;
+    }
+
+    private void OpenLost()
+    {
+        if (!_stages.Any(s => s.IsLost && s.IsActive))
+        {
+            Toasts.Error("مرحلهٔ فعال «باخته» در تنظیمات خطوط فروش تعریف نشده است.");
+            return;
+        }
+        _closingWon = false;
+        _lostReason = null;
+        _lostReasonError = null;
+        _closeOpen = true;
+    }
+
+    private async Task ConfirmCloseAsync()
+    {
+        if (_deal is null) return;
+        var stage = _stages.FirstOrDefault(s => _closingWon ? s.IsWon && s.IsActive : s.IsLost && s.IsActive);
+        if (stage is null) return;
+        if (!_closingWon && string.IsNullOrWhiteSpace(_lostReason))
+        {
+            _lostReasonError = "برای بستن به‌عنوان «باخته» دلیل آن الزامی است.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Opportunities.MoveStageAsync(Id, new MoveStageRequest
+            {
+                StageId = stage.Id,
+                LostReason = _closingWon ? null : _lostReason?.Trim()
+            });
+            Toasts.Success(_closingWon ? "فرصت برنده ثبت شد." : "فرصت باخته ثبت شد.");
+            _closeOpen = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _lostReasonError = ex.Message;
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

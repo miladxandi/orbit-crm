@@ -1,0 +1,24 @@
+@namespace Orbit.Ui.Components
+
+<span class="@Css" title="@Full">@Text</span>
+
+@code {
+    [Parameter] public decimal Amount { get; set; }
+
+    [Parameter] public string? CurrencyCode { get; set; }
+
+    /// <summary>Shortens to هزار/میلیون/میلیارد so KPI tiles never wrap.</summary>
+    [Parameter] public bool Compact { get; set; } = true;
+
+    /// <summary>Adds the +/- sign, used for pipeline movement.</summary>
+    [Parameter] public bool Signed { get; set; }
+
+    [Parameter] public string Css { get; set; } = "orbit-num";
+
+    private string Text => Signed
+        ? OrbitFormat.SignedMoney(Amount, CurrencyCode)
+        : OrbitFormat.Money(Amount, CurrencyCode, Compact);
+
+    /// <summary>The exact figure stays available on hover.</summary>
+    private string Full => OrbitFormat.Money(Amount, CurrencyCode, compact: false);
+}

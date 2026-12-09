@@ -1,0 +1,21 @@
+@namespace Orbit.Ui.Components
+
+@if (Points.Count == 0)
+{
+    <StatePanel Title="داده‌ای برای نمایش نیست" />
+}
+else
+{
+    <OrbitChart Spec="Spec()" AriaLabel="@AriaLabel" />
+}
+
+@code {
+    [Parameter] public IReadOnlyList<ChartPoint> Points { get; set; } = [];
+    [Parameter] public Func<decimal, string>? ValueText { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "نمودار روند";
+    [Parameter] public int Height { get; set; } = 250;
+
+    private string Text(decimal value) => ValueText?.Invoke(value) ?? OrbitFormat.Number(value);
+
+    private ChartSpec Spec() => ChartSpecs.Trend(Points, Text, ValueText is not null, Height);
+}

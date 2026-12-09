@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <!-- iOS reads these instead of the manifest for a home-screen add: standalone chrome and the name
+         under the icon. The status bar stays in the page colour, which orbit-theme-boot.js keeps synced. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="اوربیت" />
+    <base href="/" />
+    <title>اوربیت | مدیریت ارتباط با مشتری</title>
+
+    <link rel="preload" href="/_content/Orbit.Ui/fonts/vazirmatn-var.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/_content/Orbit.Ui/css/orbit-ui.css" />
+    <link rel="stylesheet" href="Orbit.Web.styles.css" />
+    <!-- ApexCharts ships inside the UI library: the hybrid host has no internet to fetch a charting CDN from. -->
+    <link rel="stylesheet" href="/_content/Orbit.Ui/libs/apexcharts/apexcharts.css" />
+
+    <!-- The SVG stays crisp at every tab zoom; the rasters are what Android and iOS actually install. -->
+    <link rel="icon" type="image/svg+xml" href="/_content/Orbit.Ui/img/orbit-logo.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Deliberately not deferred: it sets html[data-theme] before the browser paints anything. -->
+    <script src="/_content/Orbit.Ui/js/orbit-theme-boot.js"></script>
+</head>
+
+<body>
+    <Routes @rendermode="RenderMode" />
+
+    <script src="_framework/blazor.web.js"></script>
+    <script src="/_content/Orbit.Ui/js/orbit-ui.js"></script>
+    <script src="/_content/Orbit.Ui/js/orbit-charts.js"></script>
+    <!-- Web host only: registers /sw.js after load and holds the install prompt for the profile card. -->
+    <script src="/js/orbit-pwa.js"></script>
+</body>
+
+</html>
+
+@code {
+    /// <summary>
+    /// No prerender: the session lives in the browser, so the first render that matters is the circuit
+    /// one, where JS interop works and a page can read a token before it asks the API for anything.
+    /// </summary>
+    private static readonly InteractiveServerRenderMode RenderMode = new(prerender: false);
+}

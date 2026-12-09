@@ -1,0 +1,52 @@
+@namespace Orbit.Ui.Components
+
+<Field Label="@Label" Hint="@Hint" Error="@Error" Required="@Required" FieldId="@_id">
+    <input id="@_id" class="@($"input {(Error is not null ? "invalid" : "")}")" type="@HtmlType"
+           value="@Value" placeholder="@Placeholder" maxlength="@MaxLength" disabled="@Disabled"
+           readonly="@Readonly" autocomplete="@AutoComplete" aria-invalid="@(Error is not null)"
+           @oninput="OnInput" @onkeydown="OnKeyDown" />
+</Field>
+
+@code {
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool Required { get; set; }
+
+    [Parameter] public string? Value { get; set; }
+
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+
+    /// <summary>text | email | tel | password | number | url</summary>
+    [Parameter] public string HtmlType { get; set; } = "text";
+
+    [Parameter] public string? Placeholder { get; set; }
+
+    [Parameter] public int? MaxLength { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public bool Readonly { get; set; }
+
+    [Parameter] public string AutoComplete { get; set; } = "off";
+
+    /// <summary>Fires on Enter, which is how a search box in the toolbar commits.</summary>
+    [Parameter] public EventCallback OnEnter { get; set; }
+
+    private readonly string _id = $"f{Guid.NewGuid():N}";
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        if (Value == e.Value?.ToString()) return;
+        Value = e.Value?.ToString();
+        if (ValueChanged.HasDelegate) await ValueChanged.InvokeAsync(Value);
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && OnEnter.HasDelegate) await OnEnter.InvokeAsync();
+    }
+}

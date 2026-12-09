@@ -1,0 +1,108 @@
+@namespace Orbit.Ui.Components
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@if (IsOpen)
+{
+    <div class="modal-backdrop" @onclick="OnBackdropClick">
+        <div class="modal @(Wide ? "modal-wide" : "")" role="dialog" aria-modal="true" aria-label="@Title"
+             @onclick:stopPropagation="true">
+            @if (!string.IsNullOrEmpty(Title) || ShowClose)
+            {
+                <header class="modal-head">
+                    <h2 class="card-title">@Title</h2>
+                    @if (ShowClose)
+                    {
+                        <button type="button" class="btn btn-ghost btn-icon" aria-label="بستن" @onclick="Close">×</button>
+                    }
+                </header>
+            }
+            <div class="modal-body">
+                @ChildContent
+            </div>
+            @if (Footer is not null)
+            {
+                <footer class="modal-foot">@Footer</footer>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly string _id = Guid.NewGuid().ToString("n");
+    private bool _registered;
+    private DotNetObjectReference<Modal>? _reference;
+
+    [Parameter] public bool IsOpen { get; set; }
+
+    [Parameter] public string? Title { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public RenderFragment? Footer { get; set; }
+
+    /// <summary>Two-column form layout inside the sheet.</summary>
+    [Parameter] public bool Wide { get; set; }
+
+    [Parameter] public bool ShowClose { get; set; } = true;
+
+    /// <summary>False while a save is in flight so the dialog cannot be dismissed mid-request.</summary>
+    [Parameter] public bool Dismissable { get; set; } = true;
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsOpen == _registered) return;
+
+        if (IsOpen)
+        {
+            _reference ??= DotNetObjectReference.Create(this);
+            await JS.InvokeAsync<bool>("orbitUi.openDialog", _id, _reference);
+            _registered = true;
+        }
+        else
+        {
+            await JS.InvokeVoidAsync("orbitUi.closeDialog", _id);
+            _registered = false;
+        }
+    }
+
+    [JSInvokable]
+    public Task CloseFromBrowser()
+    {
+        if (!Dismissable) return Task.CompletedTask;
+        return Close();
+    }
+
+    private async Task OnBackdropClick()
+    {
+        if (Dismissable) await Close();
+    }
+
+    private async Task Close()
+    {
+        if (OnClose.HasDelegate) await OnClose.InvokeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_registered) return;
+        _registered = false;
+
+        // The circuit may already be gone when a prerendered page is discarded.
+        try
+        {
+            await JS.InvokeVoidAsync("orbitUi.closeDialog", _id);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        _reference?.Dispose();
+        _reference = null;
+    }
+}

@@ -1,0 +1,173 @@
+@namespace Orbit.Ui.Components
+@inject IGlobalSearchService Search
+
+@if (IsOpen)
+{
+    <div class="palette-backdrop" @onclick="Close" @onclick:stopPropagation="true">
+        <div class="palette" role="dialog" aria-modal="true" aria-label="جستجوی سراسری"
+             @onclick:stopPropagation="true" @onkeydown="OnKeyDown">
+            <input class="palette-input" type="search" @ref="_input" value="@_q"
+                   placeholder="جستجوی سرنخ، مشتری، مخاطب یا فرصت…"
+                   aria-label="جستجو" @oninput="OnInput" />
+
+            @if (_loading)
+            {
+                <div class="palette-results">
+                    <div class="skeleton skeleton-line" style="margin:var(--sp-3) var(--sp-5)"></div>
+                    <div class="skeleton skeleton-line" style="margin:var(--sp-3) var(--sp-5)"></div>
+                </div>
+            }
+            else if (_hits.Count == 0)
+            {
+                <div class="palette-empty">
+                    @(string.IsNullOrWhiteSpace(_q) ? "برای شروع، نام یا شماره تماس را بنویسید." : "موردی با این عبارت پیدا نشد.")
+                </div>
+            }
+            else
+            {
+                <div class="palette-results">
+                    @foreach (var group in Groups())
+                    {
+                        @if (group.Items.Count > 0)
+                        {
+                            <div class="palette-section">@group.Title</div>
+                            @foreach (var hit in group.Items)
+                            {
+                                var index = _hits.IndexOf(hit);
+                                <a class="palette-item @(index == _active ? "active" : "")" href="@hit.Route"
+                                   @onclick="Close" @onmouseenter="() => _active = index">
+                                    <span class="palette-label">@hit.Label</span>
+                                    <span class="palette-sub">@hit.SubLabel</span>
+                                    @if (!string.IsNullOrEmpty(hit.Meta))
+                                    {
+                                        <span class="palette-kbd">@hit.Meta</span>
+                                    }
+                                </a>
+                            }
+                        }
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly record struct Group(string Title, IReadOnlyList<SearchHitDto> Items);
+
+    private List<SearchHitDto> _hits = [];
+    private GlobalSearchDto? _result;
+    private ElementReference _input;
+    private string _q = "";
+    private bool _loading;
+    private int _active;
+    private bool _focusNextRender;
+    private CancellationTokenSource? _debounce;
+
+    private bool _isOpen;
+
+#pragma warning disable BL0007 // Opening focuses the input and closing drops the result: side effects the setter owns.
+    /// <summary>Opening starts a clean search; closing drops the previous result.</summary>
+    [Parameter] public bool IsOpen
+    {
+        get => _isOpen;
+        set
+        {
+            if (value == _isOpen) return;
+            _isOpen = value;
+            if (value) _focusNextRender = true;
+            else Reset();
+        }
+    }
+#pragma warning restore BL0007
+
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+
+    [Parameter] public int Take { get; set; } = 5;
+
+    private void Reset()
+    {
+        _debounce?.Cancel();
+        _q = "";
+        _hits = [];
+        _result = null;
+        _active = 0;
+        _loading = false;
+    }
+
+    private async Task Close()
+    {
+        await IsOpenChanged.InvokeAsync(false);
+    }
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        _q = e.Value?.ToString() ?? "";
+        _active = 0;
+        _debounce?.Cancel();
+        _debounce = new CancellationTokenSource();
+        var token = _debounce.Token;
+
+        if (_q.Trim().Length < 2)
+        {
+            _hits = [];
+            _loading = false;
+            StateHasChanged();
+            return;
+        }
+
+        _loading = true;
+        try
+        {
+            await Task.Delay(280, token);
+            _result = await Search.SearchAsync(_q, Take, token);
+            _hits = _result.Accounts.Concat(_result.Contacts).Concat(_result.Leads)
+                .Concat(_result.Opportunities).ToList();
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested) _loading = false;
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "Escape":
+                await Close();
+                break;
+            case "ArrowDown" when _hits.Count > 0:
+                _active = (_active + 1) % _hits.Count;
+                break;
+            case "ArrowUp" when _hits.Count > 0:
+                _active = (_active - 1 + _hits.Count) % _hits.Count;
+                break;
+            case "Enter" when _active >= 0 && _active < _hits.Count:
+                Nav.NavigateTo(_hits[_active].Route);
+                await Close();
+                break;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusNextRender) return;
+        _focusNextRender = false;
+        await _input.FocusAsync();
+    }
+
+    private List<Group> Groups() => _result is null
+        ? []
+        :
+        [
+            new("مشتریان", _result.Accounts),
+            new("مخاطبان", _result.Contacts),
+            new("سرنخ‌ها", _result.Leads),
+            new("فرصت‌های فروش", _result.Opportunities)
+        ];
+}

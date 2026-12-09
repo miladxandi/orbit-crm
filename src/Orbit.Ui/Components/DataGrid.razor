@@ -1,0 +1,131 @@
+@namespace Orbit.Ui.Components
+@typeparam TItem
+
+@if (Loading)
+{
+    <Loading Rows="3" />
+}
+else if (Items.Count == 0)
+{
+    <StatePanel Title="@EmptyTitle" Body="@EmptyBody">
+        <Actions>@EmptyActions</Actions>
+    </StatePanel>
+}
+else
+{
+    <div class="table-wrap">
+        <table class="table table--cards">
+            <thead>
+                <tr>
+                    @foreach (var col in Columns)
+                    {
+                        <th class="@HeaderClass(col)" style="@HeaderStyle(col)"
+                            @onclick="() => ToggleSort(col)">
+                            <span>@col.Title</span>
+                            @if (col.SortKey == Sort)
+                            {
+                                <span class="sort-mark" aria-hidden="true">@(Dir == "asc" ? "▲" : "▼")</span>
+                            }
+                        </th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Items)
+                {
+                    <tr class="@(RowHref?.Invoke(item) is null ? "" : "tr--link")"
+                        @onclick="() => OpenRow(item)">
+                        @foreach (var col in Columns)
+                        {
+                            <td class="@CellClass(col)" style="@CellStyle(col)" data-label="@col.Title"
+                                data-primary="@(col.Primary ? "" : null)">
+                                @* One wrapper per cell: on a phone card the label and the value are two flex items,
+                                   and a cell that renders two lines (date + «عقب‌افتاده») must stack those lines
+                                   beside the label instead of spreading all three across the card. *@
+                                <div class="cell-body">
+                                    @if (col.Cell is not null)
+                                    {
+                                        @col.Cell(item)
+                                    }
+                                    else
+                                    {
+                                        @col.Text?.Invoke(item)
+                                    }
+                                </div>
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (TotalPages > 1)
+    {
+        <Pager Page="@Page" PageChanged="@SetPage" TotalCount="@TotalCount" PageSize="@PageSize" />
+    }
+}
+
+@code {
+    [Parameter] public IReadOnlyList<TItem> Items { get; set; } = [];
+    [Parameter] public IReadOnlyList<GridColumn<TItem>> Columns { get; set; } = [];
+
+    [Parameter] public bool Loading { get; set; }
+
+    [Parameter] public string Sort { get; set; } = "";
+    [Parameter] public EventCallback<string> SortChanged { get; set; }
+    [Parameter] public string Dir { get; set; } = "desc";
+    [Parameter] public EventCallback<string> DirChanged { get; set; }
+
+    [Parameter] public int Page { get; set; } = 1;
+    [Parameter] public EventCallback<int> PageChanged { get; set; }
+    [Parameter] public int PageSize { get; set; } = 25;
+    [Parameter] public int TotalCount { get; set; }
+
+    [Parameter] public string EmptyTitle { get; set; } = "موردی یافت نشد";
+    [Parameter] public string? EmptyBody { get; set; }
+    [Parameter] public RenderFragment? EmptyActions { get; set; }
+
+    /// <summary>When set, the whole row navigates there.</summary>
+    [Parameter] public Func<TItem, string?>? RowHref { get; set; }
+    [Parameter] public EventCallback<TItem> OnRowClick { get; set; }
+
+    private int TotalPages => PageSize <= 0 ? 0 : (int)Math.Ceiling(TotalCount / (double)PageSize);
+
+    private async Task ToggleSort(GridColumn<TItem> col)
+    {
+        if (col.SortKey is null) return;
+
+        if (Sort == col.SortKey)
+        {
+            await DirChanged.InvokeAsync(Dir == "asc" ? "desc" : "asc");
+        }
+        else
+        {
+            await SortChanged.InvokeAsync(col.SortKey);
+            await DirChanged.InvokeAsync("desc");
+        }
+    }
+
+    private async Task OpenRow(TItem item)
+    {
+        var href = RowHref?.Invoke(item);
+        if (href is not null) Nav.NavigateTo(href);
+        if (OnRowClick.HasDelegate) await OnRowClick.InvokeAsync(item);
+    }
+
+    private async Task SetPage(int page) => await PageChanged.InvokeAsync(page);
+
+    private string HeaderClass(GridColumn<TItem> col) => string.Join(' ',
+        col.SortKey is null ? "" : "sortable",
+        col.Align == "start" ? "" : $"text-{col.Align}",
+        col.HideOnMobile ? "hide-mobile" : "");
+
+    private string? HeaderStyle(GridColumn<TItem> col) => col.Width is null ? null : $"width:{col.Width}";
+
+    private string CellClass(GridColumn<TItem> col) => string.Join(' ',
+        col.Align == "start" ? "" : $"text-{col.Align}",
+        col.HideOnMobile ? "hide-mobile" : "");
+
+    private string? CellStyle(GridColumn<TItem> col) => col.Width is null ? null : $"width:{col.Width}";
+}

@@ -1,0 +1,33 @@
+@namespace Orbit.Ui.Components
+
+<div class="state">
+    @if (!string.IsNullOrEmpty(Icon))
+    {
+        <div class="state-icon" aria-hidden="true"><Icon Name="@(Icon!)" Size="26" /></div>
+    }
+    <h3 class="state-title">@Title</h3>
+    @if (!string.IsNullOrEmpty(Body) || ChildContent is not null)
+    {
+        <div class="state-body">
+            @Body
+            @ChildContent
+        </div>
+    }
+    @if (Actions is not null)
+    {
+        <div class="row" style="justify-content:center;margin-block-start:var(--sp-4)">@Actions</div>
+    }
+</div>
+
+@code {
+    /// <summary>An <see cref="Icon"/> name; text always carries the meaning, so this stays decorative.</summary>
+    [Parameter] public string? Icon { get; set; }
+
+    [Parameter] public string Title { get; set; } = "";
+
+    [Parameter] public string? Body { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public RenderFragment? Actions { get; set; }
+}

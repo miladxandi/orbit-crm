@@ -1,0 +1,42 @@
+@namespace Orbit.Ui.Components
+@inject IPlatformInsets Insets
+@inject IJSRuntime JS
+@implements IDisposable
+
+@if (Band)
+{
+    <div class="orbit-safearea" aria-hidden="true"></div>
+}
+
+@code {
+    /// <summary>
+    /// Render the sticky band, or only publish the inset variables for a screen that reserves them
+    /// itself, such as the full-viewport sign-in.
+    /// </summary>
+    [Parameter] public bool Band { get; set; } = true;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        Insets.Changed += OnInsetsChanged;
+        await PublishAsync();
+    }
+
+    public void Dispose() => Insets.Changed -= OnInsetsChanged;
+
+    private void OnInsetsChanged() => _ = InvokeAsync(PublishAsync);
+
+    private async Task PublishAsync()
+    {
+        var insets = Insets.Current;
+
+        try
+        {
+            await JS.InvokeVoidAsync("orbitUi.setSafeArea", insets.TopPx, insets.BottomPx);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+}

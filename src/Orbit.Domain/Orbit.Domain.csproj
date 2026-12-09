@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Orbit CRM domain model: entities, enums and invariants. No infrastructure dependencies.</Description>
+  </PropertyGroup>
+
+</Project>

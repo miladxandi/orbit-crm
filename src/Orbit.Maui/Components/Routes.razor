@@ -1,0 +1,32 @@
+﻿@using Orbit.Ui.Components
+@using Orbit.Ui.Layout
+@using Orbit.Maui.Services
+
+<Router AppAssembly="@typeof(Routes).Assembly" AdditionalAssemblies="@Screens">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(OrbitLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="@typeof(OrbitLayout)">
+            <StatePanel Icon="alert" Title="صفحه پیدا نشد" Body="این نشانی در اوربیت ثبت نشده است.">
+                <Actions>
+                    <a class="btn btn-primary" href="/">بازگشت به داشبورد</a>
+                </Actions>
+            </StatePanel>
+        </LayoutView>
+    </NotFound>
+</Router>
+
+@code {
+    /// <summary>All CRM screens are shared with the browser host; only /device belongs to the app.</summary>
+    private static readonly Assembly[] Screens = [typeof(OrbitLayout).Assembly];
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // A phone that has never been pointed at a server cannot sign in, so it starts on setup.
+        if (!firstRender || DeviceSettings.IsConfigured) return;
+
+        if (new Uri(Nav.Uri).AbsolutePath.TrimEnd('/') != "/device") Nav.NavigateTo("/device");
+    }
+}

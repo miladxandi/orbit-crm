@@ -1,0 +1,162 @@
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.OpenApi.Models;
+using Orbit.Api.Auth;
+using Orbit.Api.Filters;
+using Orbit.Api.Mcp;
+using Orbit.Application;
+using Orbit.Domain;
+using Orbit.Infrastructure;
+using Orbit.Infrastructure.Auth;
+using Orbit.Infrastructure.Data;
+using Orbit.Infrastructure.Services;
+using Orbit.Infrastructure.Fx;
+using Orbit.Infrastructure.Webhooks;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddOrbitData(builder.Configuration);
+builder.Services.AddOrbit(builder.Configuration);
+
+// Pulls call detail records, operator state, pending audio and finished analyses on the stored schedule.
+builder.Services.AddHostedService<TelefonchySyncWorker>();
+
+// Drains the outbound webhook queue; idle without an endpoint, gated by Orbit:Integrations:Webhooks:Enabled.
+builder.Services.AddHostedService<WebhookDispatchWorker>();
+
+// Refreshes the currency rate table for workspaces that switched RatesAutoRefresh on. Nothing happens while
+// that setting is off, so enabling the feature never rewrites money numbers by itself.
+builder.Services.AddHostedService<FxRateWorker>();
+
+builder.Services.AddControllers(options => options.Filters.Add<ApiErrorFilter>())
+    .AddJsonOptions(json => json.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer()
+    .AddScheme<ApiKeyOptions, ApiKeyHandler>(ApiKeyAuthenticator.Scheme, "Orbit API key", null);
+builder.Services.ConfigureOptions<JwtBearerSetup>();
+
+// A policy answers to either credential, so none of the [Authorize] sites had to learn about API keys.
+static Action<AuthorizationPolicyBuilder> Grant(Action<AuthorizationPolicyBuilder> configure) => policy =>
+{
+    policy.AuthenticationSchemes.Add(JwtBearerDefaults.AuthenticationScheme);
+    policy.AuthenticationSchemes.Add(ApiKeyAuthenticator.Scheme);
+    configure(policy);
+};
+
+var authorization = builder.Services.AddAuthorizationBuilder()
+    .AddPolicy(Policies.SignIn, Grant(p => p.RequireAuthenticatedUser()))
+    .AddPolicy(Policies.Administrator, Grant(p => p.RequireRole(nameof(UserRole.Administrator))))
+    .AddPolicy(Policies.ManagerOrAdministrator, Grant(p =>
+        p.RequireRole(nameof(UserRole.SalesManager), nameof(UserRole.Administrator))));
+
+// One policy per permission code, answered from the token claims: no database round trip per request.
+foreach (var code in Permissions.All)
+{
+    authorization.AddPolicy(Policies.For(code), Grant(p => p.RequireAuthenticatedUser()
+        .RequireAssertion(context => context.User.FindAll(TokenService.PermissionClaim)
+            .Any(claim => claim.Value == code))));
+}
+
+builder.Services.AddOrbitRateLimiting(builder.Configuration);
+
+const string OrbitCors = "orbit-clients";
+builder.Services.AddCors(options => options.AddPolicy(OrbitCors, policy => policy
+    .WithOrigins(builder.Configuration.GetSection("Orbit:Cors:Origins").Get<string[]>() ?? ["http://localhost:5100"])
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+
+// Model-facing tools over the same services the controllers use, mounted at /api/mcp.
+builder.Services.AddOrbitMcp(builder.Configuration);
+
+builder.Services.AddEndpointsApiExplorer();
+
+// Swashbuckle's default schemaId is the bare type name, and this API reuses names two ways: PagedResult<T>
+// closes over several item types, and AccountsController and LeadsController each nest an AssignRequest.
+// Both collide, SchemaRepository.RegisterType throws, and /swagger/v1/swagger.json answers 500.
+static string SchemaId(Type type)
+{
+    if (type.IsGenericType)
+    {
+        var backtick = type.Name.IndexOf('`');
+        var bare = backtick < 0 ? type.Name : type.Name[..backtick];
+        return bare + "Of" + string.Concat(type.GetGenericArguments().Select(SchemaId));
+    }
+
+    return type.DeclaringType is { } outer ? SchemaId(outer) + "." + type.Name : type.Name;
+}
+
+builder.Services.AddSwaggerGen(gen =>
+{
+    gen.CustomSchemaIds(SchemaId);
+
+    gen.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "Orbit CRM — Open API",
+        Version = "v1",
+        Description = "API for the Orbit sales CRM. Every write is validated server side and scoped to " +
+                      "the caller's permissions and team."
+    });
+
+    var scheme = new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+    };
+    gen.AddSecurityDefinition("Bearer", scheme);
+    gen.AddSecurityRequirement(new OpenApiSecurityRequirement { [scheme] = [] });
+
+    // Offered as an alternative credential, not required: the requirement above stays the documented default.
+    gen.AddSecurityDefinition("OrbitApiKey", new OpenApiSecurityScheme
+    {
+        Name = ApiKeyAuthenticator.HeaderName,
+        Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Description = "کلید API ساخته‌شده در تنظیمات («کلیدهای API»). جایگزین توکن JWT است.",
+        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "OrbitApiKey" }
+    });
+});
+
+var app = builder.Build();
+
+app.UseSwagger();
+app.UseSwaggerUI(ui =>
+{
+    ui.SwaggerEndpoint("/swagger/v1/swagger.json", "Orbit CRM v1");
+    ui.DocumentTitle = "Orbit CRM API";
+    ui.RoutePrefix = "api-docs";
+});
+
+app.UseCors(OrbitCors);
+app.UseAuthentication();
+app.UseAuthorization();
+
+// After authorization: a JWT sets the user during authentication, but a key only appears in HttpContext.User
+// once the multi-scheme policy has run. Before that both would share one ip partition.
+app.UseRateLimiter();
+app.MapControllers();
+app.MapOrbitMcp();
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+
+var database = app.Configuration.GetSection("Orbit:Database");
+if (database.GetValue("MigrateOnStartup", false))
+{
+    using var scope = app.Services.CreateScope();
+    await DbBootstrap.MigrateAsync(scope.ServiceProvider, app.Logger, CancellationToken.None);
+
+    if (database.GetValue("SeedOnStartup", false))
+    {
+        await scope.ServiceProvider.GetRequiredService<DbSeeder>().RunAsync(
+            database.GetValue("SeedDemoData", true), app.Logger, CancellationToken.None);
+    }
+}
+
+app.Run();
+
+/// <summary>Publishes the entry point for the integration tests.</summary>
+public partial class Program;

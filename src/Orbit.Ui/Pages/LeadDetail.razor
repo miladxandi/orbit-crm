@@ -1,0 +1,1012 @@
+@page "/leads/{Id:guid}"
+@namespace Orbit.Ui.Pages
+@inject ILeadService LeadApi
+@inject IAccountService AccountApi
+@inject INoteService NoteApi
+@inject IActivityService ActivityApi
+@inject IAttachmentService AttachmentApi
+@inject ITeamService Team
+@inject ISettingsService Settings
+@inject IMoneyConverter CurrencyRates
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+
+<PageTitle>سرنخ</PageTitle>
+
+@if (_error is not null)
+{
+    <div class="orbit-page-head">
+        <div>
+            <h1 class="orbit-page-title">سرنخ</h1>
+            <p class="orbit-page-sub"><a class="link" href="/leads">بازگشت به سرنخ‌ها</a></p>
+        </div>
+    </div>
+    <StatePanel Icon="alert" Title="سرنخ بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+            <a class="btn btn-ghost" href="/leads">فهرست سرنخ‌ها</a>
+        </Actions>
+    </StatePanel>
+}
+else if (_lead is null)
+{
+    <div class="grid-sidebar" style="margin-top:var(--sp-5)">
+        <div class="card card-pad">
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+        </div>
+        <div class="card card-pad">
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+        </div>
+    </div>
+}
+else
+{
+    <div class="orbit-page-head">
+        <div>
+            <p class="orbit-page-sub">
+                <a class="link" href="/leads">سرنخ‌ها</a>
+                <text>· @_lead.OwnerName</text>
+            </p>
+            <h1 class="orbit-page-title">
+                <Avatar Name="@_lead.OwnerName" Color="OwnerColor" Small="true" />
+                @(_lead.CompanyName ?? _lead.FullName)
+            </h1>
+            <div class="chip-row" style="margin-top:var(--sp-2)">
+                <StatusBadge Value="@_lead.Status" Dot="true" />
+                <StatusBadge Value="@_lead.Qualification" />
+                <StatusBadge Value="@_lead.Priority" />
+                <Badge Tone="Tone.Neutral" Label="@OrbitLabels.AccountTypeLabel(_lead.Type)" />
+                @if (_lead.LeadSourceName is { } source)
+                {
+                    <Badge Tone="Tone.Info" Outline="true" Label="@source" />
+                }
+            </div>
+        </div>
+
+        <div class="row">
+            @if (Session.Can(Permissions.LeadsEdit) && !_lead.IsConverted)
+            {
+                <Btn Variant="outline" Icon="edit" OnClick="OpenEditAsync">ویرایش</Btn>
+            }
+            @if (Session.Can(Permissions.LeadsConvert) && !_lead.IsConverted)
+            {
+                <Btn Variant="primary" Icon="check" OnClick="OpenConvert">تبدیل به مشتری</Btn>
+            }
+            @if (Session.Can(Permissions.LeadsDelete) && !_lead.IsConverted)
+            {
+                <Btn Variant="danger" Icon="trash" OnClick="DeleteAsync">حذف</Btn>
+            }
+        </div>
+    </div>
+
+    @if (_lead.IsConverted)
+    {
+        <div class="alert alert--info" role="status">
+            @if (_lead.ConvertedAtUtc is { } convertedAt)
+            {
+                <text>این سرنخ در تاریخ @OrbitFormat.JalaliDate(convertedAt, Session.TimeZoneId) تبدیل شده و برای تاریخچه نگه داشته می‌شود.</text>
+            }
+            else
+            {
+                <text>این سرنخ تبدیل شده و برای تاریخچه نگه داشته می‌شود.</text>
+            }
+        </div>
+        <div class="chip-row" style="margin-top:var(--sp-2)">
+            @if (_lead.ConvertedAccountId is { } accountId)
+            {
+                <a class="link" href="/customers/@accountId">مشتری ساخته‌شده</a>
+            }
+            @if (_lead.ConvertedContactId is { } contactId)
+            {
+                <a class="link" href="/contacts/@contactId">مخاطب</a>
+            }
+            @if (_lead.ConvertedOpportunityId is { } dealId)
+            {
+                <a class="link" href="/deals/@dealId">فرصت فروش</a>
+            }
+        </div>
+    }
+
+    <div class="grid-sidebar" style="margin-top:var(--sp-5)">
+        <div>
+            <Card Title="مشخصات سرنخ"
+                  Subtitle="@($"ثبت {OrbitFormat.JalaliDate(_lead.CreatedAtUtc, Session.TimeZoneId)} توسط {(_lead.CreatedByName ?? _lead.OwnerName)}")">
+                <ChildContent>
+                    <dl class="dl">
+                        <dt>نام و نام خانوادگی</dt>
+                        <dd>@_lead.FullName</dd>
+
+                        <dt>سمت</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(_lead.JobTitle) ? "—" : _lead.JobTitle)</dd>
+
+                        <dt>ایمیل</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(_lead.Email) ? "—" : _lead.Email)</dd>
+
+                        <dt>تلفن</dt>
+                        <dd class="orbit-num">@OrbitFormat.Phone(_lead.Phone)</dd>
+
+                        <dt>شهر</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(_lead.City) ? "—" : _lead.City)</dd>
+
+                        <dt>کانال</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(_lead.Channel) ? "—" : _lead.Channel)</dd>
+
+                        <dt>ارزش برآوردی</dt>
+                        <dd>
+                            <MoneyText Amount="@_lead.EstimatedValue" CurrencyCode="@_lead.CurrencyCode" Compact="false" />
+                            <span class="tiny muted" style="display:block">
+                                برابر @OrbitFormat.Money(_lead.EstimatedValueInDefault, CurrencyRates.DefaultCurrencyCode, compact: true)
+                            </span>
+                        </dd>
+
+                        <dt>تاریخ پیگیری</dt>
+                        <dd>
+                            <DateText Utc="@_lead.FollowUpAtUtc" Relative="true" />
+                        </dd>
+                    </dl>
+
+                    <div class="divider"></div>
+
+                    <div class="grid-2">
+                        <SelectField TValue="LeadStatus" Label="وضعیت" Items="_statusEditOptions"
+                                     Value="@_lead.Status" ValueChanged="ChangeStatusAsync"
+                                     Disabled="@(_lead.IsConverted || _statusBusy)"
+                                     Hint="با انتخاب، بلافاصله ذخیره می‌شود."
+                                     TextField="@(v => OrbitLabels.LeadStatusLabel(v))" />
+
+                        <SelectField TValue="LeadQualification" Label="تمایل" Items="_qualificationOptions"
+                                     Value="@_lead.Qualification" ValueChanged="ChangeQualificationAsync"
+                                     Disabled="@(_lead.IsConverted || _statusBusy)"
+                                     Hint="بررسی اولیه سرنخ."
+                                     TextField="@(v => OrbitLabels.LeadQualificationLabel(v))" />
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <div class="grid-2">
+                        <JalaliDateField Label="پیگیری بعدی" Value="@_followDraft"
+                                         ValueChanged="v => _followDraft = v"
+                                         Hint="برای مسئول سرنخ یادآور ثبت می‌شود." />
+                        <div class="row" style="align-items:flex-end;padding-block-end:var(--sp-2)">
+                            <Btn Variant="primary" Size="sm" Busy="_followBusy" Icon="calendar"
+                                 OnClick="SaveFollowUpAsync">ثبت پیگیری</Btn>
+                            @if (_lead.FollowUpAtUtc is not null)
+                            {
+                                <Btn Variant="ghost" Size="sm" Disabled="_followBusy" OnClick="ClearFollowUpAsync">
+                                    حذف زمان
+                                </Btn>
+                            }
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(_lead.Notes))
+                    {
+                        <div class="divider"></div>
+                        <h3 class="card-title">یادداشت ثبت‌شده</h3>
+                        <p class="small" style="white-space:pre-line">@_lead.Notes</p>
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+
+        <div>
+            <Card Title="فعالیت‌های این سرنخ" Subtitle="@($"""{OrbitFormat.Number(_timeline.Count)} رویداد در خط زمانی""")">
+                <ChildContent>
+                    <Timeline Items="_timeline" EmptyBody="با ثبت تماس، یادداشت یا تغییر وضعیت، اینجا نمایش داده می‌شود." />
+                </ChildContent>
+            </Card>
+
+            <div style="margin-top:var(--sp-5)">
+                <Card Title="یادداشت‌ها" Subtitle="@($"""{OrbitFormat.Number(_notes.Count)} یادداشت""")">
+                    <ChildContent>
+                        <TextAreaField Label="یادداشت جدید" @bind-Value="@_noteBody" Rows="3" MaxLength="2000"
+                                       Error="@_noteError" Placeholder="مثلاً نتیجه تماس و توافق بعدی" />
+                        <Btn Variant="primary" Size="sm" Icon="plus" Busy="_noteBusy" OnClick="AddNoteAsync">
+                            ثبت یادداشت
+                        </Btn>
+
+                        @if (_notes.Count > 0)
+                        {
+                            <div class="record-list" style="margin-top:var(--sp-4)">
+                                @foreach (var note in _notes)
+                                {
+                                    <div class="record-card">
+                                        <div class="record-card-head">
+                                            <span class="record-card-title">@note.AuthorName</span>
+                                            <span class="small muted"><DateText Utc="@note.CreatedAtUtc" Relative="true" /></span>
+                                        </div>
+                                        <p class="small" style="white-space:pre-line">@note.Body</p>
+                                        @if (Session.Can(Permissions.LeadsEdit) || note.AuthorId == Session.CurrentUser.UserId)
+                                        {
+                                            <div class="record-card-foot">
+                                                <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف یادداشت"
+                                                     OnClick="() => DeleteNoteAsync(note)">حذف</Btn>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </ChildContent>
+                </Card>
+            </div>
+
+            <div style="margin-top:var(--sp-5)">
+                <Card Title="پیوست‌ها" Subtitle="فایل‌های مرتبط با این سرنخ">
+                    <ChildContent>
+                        <label class="field-label" for="lead-file">بارگذاری فایل (حداکثر ۲۰ مگابایت)</label>
+                        <InputFile id="lead-file" class="input" OnChange="UploadAsync" disabled="@_uploading" />
+
+                        @if (_attachments.Count > 0)
+                        {
+                            <div class="record-list" style="margin-top:var(--sp-4)">
+                                @foreach (var file in _attachments)
+                                {
+                                    <div class="record-card">
+                                        <div class="record-card-head">
+                                            <a class="record-card-title link" href="@file.DownloadUrl" target="_blank">
+                                                @file.FileName
+                                            </a>
+                                            <span class="small muted">@SizeText(file.SizeBytes)</span>
+                                        </div>
+                                        <div class="record-card-meta">
+                                            <span>@(file.CreatedByName ?? "—")</span>
+                                            <DateText Utc="@file.CreatedAtUtc" Relative="true" />
+                                            @if (Session.Can(Permissions.LeadsEdit))
+                                            {
+                                                <button type="button" class="link" @onclick="() => DeleteAttachmentAsync(file)">
+                                                    حذف فایل
+                                                </button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </ChildContent>
+                </Card>
+            </div>
+        </div>
+    </div>
+
+    <Modal IsOpen="_editOpen" Wide="true" Dismissable="@(!_saving)" Title="ویرایش سرنخ" OnClose="CloseEdit">
+        <ChildContent>
+            <TextField Label="نام و نام خانوادگی" Required="true" MaxLength="160"
+                       Value="@_form.FullName" ValueChanged="OnFormName" Error="@FieldError("FullName")" />
+
+            <SelectField TValue="AccountType" Label="نوع سرنخ" Items="_typeOptions"
+                         Value="@_form.Type" ValueChanged="@(v => _form.Type = v)"
+                         TextField="@(t => OrbitLabels.AccountTypeLabel(t))" />
+
+            <TextField Label="شرکت" MaxLength="200"
+                       Value="@_form.CompanyName" ValueChanged="@(v => _form.CompanyName = v)" />
+
+            <TextField Label="سمت" MaxLength="120"
+                       Value="@_form.JobTitle" ValueChanged="@(v => _form.JobTitle = v)" />
+
+            <TextField Label="ایمیل" HtmlType="email" MaxLength="160"
+                       Value="@_form.Email" ValueChanged="@(v => _form.Email = v)" Error="@FieldError("Email")" />
+
+            <TextField Label="تلفن" HtmlType="tel" MaxLength="40"
+                       Value="@_form.Phone" ValueChanged="@(v => _form.Phone = v)" Error="@FieldError("Phone")" />
+
+            <TextField Label="شهر" MaxLength="120"
+                       Value="@_form.City" ValueChanged="@(v => _form.City = v)" />
+
+            <TextField Label="کانال" MaxLength="120"
+                       Value="@_form.Channel" ValueChanged="@(v => _form.Channel = v)" />
+
+            <SelectField TValue="LeadSourceDto" Label="منبع سرنخ" Items="_sources"
+                         Value="@FormSource" ValueChanged="@(v => _form.LeadSourceId = v?.Id)"
+                         Placeholder="بدون منبع" KeyField="@(s => s.Id.ToString("N"))" TextField="@(s => s.Name)" />
+
+            <SelectField TValue="TeamMemberDto" Label="مسئول" Required="true" Items="_members"
+                         Value="@FormOwner" ValueChanged="OnFormOwner" Error="@FieldError("OwnerId")"
+                         KeyField="@(m => m.Id.ToString("N"))" TextField="@(m => m.DisplayName)" />
+
+            <SelectField TValue="LeadStatus" Label="وضعیت" Items="_statusOptions"
+                         Value="@_form.Status" ValueChanged="@(v => _form.Status = v)"
+                         TextField="@(v => OrbitLabels.LeadStatusLabel(v))" />
+
+            <SelectField TValue="LeadQualification" Label="تمایل" Items="_qualificationOptions"
+                         Value="@_form.Qualification" ValueChanged="@(v => _form.Qualification = v)"
+                         TextField="@(v => OrbitLabels.LeadQualificationLabel(v))" />
+
+            <SelectField TValue="Priority" Label="اولویت" Items="_priorityOptions"
+                         Value="@_form.Priority" ValueChanged="@(v => _form.Priority = v)"
+                         TextField="@(p => OrbitLabels.PriorityLabel(p))" />
+
+            <SelectField TValue="CurrencyDto" Label="ارز" Items="_currencies"
+                         Value="@FormCurrency" ValueChanged="@(v => _form.CurrencyCode = v?.Code ?? _form.CurrencyCode)"
+                         KeyField="@(c => c.Code)" TextField="@(c => $"{c.Name} ({OrbitFormat.CurrencyLabel(c.Code)})")" />
+
+            <NumberField Label="ارزش برآوردی" Suffix="@FormCurrencySuffix"
+                         Value="@_form.EstimatedValue" ValueChanged="@(v => _form.EstimatedValue = v)"
+                         Error="@FieldError("EstimatedValue")" />
+
+            <JalaliDateField Label="پیگیری بعدی" Value="@_form.FollowUpAtUtc"
+                             ValueChanged="@(v => _form.FollowUpAtUtc = v)" />
+
+            <TextAreaField Label="یادداشت" MaxLength="2000" Rows="4"
+                           Value="@_form.Notes" ValueChanged="@(v => _form.Notes = v)" />
+        </ChildContent>
+        <Footer>
+            <div class="row">
+                <Btn Variant="primary" Busy="_saving" OnClick="SaveEditAsync">ذخیره تغییرات</Btn>
+                <Btn Variant="ghost" Disabled="_saving" OnClick="CloseEdit">انصراف</Btn>
+            </div>
+        </Footer>
+    </Modal>
+
+    <Modal IsOpen="_cvtOpen" Wide="true" Dismissable="@(!_converting)" Title="تبدیل سرنخ به مشتری" OnClose="CloseConvert">
+        <ChildContent>
+            <div class="alert alert--info" role="status">
+                نام، تماس‌ها و ارزش سرنخ بدون ورود دوباره به رکورد مشتری و فرصت منتقل می‌شوند.
+            </div>
+
+            <dl class="dl">
+                <dt>سرنخ</dt>
+                <dd>@(_lead.FullName)@(string.IsNullOrWhiteSpace(_lead.CompanyName) ? "" : $" · {_lead.CompanyName}")</dd>
+
+                <dt>ارزش برآوردی</dt>
+                <dd>
+                    <MoneyText Amount="@_lead.EstimatedValue" CurrencyCode="@_lead.CurrencyCode" Compact="false" />
+                    <span class="tiny muted" style="display:block">همین مبلغ به فرصت ساخته‌شده منتقل می‌شود.</span>
+                </dd>
+            </dl>
+
+            <SwitchField Label="لینک به مشتری موجود" Hint="برای جلوگیری از ساخت مشتری تکراری."
+                         Value="@_linkExisting" ValueChanged="ToggleLinkExistingAsync" />
+
+            @if (_linkExisting)
+            {
+                @if (_similarAccounts.Count > 0)
+                {
+                    <div class="alert alert--warning" role="status">
+                        مشتری مشابه این سرنخ قبلاً ثبت شده است؛ پیوند دادن بهتر از ساخت رکورد تکراری است.
+                    </div>
+                    <div class="chip-row">
+                        @foreach (var similar in _similarAccounts)
+                        {
+                            <button type="button"
+                                    class="chip @(_convertAccountId == similar.Id ? "active" : "")"
+                                    @onclick="() => PickAccount(similar)">@similar.Name</button>
+                        }
+                    </div>
+                }
+
+                <TextField Label="جستجوی مشتری" Value="@_accountQuery"
+                           ValueChanged="@(v => _accountQuery = v ?? "")" OnEnter="SearchAccountsAsync"
+                           Placeholder="نام مشتری را بنویسید و Enter بزنید" />
+
+                @if (_accountsBusy)
+                {
+                    <Loading Rows="2" />
+                }
+                else if (_accountHits.Count > 0)
+                {
+                    <div class="record-list">
+                        @foreach (var account in _accountHits)
+                        {
+                            <div class="record-card">
+                                <div class="record-card-head">
+                                    <span class="record-card-title">@account.Name</span>
+                                    @if (_convertAccountId == account.Id)
+                                    {
+                                        <Badge Tone="Tone.Success" Label="انتخاب شده" />
+                                    }
+                                </div>
+                                <div class="record-card-meta">
+                                    <StatusBadge Value="@account.Status" />
+                                    <span>@account.OwnerName</span>
+                                </div>
+                                <div class="record-card-foot">
+                                    <Btn Variant="outline" Size="sm" OnClick="() => PickAccount(account)">پیوند به این مشتری</Btn>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                <p class="small" style="color:var(--danger)">@FieldError("Account")</p>
+            }
+            else
+            {
+                <p class="small muted">
+                    مشتری تازه با نام «@(_lead.CompanyName ?? _lead.FullName)» و وضعیت فعال ساخته می‌شود.
+                </p>
+            }
+
+            <div class="divider"></div>
+
+            <SwitchField Label="ساخت فرصت فروش" Value="@_cvtOpportunity"
+                         ValueChanged="@(v => _cvtOpportunity = v)" />
+
+            @if (_cvtOpportunity)
+            {
+                <TextField Label="عنوان فرصت" MaxLength="200"
+                           Value="@_cvtTitle" ValueChanged="@(v => _cvtTitle = v ?? "")"
+                           Error="@FieldError("OpportunityTitle")" />
+
+                <SelectField TValue="PipelineStageDto" Label="مرحله اولیه" Items="_stages"
+                             Value="@SelectedStage" ValueChanged="@(v => _cvtStageId = v?.Id)"
+                             Placeholder="اولین مرحله فعال" KeyField="@(s => s.Id.ToString("N"))"
+                             TextField="@(s => $"{s.Name} ({OrbitFormat.Percent(s.Probability)})")" />
+
+                <JalaliDateField Label="تاریخ احتمالی بسته‌شدن" Value="@_cvtClose"
+                                 ValueChanged="@(v => _cvtClose = v)" Hint="خالی یعنی ۳۰ روز آینده." />
+            }
+
+            <SelectField TValue="RelationshipType" Label="نقش مخاطب در مشتری" Items="_relationshipOptions"
+                         Value="@_cvtRelationship" ValueChanged="@(v => _cvtRelationship = v)"
+                         TextField="@(r => OrbitLabels.RelationshipTypeLabel(r))" />
+
+            <TextField Label="سمت مخاطب" MaxLength="120"
+                       Value="@_cvtJobTitle" ValueChanged="@(v => _cvtJobTitle = v)"
+                       Hint="خالی یعنی همان سمت ثبت‌شده در سرنخ." />
+
+            <TextAreaField Label="یادداشت فرصت" Rows="3" MaxLength="2000"
+                           Value="@_cvtNotes" ValueChanged="@(v => _cvtNotes = v)" />
+        </ChildContent>
+        <Footer>
+            <div class="row">
+                <Btn Variant="primary" Busy="_converting" Icon="check" OnClick="ConvertAsync">تبدیل کن</Btn>
+                <Btn Variant="ghost" Disabled="_converting" OnClick="CloseConvert">انصراف</Btn>
+            </div>
+        </Footer>
+    </Modal>
+}
+
+@code {
+    private static readonly LeadQualification[] _qualificationOptions =
+        [LeadQualification.Unknown, LeadQualification.Cold, LeadQualification.Warm, LeadQualification.Hot];
+
+    private static readonly Priority[] _priorityOptions = [Priority.Low, Priority.Medium, Priority.High];
+
+    private static readonly AccountType[] _typeOptions = [AccountType.Individual, AccountType.Corporate];
+
+    private static readonly LeadStatus[] _statusOptions =
+        [LeadStatus.New, LeadStatus.Contacted, LeadStatus.Qualified, LeadStatus.Unqualified, LeadStatus.Converted];
+
+    private static readonly LeadStatus[] _statusEditOptions =
+        [LeadStatus.New, LeadStatus.Contacted, LeadStatus.Qualified, LeadStatus.Unqualified];
+
+    private static readonly RelationshipType[] _relationshipOptions =
+    [
+        RelationshipType.PrimaryContact, RelationshipType.DecisionMaker, RelationshipType.TechnicalEvaluator,
+        RelationshipType.Procurement, RelationshipType.Influencer, RelationshipType.Champion, RelationshipType.User
+    ];
+
+    private LeadDto? _lead;
+    private IReadOnlyList<ActivityDto> _timeline = [];
+    private IReadOnlyList<NoteDto> _notes = [];
+    private IReadOnlyList<AttachmentDto> _attachments = [];
+    private IReadOnlyList<TeamMemberDto> _members = [];
+    private IReadOnlyList<LeadSourceDto> _sources = [];
+    private IReadOnlyList<CurrencyDto> _currencies = [];
+    private IReadOnlyList<PipelineStageDto> _stages = [];
+
+    private bool _followBusy;
+    private bool _statusBusy;
+    private DateTime? _followDraft;
+
+    private string? _noteBody;
+    private string? _noteError;
+    private bool _noteBusy;
+
+    private bool _uploading;
+
+    private bool _editOpen;
+    private bool _saving;
+    private UpdateLeadRequest _form = new();
+    private readonly Dictionary<string, string> _fieldErrors = [];
+
+    private bool _cvtOpen;
+    private bool _converting;
+    private bool _linkExisting;
+    private Guid? _convertAccountId;
+    private IReadOnlyList<AccountListItemDto> _similarAccounts = [];
+    private IReadOnlyList<AccountListItemDto> _accountHits = [];
+    private string _accountQuery = "";
+    private bool _accountsBusy;
+    private bool _cvtOpportunity = true;
+    private string _cvtTitle = "";
+    private Guid? _cvtStageId;
+    private DateTime? _cvtClose;
+    private RelationshipType _cvtRelationship = RelationshipType.PrimaryContact;
+    private string? _cvtJobTitle;
+    private string? _cvtNotes;
+
+    private string? _error;
+    private Guid _loadedId;
+
+    [Parameter] public Guid Id { get; set; }
+
+    private string? OwnerColor =>
+        _lead is { } lead ? _members.FirstOrDefault(m => m.Id == lead.OwnerId)?.AvatarColor : null;
+
+    private LeadSourceDto? FormSource => _sources.FirstOrDefault(s => s.Id == _form.LeadSourceId);
+
+    private TeamMemberDto? FormOwner => _members.FirstOrDefault(m => m.Id == _form.OwnerId);
+
+    private CurrencyDto? FormCurrency => _currencies.FirstOrDefault(c => c.Code == _form.CurrencyCode);
+
+    private string? FormCurrencySuffix =>
+        FormCurrency is { } c ? OrbitFormat.CurrencyLabel(c.Code) : OrbitFormat.CurrencyLabel(_form.CurrencyCode);
+
+    private PipelineStageDto? SelectedStage => _stages.FirstOrDefault(s => s.Id == _cvtStageId);
+
+    private string? FieldError(string key) => _fieldErrors.GetValueOrDefault(key);
+
+    protected override Task OnParametersSetAsync() => _loadedId == Id ? Task.CompletedTask : LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _loadedId = Id;
+        try
+        {
+            var lead = LeadApi.GetAsync(Id);
+            _timeline = await ActivityApi.TimelineAsync("lead", Id);
+            _notes = await NoteApi.ListForAsync(Id, null, null, null);
+            _attachments = await AttachmentApi.ListForAsync(Id, null, null, null);
+            _lead = await lead;
+            _followDraft = _lead.FollowUpAtUtc;
+            _ = LoadRefsAsync();
+        }
+        catch (Exception ex)
+        {
+            _lead = null;
+            _error = ex.Message;
+        }
+    }
+
+    private async Task LoadRefsAsync()
+    {
+        try
+        {
+            var members = Team.ListAsync();
+            var sources = Settings.ListSourcesAsync();
+            var currencies = Settings.ListCurrenciesAsync();
+
+            _members = await members;
+            _sources = await sources;
+            _currencies = await currencies;
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task RefreshFeedAsync()
+    {
+        try
+        {
+            var notes = NoteApi.ListForAsync(Id, null, null, null);
+            var files = AttachmentApi.ListForAsync(Id, null, null, null);
+            _timeline = await ActivityApi.TimelineAsync("lead", Id);
+            _notes = await notes;
+            _attachments = await files;
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task ChangeStatusAsync(LeadStatus status)
+    {
+        if (_lead is not { } lead || status == lead.Status) return;
+
+        _statusBusy = true;
+        try
+        {
+            _lead = await LeadApi.SetStatusAsync(lead.Id, status);
+            Toasts.Success($"وضعیت سرنخ به «{OrbitLabels.LeadStatusLabel(_lead.Status)}» تغییر کرد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            // A rejected transition comes back as a Persian rule message; keep the old value visible.
+            Toasts.Error(ex.Message);
+            _lead = lead;
+        }
+        finally
+        {
+            _statusBusy = false;
+        }
+    }
+
+    private async Task ChangeQualificationAsync(LeadQualification qualification)
+    {
+        if (_lead is not { } lead || qualification == lead.Qualification) return;
+
+        _statusBusy = true;
+        try
+        {
+            var request = FormFrom(lead);
+            request.Qualification = qualification;
+            _lead = await LeadApi.UpdateAsync(lead.Id, request);
+            Toasts.Success($"تمایل سرنخ به «{OrbitLabels.LeadQualificationLabel(_lead.Qualification)}» تغییر کرد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+            _lead = lead;
+        }
+        finally
+        {
+            _statusBusy = false;
+        }
+    }
+
+    private async Task SaveFollowUpAsync()
+    {
+        if (_lead is null || _followBusy) return;
+
+        _followBusy = true;
+        try
+        {
+            _lead = await LeadApi.SetFollowUpAsync(_lead.Id, _followDraft);
+            Toasts.Success(_followDraft is null
+                ? "زمان پیگیری حذف شد."
+                : "زمان پیگیری ثبت شد و یادآور برای مسئول سرنخ ساخته شد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _followBusy = false;
+        }
+    }
+
+    private async Task ClearFollowUpAsync()
+    {
+        _followDraft = null;
+        await SaveFollowUpAsync();
+    }
+
+    private async Task AddNoteAsync()
+    {
+        _noteError = null;
+        if (string.IsNullOrWhiteSpace(_noteBody))
+        {
+            _noteError = "متن یادداشت را بنویسید.";
+            return;
+        }
+
+        _noteBusy = true;
+        try
+        {
+            await NoteApi.CreateAsync(new CreateNoteRequest { Body = _noteBody.Trim(), LeadId = Id });
+            _noteBody = null;
+            Toasts.Success("یادداشت ثبت شد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _noteBusy = false;
+        }
+    }
+
+    private async Task DeleteNoteAsync(NoteDto note)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف یادداشت", "این یادداشت برای همیشه حذف می‌شود.",
+            okText: "حذف کن", cancelText: "انصراف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await NoteApi.DeleteAsync(note.Id);
+            Toasts.Success("یادداشت حذف شد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        _uploading = true;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(20 * 1024 * 1024);
+            var file = await AttachmentApi.UploadAsync(Id, null, null, null,
+                e.File.Name, e.File.ContentType ?? "application/octet-stream", stream);
+
+            Toasts.Success($"«{file.FileName}» بارگذاری شد.");
+            _attachments = [file, .. _attachments];
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task DeleteAttachmentAsync(AttachmentDto file)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف فایل", $"فایل «{file.FileName}» حذف شود؟",
+            okText: "حذف کن", cancelText: "انصراف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await AttachmentApi.DeleteAsync(file.Id);
+            Toasts.Success("فایل حذف شد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private static string SizeText(long bytes) =>
+        bytes >= 1_000_000
+            ? $"{OrbitFormat.Number(Math.Round(bytes / 1_000_000m, 1), 1)} مگابایت"
+            : $"{OrbitFormat.Number(Math.Max(1, (long)Math.Round(bytes / 1024m)))} کیلوبایت";
+
+    private async Task OpenEditAsync()
+    {
+        if (_lead is not { } lead) return;
+
+        _fieldErrors.Clear();
+        _form = FormFrom(lead);
+        _editOpen = true;
+        if (_members.Count == 0 || _sources.Count == 0 || _currencies.Count == 0) await LoadRefsAsync();
+    }
+
+    private static UpdateLeadRequest FormFrom(LeadDto lead) => new()
+    {
+        FullName = lead.FullName,
+        Type = lead.Type,
+        CompanyName = lead.CompanyName,
+        JobTitle = lead.JobTitle,
+        Email = lead.Email,
+        Phone = lead.Phone,
+        City = lead.City,
+        LeadSourceId = lead.LeadSourceId,
+        Channel = lead.Channel,
+        Priority = lead.Priority,
+        Qualification = lead.Qualification,
+        EstimatedValue = lead.EstimatedValue,
+        CurrencyCode = lead.CurrencyCode,
+        OwnerId = lead.OwnerId,
+        Notes = lead.Notes,
+        FollowUpAtUtc = lead.FollowUpAtUtc,
+        Status = lead.Status,
+        AccountId = lead.AccountId,
+        ContactId = lead.ContactId,
+        RelationshipType = lead.RelationshipType
+    };
+
+    private void CloseEdit()
+    {
+        if (_saving) return;
+        _editOpen = false;
+    }
+
+    private void OnFormName(string? value)
+    {
+        _form.FullName = value ?? "";
+        _fieldErrors.Remove("FullName");
+    }
+
+    private void OnFormOwner(TeamMemberDto? member)
+    {
+        _form.OwnerId = member?.Id ?? Guid.Empty;
+        _fieldErrors.Remove("OwnerId");
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (_saving || _lead is null) return;
+
+        _fieldErrors.Clear();
+        if (string.IsNullOrWhiteSpace(_form.FullName))
+            _fieldErrors["FullName"] = "نام و نام خانوادگی سرنخ الزامی است.";
+        if (_form.OwnerId == Guid.Empty)
+            _fieldErrors["OwnerId"] = "یک نفر را به‌عنوان مسئول سرنخ انتخاب کنید.";
+        if (_form.EstimatedValue < 0)
+            _fieldErrors["EstimatedValue"] = "ارزش برآوردی نمی‌تواند منفی باشد.";
+        if (_form.Email is { Length: > 0 } email && !email.Contains('@'))
+            _fieldErrors["Email"] = "قالب ایمیل درست نیست.";
+        if (_form.Phone is { Length: > 0 } phone &&
+            !OrbitFormat.ToLatinDigits(phone).All(c => char.IsDigit(c) || c is '+' or '-' or '*'))
+            _fieldErrors["Phone"] = "شماره تلفن فقط می‌تواند رقم و پیش‌شماره باشد.";
+
+        if (_fieldErrors.Count > 0) return;
+
+        _saving = true;
+        try
+        {
+            _lead = await LeadApi.UpdateAsync(_lead.Id, _form);
+            _followDraft = _lead.FollowUpAtUtc;
+            _editOpen = false;
+            Toasts.Success("تغییرات سرنخ ذخیره شد.");
+            await RefreshFeedAsync();
+        }
+        catch (Exception ex)
+        {
+            // The API explains converted-lead and owner-scope rejections in Persian.
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_lead is not { } lead) return;
+
+        var ok = await Confirm.ConfirmAsync("حذف سرنخ",
+            $"""با حذف «{lead.FullName}» همه یادداشت‌ها و فعالیت‌های آن هم از بین می‌رود. این عمل بازگشت‌پذیر نیست.""",
+            okText: "حذف کن", cancelText: "انصراف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await LeadApi.DeleteAsync(lead.Id);
+            Toasts.Success($"سرنخ «{lead.FullName}» حذف شد.");
+            Nav.NavigateTo("/leads");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenConvert()
+    {
+        if (_lead is not { } lead) return;
+
+        _fieldErrors.Clear();
+        _linkExisting = false;
+        _convertAccountId = null;
+        _similarAccounts = [];
+        _accountHits = [];
+        _accountQuery = "";
+        _cvtOpportunity = true;
+        _cvtTitle = $"{lead.FullName} – فرصت فروش";
+        _cvtStageId = null;
+        _cvtClose = null;
+        _cvtRelationship = lead.RelationshipType;
+        _cvtJobTitle = lead.JobTitle;
+        _cvtNotes = null;
+        _cvtOpen = true;
+
+        _ = LoadConvertRefsAsync();
+    }
+
+    private async Task LoadConvertRefsAsync()
+    {
+        if (_lead is not { } lead) return;
+
+        try
+        {
+            var stages = Settings.ListStagesAsync();
+            _similarAccounts = await AccountApi.FindSimilarAsync(
+                lead.CompanyName ?? lead.FullName, lead.Email, null);
+            _stages = [.. (await stages).Where(s => s.IsActive && !s.IsWon && !s.IsLost)];
+            if (_cvtStageId is null && _stages.Count > 0) _cvtStageId = _stages[0].Id;
+
+            if (_linkExisting) await SearchAccountsAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task ToggleLinkExistingAsync(bool on)
+    {
+        _linkExisting = on;
+        if (on && _accountHits.Count == 0) await SearchAccountsAsync();
+    }
+
+    private async Task SearchAccountsAsync()
+    {
+        if (_accountsBusy) return;
+
+        _accountsBusy = true;
+        try
+        {
+            var page = await AccountApi.ListAsync(new AccountFilters
+            {
+                Q = string.IsNullOrWhiteSpace(_accountQuery) ? null : _accountQuery.Trim(),
+                PageSize = 8
+            });
+            _accountHits = page.Items;
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _accountsBusy = false;
+        }
+    }
+
+    private void PickAccount(AccountListItemDto account)
+    {
+        _convertAccountId = account.Id;
+        _fieldErrors.Remove("Account");
+    }
+
+    private void CloseConvert()
+    {
+        if (_converting) return;
+        _cvtOpen = false;
+    }
+
+    private async Task ConvertAsync()
+    {
+        if (_lead is not { } lead || _converting) return;
+
+        _fieldErrors.Clear();
+        if (_linkExisting && _convertAccountId is null)
+            _fieldErrors["Account"] = "برای پیوند دادن، یک مشتری را از فهرست انتخاب کنید.";
+        if (_cvtOpportunity && string.IsNullOrWhiteSpace(_cvtTitle))
+            _fieldErrors["OpportunityTitle"] = "عنوان فرصت را وارد کنید.";
+        if (_fieldErrors.Count > 0) return;
+
+        _converting = true;
+        try
+        {
+            var result = await LeadApi.ConvertAsync(lead.Id, new ConvertLeadRequest
+            {
+                CreateOpportunity = _cvtOpportunity,
+                AccountId = _linkExisting ? _convertAccountId : null,
+                ContactId = lead.ContactId,
+                RelationshipType = _cvtRelationship,
+                JobTitle = _cvtJobTitle,
+                OpportunityTitle = _cvtOpportunity ? _cvtTitle.Trim() : null,
+                StageId = _cvtOpportunity ? _cvtStageId : null,
+                ExpectedCloseDateUtc = _cvtOpportunity ? _cvtClose : null,
+                Notes = _cvtNotes
+            });
+
+            Toasts.Success(
+                $"""سرنخ به مشتری «{result.AccountName}» تبدیل شد؛ {OrbitFormat.Number(result.NotesMoved)} یادداشت و {OrbitFormat.Number(result.ActivitiesMoved)} فعالیت منتقل گردید.""");
+
+            _cvtOpen = false;
+            Nav.NavigateTo(result.OpportunityId is { } dealId
+                ? $"/deals/{dealId}"
+                : $"/customers/{result.AccountId}");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _converting = false;
+        }
+    }
+}

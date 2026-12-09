@@ -1,0 +1,58 @@
+@page "/device"
+@namespace Orbit.Maui.Components.Pages
+@layout EmptyLayout
+@inject ToastService Toasts
+
+<PageTitle>تنظیمات اتصال</PageTitle>
+
+<div class="auth">
+    <div class="auth-card card">
+        <div class="auth-brand">
+            <img class="auth-mark" src="/_content/Orbit.Ui/img/orbit-logo.svg" width="42" height="42" alt="" aria-hidden="true" />
+            <div>
+                <h1 class="auth-title">اوربیت</h1>
+                <p class="auth-sub">نشانی سرور را مشخص کنید</p>
+            </div>
+        </div>
+
+        <div class="auth-form">
+            <TextField Label="نشانی API" @bind-Value="_url" Required="true" HtmlType="text"
+                       Placeholder="http://192.168.1.20:5080" Hint="نشانی دقیق همان آدرسی است که نسخه وب با آن کار می‌کند." />
+
+            @if (_error is not null)
+            {
+                <div class="alert alert--danger" role="alert">@_error</div>
+            }
+            else if (DeviceSettings.IsConfigured)
+            {
+                <div class="alert alert--info">
+                    فعلاً <span class="orbit-num">@DeviceSettings.ReadUrl()</span> ذخیره شده است. پس از تغییر، یک بار برنامه را ببندید و باز کنید.
+                </div>
+            }
+
+            <Btn Variant="primary" Block="true" OnClick="SaveAsync">ذخیره</Btn>
+            <Btn Variant="outline" Block="true" OnClick="@(() => Nav.NavigateTo("/login"))">
+                ورود با تنظیمات فعلی
+            </Btn>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string _url = DeviceSettings.ReadUrl();
+    private string? _error;
+
+    private Task SaveAsync()
+    {
+        if (!Uri.TryCreate(_url.Trim(), UriKind.Absolute, out var uri) || !uri.Scheme.StartsWith("http"))
+        {
+            _error = "نشانی باید با http:// یا https:// شروع شود.";
+            return Task.CompletedTask;
+        }
+
+        DeviceSettings.SaveUrl(uri.AbsoluteUri);
+        _url = DeviceSettings.ReadUrl();
+        Toasts.Success("نشانی سرور ذخیره شد. برنامه را یک بار ببندید و دوباره باز کنید.");
+        return Task.CompletedTask;
+    }
+}

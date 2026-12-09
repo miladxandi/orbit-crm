@@ -1,0 +1,621 @@
+@page "/team"
+@namespace Orbit.Ui.Pages
+@inject ITeamService TeamApi
+@inject ISettingsService SettingsApi
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirms
+
+<PageTitle>تیم فروش</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">تیم فروش</h1>
+        <p class="orbit-page-sub">کاربران، نقش‌ها و گزارش تغییرات سیستم</p>
+    </div>
+
+    @if (_canTeam || _canAudit)
+    {
+        <Tabs Items="_tabs" Active="@_tab" ActiveChanged="SetTabAsync" />
+    }
+</div>
+
+@if (!_canTeam && !_canAudit)
+{
+    <StatePanel Icon="team" Title="دسترسی ندارید"
+                Body="مدیریت تیم و مشاهده گزارش سیستم به اجازه‌های «مدیریت تیم» یا «مشاهده رد سیستم» نیاز دارد." />
+}
+else if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="اطلاعات تیم بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else if (_canTeam && _members is null)
+{
+    <div class="card card-pad">
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+    </div>
+}
+else if (_tab == "audit")
+{
+    <Card Title="گزارش‌های سیستم" Subtitle="هر تغییر ثبت‌شده در سامانه، به همراه زمان و کاربر" Padded="false">
+        <ChildContent>
+            <FilterBar Q="@_auditQ" QChanged="@(v => _auditQ = v)" Placeholder="جستجو در کاربر، کنش یا موجودیت…"
+                       Busy="@_auditBusy" OnSearch="LoadAuditAsync">
+                <Fields>
+                    <SelectField TValue="TeamMemberDto" Items="_members ?? []" Value="@_auditActorDto"
+                                 ValueChanged="SetAuditActor" KeyField="MemberKey" TextField="MemberText"
+                                 Label="کاربر" Placeholder="همه کاربران" />
+                    <TextField Label="نوع موجودیت" @bind-Value="@_auditEntity" Placeholder="مانند Lead"
+                               Hint="نام کلاس موجودیت در سامانه" />
+                    <JalaliDateField Label="از تاریخ" Value="@_auditFrom" ValueChanged="@(v => _auditFrom = v)" />
+                    <JalaliDateField Label="تا تاریخ" Value="@_auditTo" ValueChanged="@(v => _auditTo = v)" />
+                </Fields>
+                <Actions>
+                    <Btn Variant="primary" Icon="filter" OnClick="ApplyAuditFiltersAsync">اعمال</Btn>
+                    <Btn Variant="ghost" OnClick="ClearAuditFilters">پاک‌سازی</Btn>
+                </Actions>
+            </FilterBar>
+
+            @if (_auditError is not null)
+            {
+                <div class="alert alert--danger" role="alert">@_auditError</div>
+            }
+
+            <DataGrid TItem="AuditLogDto" Items="_audit" Columns="_auditColumns" Loading="_auditBusy"
+                      Page="_auditPage" PageChanged="SetAuditPageAsync" PageSize="_auditPageSize"
+                      TotalCount="AuditTotal">
+                <EmptyActions>
+                    <Btn Variant="ghost" Icon="refresh" OnClick="LoadAuditAsync">تلاش دوباره</Btn>
+                </EmptyActions>
+            </DataGrid>
+        </ChildContent>
+    </Card>
+}
+else if (_canTeam)
+{
+    <Card Title="@(_tab == "active" ? "اعضای فعال" : "اعضای غیرفعال")"
+          Subtitle="@($"""{OrbitFormat.Number(VisibleMembers.Count)} نفر — نقش تعیین‌کننده دامنه دسترسی به داده‌ها است""")">
+        <Actions>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNewMember">کاربر جدید</Btn>
+        </Actions>
+        <ChildContent>
+            @if (VisibleMembers.Count == 0)
+            {
+                <StatePanel Icon="team" Title="عضوی در این فهرست نیست"
+                            Body="با دکمه «کاربر جدید» یک همکار به تیم اضافه کنید.">
+                    <Actions>
+                        <Btn Variant="primary" Icon="plus" OnClick="OpenNewMember">کاربر جدید</Btn>
+                    </Actions>
+                </StatePanel>
+            }
+            else
+            {
+                <div class="record-list">
+                    @foreach (var member in VisibleMembers)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title row">
+                                    <Avatar Name="@member.DisplayName" Color="@member.AvatarColor" Small="true"
+                                            Title="@member.DisplayName" />
+                                    <span>
+                                        @member.DisplayName
+                                        <span class="tiny muted">· @member.UserName</span>
+                                    </span>
+                                </span>
+                                <div class="row">
+                                    <Btn Variant="ghost" Size="sm" Icon="edit" Title="ویرایش"
+                                         OnClick="@(() => OpenMember(member))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="user" Title="تغییر نقش"
+                                         OnClick="@(() => OpenRole(member))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Title="غیرفعال‌سازی"
+                                         Disabled="@(member.Id == CurrentUserId)"
+                                         OnClick="@(() => SetActiveAsync(member, false))">خاموش</Btn>
+                                    <Btn Variant="ghost" Size="sm" Title="فعال‌سازی"
+                                         Disabled="@(member.Id == CurrentUserId)"
+                                         OnClick="@(() => SetActiveAsync(member, true))">روشن</Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف"
+                                         Disabled="@(member.Id == CurrentUserId)"
+                                         OnClick="@(() => DeleteMemberAsync(member))"></Btn>
+                                </div>
+                            </div>
+                            <div class="record-card-meta">
+                                <StatusBadge Value="@member.Role" />
+                                <Badge Tone="Tone.Neutral"
+                                       Label="@OrbitLabels.DataScopeLabel(DataScopes.For(member.Role))" />
+                                @if (!member.IsActive)
+                                {
+                                    <Badge Tone="Tone.Warning" Label="غیرفعال" />
+                                }
+                                <span>@(member.ManagerName is null ? "بدون مدیر" : $"مدیر: {member.ManagerName}")</span>
+                                @if (!string.IsNullOrWhiteSpace(member.JobTitle))
+                                {
+                                    <span>@member.JobTitle</span>
+                                }
+                                <span class="truncate">@member.Email</span>
+                                <span class="orbit-num">@OrbitFormat.Phone(member.PhoneNumber)</span>
+                            </div>
+                            <div class="record-card-foot">
+                                <Badge Tone="Tone.Info"
+                                       Label="@($"{OrbitFormat.Number(member.OpenDeals)} فرصت باز")" />
+                                <span class="small orbit-num">
+                                    @OrbitFormat.Money(member.OpenPipelineInDefault, _defaultCurrency, compact: true)
+                                </span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </ChildContent>
+    </Card>
+}
+
+<Modal IsOpen="@_memberOpen" Title="@(_member.Id is null ? "کاربر جدید" : "ویرایش کاربر")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseMember">
+    <ChildContent>
+        @if (_memberError is not null)
+        {
+            <div class="alert alert--danger" role="alert">@_memberError</div>
+        }
+        <div class="grid-2">
+            <TextField Label="نام کاربری" @bind-Value="@_member.UserName" Required="true" MaxLength="60"
+                       Disabled="@(_member.Id is not null)" AutoComplete="off" />
+            <TextField Label="نام نمایشی" @bind-Value="@_member.DisplayName" Required="true" MaxLength="120" />
+            <TextField Label="ایمیل" @bind-Value="@_member.Email" Required="true" HtmlType="email"
+                       MaxLength="160" AutoComplete="email" />
+            <TextField Label="شماره تماس" @bind-Value="@_member.PhoneNumber" HtmlType="tel" MaxLength="40" />
+            <SelectField TValue="UserRole" Items="UserRoles" Value="@_member.Role" ValueChanged="SetMemberRole"
+                         Label="نقش" TextField="RoleText" Hint="@($"دامنه داده: {ScopeText(_member.Role)}")" />
+            <SelectField TValue="TeamMemberDto" Items="ManagerCandidates" Value="@SelectedManager"
+                         ValueChanged="SetMemberManager" Label="مدیر مستقیم" Placeholder="بدون مدیر"
+                         KeyField="MemberKey" TextField="MemberText" />
+            <TextField Label="سمت سازمانی" @bind-Value="@_member.JobTitle" MaxLength="120" />
+            <TextField Label="گذرواژه اولیه" @bind-Value="@_member.Password" HtmlType="password"
+                       Required="@(_member.Id is null)" AutoComplete="new-password"
+                       Hint="حداقل ۸ نویسه؛ در ویرایش خالی بگذارید تا گذرواژه عوض نشود." />
+        </div>
+        <SwitchField Label="فعال" Hint="در صورت غیرفعال، کاربر نمی‌تواند وارد شود."
+                     Value="@_member.IsActive" ValueChanged="@(v => _member.IsActive = v)" />
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseMember" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveMemberAsync">ذخیره</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_roleOpen" Title="@($"تغییر نقش — {_roleTarget?.DisplayName}")" Dismissable="@(!_saving)"
+       OnClose="CloseRole">
+    <ChildContent>
+        @if (_roleError is not null)
+        {
+            <div class="alert alert--danger" role="alert">@_roleError</div>
+        }
+        <SelectField TValue="UserRole" Items="UserRoles" @bind-Value="@_newRole" Label="نقش جدید"
+                     TextField="RoleText" Hint="@($"دامنه داده: {ScopeText(_newRole)}")" />
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseRole" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveRoleAsync">اعمال</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    private const int AuditPageSize = 20;
+
+    private static readonly UserRole[] UserRoles = Enum.GetValues<UserRole>();
+
+    private string _tab = "members";
+    private bool _canTeam;
+    private bool _canAudit;
+    private bool _saving;
+    private string? _error;
+
+    private List<TeamMemberDto>? _members;
+    private string _defaultCurrency = "IRR";
+
+    private Tabs.TabItem[] _tabs = [];
+
+    private List<TeamMemberDto> VisibleMembers =>
+        _members?.Where(m => _tab == "inactive" ? !m.IsActive : m.IsActive).ToList() ?? [];
+
+    private Guid? CurrentUserId => Session.CurrentUser.UserId;
+
+    private readonly Tabs.TabItem[] _auditTabs = [new("members", "اعضا"), new("inactive", "غیرفعال‌ها"), new("audit", "گزارش‌های سیستم")];
+
+    private bool _auditBusy;
+    private string? _auditError;
+    private string? _auditQ;
+    private string? _auditEntity;
+    private TeamMemberDto? _auditActorDto;
+    private DateTime? _auditFrom;
+    private DateTime? _auditTo;
+    private int _auditPage = 1;
+    private int _auditPageSize => AuditPageSize;
+    private List<AuditLogDto> _audit = [];
+    private IReadOnlyList<GridColumn<AuditLogDto>> _auditColumns = [];
+
+    private int AuditTotal =>
+        _audit.Count < _auditPageSize
+            ? (_auditPage - 1) * _auditPageSize + _audit.Count
+            : _auditPage * _auditPageSize + 1;
+
+    private sealed class MemberDraft
+    {
+        public Guid? Id { get; set; }
+        public string UserName { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public string Email { get; set; } = "";
+        public string? PhoneNumber { get; set; }
+        public string? JobTitle { get; set; }
+        public UserRole Role { get; set; } = UserRole.SalesRepresentative;
+        public Guid? ManagerId { get; set; }
+        public bool IsActive { get; set; } = true;
+        public string? Password { get; set; }
+    }
+
+    private bool _memberOpen;
+    private string? _memberError;
+    private MemberDraft _member = new();
+
+    private bool _roleOpen;
+    private string? _roleError;
+    private TeamMemberDto? _roleTarget;
+    private UserRole _newRole;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Session.LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+
+        _canTeam = Session.Can(Permissions.TeamManage);
+        _canAudit = Session.Can(Permissions.AuditView);
+        _tabs = _canAudit
+            ? _auditTabs
+            : [new("members", "اعضا"), new("inactive", "غیرفعال‌ها")];
+        if (!_canTeam)
+        {
+            _tab = "audit";
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            if (_canTeam)
+            {
+                _members = (await TeamApi.ListAsync(includeInactive: true)).ToList();
+            }
+
+            try
+            {
+                _defaultCurrency = (await SettingsApi.GetMoneyContextAsync()).DefaultCurrencyCode;
+            }
+            catch (Exception)
+            {
+            }
+
+            BuildAuditColumns();
+            if (_tab == "audit")
+            {
+                await LoadAuditAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        if (key == "audit" && _audit.Count == 0)
+        {
+            await LoadAuditAsync();
+        }
+    }
+
+    private static string RoleText(UserRole role) => OrbitLabels.UserRoleLabel(role);
+
+    private static string ScopeText(UserRole role) => OrbitLabels.DataScopeLabel(DataScopes.For(role));
+
+    private static string MemberKey(TeamMemberDto m) => m.Id.ToString();
+
+    private static string MemberText(TeamMemberDto m) => $"{m.DisplayName} ({m.UserName})";
+
+    private List<TeamMemberDto> ManagerCandidates =>
+        _members?.Where(m => m.IsActive && m.Id != _member.Id).ToList() ?? [];
+
+    private TeamMemberDto? SelectedManager =>
+        _members?.FirstOrDefault(m => m.Id == _member.ManagerId);
+
+    private void SetMemberRole(UserRole role)
+    {
+        _member.Role = role;
+    }
+
+    private void SetMemberManager(TeamMemberDto? manager)
+    {
+        _member.ManagerId = manager?.Id;
+    }
+
+    private void OpenNewMember()
+    {
+        _member = new MemberDraft();
+        _memberError = null;
+        _memberOpen = true;
+    }
+
+    private void OpenMember(TeamMemberDto m)
+    {
+        _member = new MemberDraft
+        {
+            Id = m.Id,
+            UserName = m.UserName,
+            DisplayName = m.DisplayName,
+            Email = m.Email,
+            PhoneNumber = m.PhoneNumber,
+            JobTitle = m.JobTitle,
+            Role = m.Role,
+            ManagerId = m.ManagerId,
+            IsActive = m.IsActive
+        };
+        _memberError = null;
+        _memberOpen = true;
+    }
+
+    private void CloseMember()
+    {
+        if (_saving) return;
+        _memberOpen = false;
+    }
+
+    private async Task SaveMemberAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_member.UserName) || string.IsNullOrWhiteSpace(_member.DisplayName)
+            || string.IsNullOrWhiteSpace(_member.Email))
+        {
+            _memberError = "نام کاربری، نام نمایشی و ایمیل الزامی است.";
+            return;
+        }
+
+        if (_member.Id is null && string.IsNullOrEmpty(_member.Password))
+        {
+            _memberError = "برای کاربر جدید گذرواژه اولیه را وارد کنید.";
+            return;
+        }
+
+        if (_member.Password is { Length: > 0 } password && password.Length < 8)
+        {
+            _memberError = "گذرواژه باید دست‌کم ۸ نویسه باشد.";
+            return;
+        }
+
+        var request = new UpsertTeamMemberRequest
+        {
+            UserName = _member.UserName.Trim(),
+            DisplayName = _member.DisplayName.Trim(),
+            Email = _member.Email.Trim(),
+            PhoneNumber = _member.PhoneNumber,
+            JobTitle = _member.JobTitle,
+            Role = _member.Role,
+            ManagerId = _member.ManagerId,
+            IsActive = _member.IsActive,
+            Password = string.IsNullOrEmpty(_member.Password) ? null : _member.Password
+        };
+
+        _saving = true;
+        _memberError = null;
+        try
+        {
+            if (_member.Id is { } id)
+            {
+                await TeamApi.UpdateAsync(id, request);
+            }
+            else
+            {
+                await TeamApi.CreateAsync(request);
+            }
+
+            _memberOpen = false;
+            _members = (await TeamApi.ListAsync(includeInactive: true)).ToList();
+            Toasts.Success("اطلاعات کاربر ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _memberError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void OpenRole(TeamMemberDto m)
+    {
+        _roleTarget = m;
+        _newRole = m.Role;
+        _roleError = null;
+        _roleOpen = true;
+    }
+
+    private void CloseRole()
+    {
+        if (_saving) return;
+        _roleOpen = false;
+        _roleTarget = null;
+    }
+
+    private async Task SaveRoleAsync()
+    {
+        if (_saving || _roleTarget is null) return;
+
+        _saving = true;
+        _roleError = null;
+        try
+        {
+            await TeamApi.SetRoleAsync(_roleTarget.Id, _newRole);
+            _members = (await TeamApi.ListAsync(includeInactive: true)).ToList();
+            _roleOpen = false;
+            _roleTarget = null;
+            Toasts.Success("نقش کاربر تغییر کرد.");
+        }
+        catch (Exception ex)
+        {
+            _roleError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SetActiveAsync(TeamMemberDto m, bool active)
+    {
+        var member = _members?.FirstOrDefault(x => x.Id == m.Id);
+        if (member is null || _saving) return;
+
+        _saving = true;
+        try
+        {
+            await TeamApi.UpdateAsync(member.Id, new UpsertTeamMemberRequest
+            {
+                UserName = member.UserName,
+                DisplayName = member.DisplayName,
+                Email = member.Email,
+                PhoneNumber = member.PhoneNumber,
+                JobTitle = member.JobTitle,
+                Role = member.Role,
+                ManagerId = member.ManagerId,
+                IsActive = active,
+                Password = null
+            });
+            _members = (await TeamApi.ListAsync(includeInactive: true)).ToList();
+            Toasts.Success(active ? "کاربر فعال شد." : "کاربر غیرفعال شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteMemberAsync(TeamMemberDto m)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف کاربر",
+            $"کاربر «{m.DisplayName}» از تیم حذف شود؟ این کار بازگشت ندارد.", "حذف", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            await TeamApi.DeleteAsync(m.Id);
+            _members = (await TeamApi.ListAsync(includeInactive: true)).ToList();
+            Toasts.Success("کاربر حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void SetAuditActor(TeamMemberDto? actor)
+    {
+        _auditActorDto = actor;
+    }
+
+    private void BuildAuditColumns()
+    {
+        _auditColumns =
+        [
+            GridColumn<AuditLogDto>.Plain("کاربر", null, a => a.UserName, primary: true),
+            GridColumn<AuditLogDto>.Plain("کنش", null, a => a.Action),
+            GridColumn<AuditLogDto>.Templated("موجودیت", null,
+                a => @<span>@a.EntityType <span class="tiny muted">@a.EntityId.ToString("N")[..8]</span></span>),
+            GridColumn<AuditLogDto>.Templated("زمان", null,
+                a => @<DateText Utc="@a.CreatedAtUtc" ShowTime="true" />),
+            GridColumn<AuditLogDto>.Plain("IP", null, a => a.IpAddress, hideOnMobile: true)
+        ];
+    }
+
+    private async Task ApplyAuditFiltersAsync()
+    {
+        _auditPage = 1;
+        await LoadAuditAsync();
+    }
+
+    private void ClearAuditFilters()
+    {
+        _auditQ = null;
+        _auditEntity = null;
+        _auditActorDto = null;
+        _auditFrom = null;
+        _auditTo = null;
+        _auditPage = 1;
+        _ = LoadAuditAsync();
+    }
+
+    private async Task SetAuditPageAsync(int page)
+    {
+        _auditPage = page;
+        await LoadAuditAsync();
+    }
+
+    private async Task LoadAuditAsync()
+    {
+        if (!_canAudit || _auditBusy) return;
+
+        _auditBusy = true;
+        _auditError = null;
+        try
+        {
+            var filters = new AuditLogFilters
+            {
+                Page = _auditPage,
+                PageSize = _auditPageSize,
+                Q = _auditQ,
+                EntityType = string.IsNullOrWhiteSpace(_auditEntity) ? null : _auditEntity.Trim(),
+                UserId = _auditActorDto?.Id,
+                FromUtc = _auditFrom,
+                ToUtc = _auditTo is { } to ? to.Date.AddDays(1).AddSeconds(-1) : null
+            };
+            _audit = (await TeamApi.AuditAsync(filters)).ToList();
+        }
+        catch (Exception ex)
+        {
+            _auditError = ex.Message;
+        }
+        finally
+        {
+            _auditBusy = false;
+            StateHasChanged();
+        }
+    }
+}

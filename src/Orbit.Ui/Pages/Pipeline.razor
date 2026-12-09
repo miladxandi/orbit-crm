@@ -1,0 +1,446 @@
+@page "/pipeline"
+@namespace Orbit.Ui.Pages
+@implements IDisposable
+@inject IOpportunityService Opportunities
+@inject ITeamService Team
+@inject OrbitSession Session
+@inject ToastService Toasts
+
+<PageTitle>خطوط فروش</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">خطوط فروش</h1>
+        <p class="orbit-page-sub">
+            @if (_board is not null)
+            {
+                <text>@OrbitFormat.Number(_board.OpenDealCount) فرصت باز · کشیدن کارت میان ستون‌ها مرحله را ثبت می‌کند</text>
+            }
+            else
+            {
+                <text>هر معامله را از دید مرحله‌ها ببینید</text>
+            }
+        </p>
+    </div>
+    <div class="row">
+        <Btn Variant="outline" Icon="deals" OnClick="GoDeals">لیست فرصت‌ها</Btn>
+        @if (Session.Can(Permissions.PipelineManage))
+        {
+            <Btn Variant="outline" Icon="settings" OnClick="GoSettings">مراحل فروش</Btn>
+        }
+    </div>
+</div>
+
+<div class="filterbar" style="margin-block-start:var(--sp-4)">
+    <div class="input-affix">
+        <span class="input-icon"><Icon Name="search" Size="20" /></span>
+        <input class="input input-affix-field" placeholder="جستجو در عنوان یا مشتری…" aria-label="جستجو"
+               value="@_q" @oninput="OnQuery" @onkeydown="OnKeyDown" />
+    </div>
+    <div class="filterbar-fields">
+        <select class="input" aria-label="مسئول" style="--orbit-field: --pipeline-owner" value="@_ownerId" @onchange="OnOwner">
+            <option value="">همه مسئول‌ها</option>
+            @foreach (var member in _members)
+            {
+                <option value="@member.Id">@member.DisplayName</option>
+            }
+        </select>
+        <select class="input" aria-label="اولویت" style="--orbit-field: --pipeline-priority" value="@PriorityValue" @onchange="OnPriority">
+            <option value="">همه اولویت‌ها</option>
+            @foreach (var p in _priorities)
+            {
+                <option value="@((int)p)">@OrbitLabels.PriorityLabel(p)</option>
+            }
+        </select>
+        <label class="check">
+            <input type="checkbox" checked="@_onlyMine" @onchange="OnOnlyMine" />
+            <span>فقط مال من</span>
+        </label>
+        @if (HasFilters)
+        {
+            <Btn Variant="ghost" Size="sm" Icon="close" OnClick="ClearFiltersAsync">پاک کردن</Btn>
+        }
+    </div>
+    <div class="filterbar-actions">
+        @if (_loading)
+        {
+            <span class="muted small">در حال بارگذاری…</span>
+        }
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="pipeline" Title="تخته فروش بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else if (_loading || _board is null)
+{
+    <div class="skeleton-row">
+        @for (var i = 0; i < 5; i++)
+        {
+            <div class="skeleton" style="height:220px"></div>
+        }
+    </div>
+}
+else if (_board.Columns.Count == 0)
+{
+    <StatePanel Icon="pipeline" Title="مرحله‌ای تعریف نشده"
+                Body="برای دیدن تخته، دست‌کم یک مرحله فروش در تنظیمات بسازید.">
+        <Actions>
+            <Btn Variant="primary" Icon="settings" OnClick="GoSettings">افزودن مرحله</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <div class="grid-kpi" style="margin-block-start:var(--sp-4)">
+        <div class="card kpi">
+            <span class="kpi-label">فرصت‌های باز</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Number(_board.OpenDealCount)</span>
+            <span class="kpi-foot">در تمام ستون‌های باز این فیلتر</span>
+        </div>
+        <div class="card kpi">
+            <span class="kpi-label">ارزش کل خطوط فروش</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Money(_board.TotalPipeline, _board.DefaultCurrency, compact: true)</span>
+            <span class="kpi-foot">جمع مبلغ ناموزون فرصت‌های باز</span>
+        </div>
+        <div class="card kpi">
+            <span class="kpi-label">پیش‌بینی وزنی</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Money(_board.WeightedForecast, _board.DefaultCurrency, compact: true)</span>
+            <span class="kpi-foot">هر مبلغ × درصد احتمال برد</span>
+        </div>
+        <div class="card kpi">
+            <span class="kpi-label">میانگین احتمال</span>
+            <span class="kpi-value orbit-num">@OrbitFormat.Percent(AverageProbability)</span>
+            <span class="kpi-foot">میانگین ساده روی کارت‌های باز</span>
+        </div>
+    </div>
+
+    <KanbanBoard TItem="OpportunityListItemDto" Stages="Stages" Items="Deals"
+                 StageOf="@(d => d.StageId)" Value="@(d => d.AmountInDefault)"
+                 Money="@(m => OrbitFormat.Money(m, _board.DefaultCurrency, compact: true))"
+                 OnMoveAsync="MoveAsync" ShowMove="Session.Can(Permissions.DealsEdit)"
+                 AriaLabel="تخته مراحل فروش">
+        <Card Context="deal">
+            <div class="row-between">
+                <a class="kanban-card-title" href="/deals/@deal.Id">@deal.Title</a>
+                @if (deal.Priority != Priority.Medium)
+                {
+                    <Badge Tone="@OrbitLabels.PriorityTone(deal.Priority)"
+                           Label="@OrbitLabels.PriorityLabel(deal.Priority)" />
+                }
+            </div>
+            <div class="muted small truncate">@(deal.AccountName ?? deal.LeadName ?? "بدون حساب")</div>
+
+            <div class="row-between" style="margin-block-start:var(--sp-2)">
+                <span class="strong orbit-num">@OrbitFormat.Money(deal.AmountInDefault, _board.DefaultCurrency, compact: true)</span>
+                <span class="muted tiny orbit-num">@OrbitFormat.Percent(deal.Probability)</span>
+            </div>
+            <div class="progress" style="margin-block-start:var(--sp-1)" role="progressbar"
+                 aria-label="احتمال برد" aria-valuenow="@deal.Probability" aria-valuemin="0" aria-valuemax="100">
+                <span style="width:@(Math.Min(100, deal.Probability))%"></span>
+            </div>
+
+            @if (deal.NextActionDateUtc is { } next)
+            {
+                <div class="muted tiny" style="margin-block-start:var(--sp-2)">
+                    <Icon Name="clock" Size="16" />
+                    @(deal.NextAction is { } action ? $"{action} · " : "اقدام بعدی: ")@OrbitFormat.Relative(next, Session.TimeZoneId)
+                </div>
+            }
+
+            <div class="row-between" style="margin-block-start:var(--sp-2)">
+                <span class="row">
+                    <Avatar Name="@deal.OwnerName" Color="@OwnerColor(deal.OwnerName)" Small="true" />
+                    <span class="muted tiny truncate">@deal.OwnerName</span>
+                </span>
+                @if (Session.Can(Permissions.DealsClose))
+                {
+                    <span class="row">
+                        <Btn Variant="ghost" Size="sm" Icon="check" Title="ثبت به‌عنوان برد"
+                             OnClick="() => OpenCloseAsync(deal, true)" />
+                        <Btn Variant="ghost" Size="sm" Icon="close" Title="ثبت به‌عنوان باخت"
+                             OnClick="() => OpenCloseAsync(deal, false)" />
+                    </span>
+                }
+            </div>
+        </Card>
+    </KanbanBoard>
+
+    @if (Deals.Count == 0)
+    {
+        <StatePanel Icon="deals" Title="کارتی در این فیلتر نیست"
+                    Body="هیچ فرصت بازی با این جستجو و فیلترها مطابقت ندارد.">
+            <Actions>
+                <Btn Variant="outline" OnClick="ClearFiltersAsync">نمایش همه</Btn>
+            </Actions>
+        </StatePanel>
+    }
+}
+
+@if (_closeTarget is not null)
+{
+    <Modal IsOpen="true" Title="@(_closingWon ? "ثبت برد" : "ثبت باخت")" OnClose="CloseModal">
+        <ChildContent>
+            <p class="muted">
+                «@_closeTarget.Title» در مرحله <strong>@StageName(_closingWon ? _wonStage : _lostStage)</strong> ثبت می‌شود
+                و وضعیت آن @(_closingWon ? "برنده" : "بازنده") می‌شود.
+            </p>
+            @if (!_closingWon)
+            {
+                <TextField Label="دلیل باخت" Required="true" MaxLength="500"
+                           Value="@_lostReason" ValueChanged="@(v => _lostReason = v)"
+                           Error="@_lostReasonError" Placeholder="قیمت، رقبا، زمان‌بندی…" />
+            }
+        </ChildContent>
+        <Footer>
+            <Btn Variant="ghost" OnClick="CloseModal">انصراف</Btn>
+            <Btn Variant="@(_closingWon ? "success" : "danger")" Busy="@_saving"
+                 OnClick="ConfirmCloseAsync">@(_closingWon ? "برنده است" : "بازنده است")</Btn>
+        </Footer>
+    </Modal>
+}
+
+@code {
+    private readonly List<TeamMemberDto> _members = [];
+    private static readonly Priority[] _priorities = [Priority.Low, Priority.Medium, Priority.High];
+
+    private PipelineBoardDto? _board;
+    private bool _loading = true;
+    private string? _error;
+
+    private string? _q;
+    private string? _ownerId;
+    private Priority? _priority;
+    private bool _onlyMine;
+
+    private OpportunityListItemDto? _closeTarget;
+    private bool _closingWon;
+    private string? _lostReason;
+    private string? _lostReasonError;
+    private bool _saving;
+
+    private StageSummaryDto? _wonStage => _board?.Columns.FirstOrDefault(c => c.Stage.IsWon)?.Stage;
+    private StageSummaryDto? _lostStage => _board?.Columns.FirstOrDefault(c => c.Stage.IsLost)?.Stage;
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(_q) || _ownerId is not null
+        || _priority is not null || _onlyMine;
+
+    /// <summary>Select boxes need the empty option to be a string, not a boxed nullable enum.</summary>
+    private string PriorityValue => _priority is { } p ? ((int)p).ToString() : "";
+
+    private void GoDeals() => Nav.NavigateTo("/deals");
+
+    private void GoSettings() => Nav.NavigateTo("/settings");
+
+    private IReadOnlyList<KanbanStage> Stages =>
+        _board?.Columns.Select(c => new KanbanStage
+        {
+            Id = c.Stage.StageId,
+            Title = c.Stage.StageName,
+            Color = c.Stage.Color,
+            SortOrder = c.Stage.SortOrder,
+            AllowDrop = c.Stage.IsOpen
+        }).ToList() ?? [];
+
+    /// <summary>The board already groups the deals; flatten them so the component can re-bucket them.</summary>
+    private IReadOnlyList<OpportunityListItemDto> Deals =>
+        _board?.Columns.SelectMany(c => c.Deals).ToList() ?? [];
+
+    /// <summary>
+    /// Average() throws on an empty sequence, and "no open deal in this filter" is a normal board state —
+    /// thrown from here it kills the circuit mid-render and the page stays frozen on the skeleton.
+    /// </summary>
+    private int AverageProbability => _board is null ? 0
+        : (int)Math.Round(_board.Columns.Where(c => c.Stage.IsOpen).SelectMany(c => c.Deals)
+            .Select(d => (double)d.Probability).DefaultIfEmpty(0).Average());
+
+    protected override void OnInitialized()
+    {
+        Session.Changed += Reload;
+        _ = LoadAsync();
+    }
+
+    public void Dispose() => Session.Changed -= Reload;
+
+    private void Reload() => InvokeAsync(StateHasChanged);
+
+    private OpportunityFilters BuildFilters() => new()
+    {
+        PageSize = 200,
+        Sort = "close",
+        Dir = "asc",
+        Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+        OwnerId = Guid.TryParse(_ownerId, out var owner) ? owner : null,
+        Priority = _priority,
+        OnlyMine = _onlyMine
+    };
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            await EnsureMembersAsync();
+            _board = await Opportunities.BoardAsync(BuildFilters());
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task EnsureMembersAsync()
+    {
+        if (_members.Count > 0 || !Session.CanAny(Permissions.TeamManage, Permissions.DealsView)) return;
+        try
+        {
+            _members.AddRange(await Team.ListAsync());
+        }
+        catch
+        {
+            // The owner filter simply stays empty; the board itself is what matters.
+        }
+    }
+
+    private async Task OnQuery(ChangeEventArgs e)
+    {
+        _q = e.Value?.ToString();
+        await DebounceAsync();
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or "NumpadEnter") await LoadAsync();
+    }
+
+    private async Task OnOwner(ChangeEventArgs e)
+    {
+        _ownerId = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString();
+        await LoadAsync();
+    }
+
+    private async Task OnPriority(ChangeEventArgs e)
+    {
+        _priority = int.TryParse(e.Value?.ToString(), out var p) ? (Priority)p : null;
+        await LoadAsync();
+    }
+
+    private async Task OnOnlyMine(ChangeEventArgs e)
+    {
+        _onlyMine = e.Value is bool b && b;
+        await LoadAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _q = null;
+        _ownerId = null;
+        _priority = null;
+        _onlyMine = false;
+        await LoadAsync();
+    }
+
+    /// <summary>Typing in the search box should not fire a request per character.</summary>
+    private async Task DebounceAsync()
+    {
+        var token = ++_typeToken;
+        await Task.Delay(350);
+        if (token == _typeToken) await LoadAsync();
+    }
+
+    private int _typeToken;
+
+    private async Task MoveAsync((OpportunityListItemDto Item, Guid StageId) e)
+    {
+        var column = _board?.Columns.FirstOrDefault(c => c.Stage.StageId == e.StageId);
+        if (column is null) return;
+
+        // Terminal stages carry business meaning beyond the stage id, so they go through the modal.
+        if (column.Stage.IsWon || column.Stage.IsLost)
+        {
+            await OpenCloseAsync(e.Item, column.Stage.IsWon);
+            return;
+        }
+
+        await SaveMoveAsync(e.Item, e.StageId, null);
+    }
+
+    private async Task SaveMoveAsync(OpportunityListItemDto item, Guid stageId, string? lostReason)
+    {
+        _saving = true;
+        try
+        {
+            await Opportunities.MoveStageAsync(item.Id, new MoveStageRequest
+            {
+                StageId = stageId,
+                LostReason = lostReason
+            });
+            Toasts.Success($"«{item.Title}» به «{StageName(_board?.Columns.FirstOrDefault(c => c.Stage.StageId == stageId)?.Stage)}» منتقل شد.");
+            _closeTarget = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _lostReasonError = ex.Message;
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private Task OpenCloseAsync(OpportunityListItemDto item, bool won)
+    {
+        _closeTarget = item;
+        _closingWon = won;
+        _lostReason = null;
+        _lostReasonError = null;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private void CloseModal()
+    {
+        if (_saving) return;
+        _closeTarget = null;
+    }
+
+    private async Task ConfirmCloseAsync()
+    {
+        if (_closeTarget is not { } item) return;
+        var stage = _closingWon ? _wonStage : _lostStage;
+        if (stage is null)
+        {
+            Toasts.Warning("مرحله برد یا باخت در تنظیمات خطوط فروش تعریف نشده است.");
+            return;
+        }
+
+        if (!_closingWon && string.IsNullOrWhiteSpace(_lostReason))
+        {
+            _lostReasonError = "برای بستن به‌عنوان «باخته» دلیل آن الزامی است.";
+            return;
+        }
+
+        await SaveMoveAsync(item, stage.StageId, _closingWon ? null : _lostReason!.Trim());
+    }
+
+    private static string StageName(StageSummaryDto? stage) => stage?.StageName ?? "—";
+
+    /// <summary>Stable hue per owner name so the same person reads the same colour on every card.</summary>
+    private static string? OwnerColor(string? name) => string.IsNullOrEmpty(name)
+        ? null
+        : $"hsl({Math.Abs(name.GetHashCode()) % 360} 55% 88%)";
+}

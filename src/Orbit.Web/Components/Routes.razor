@@ -1,0 +1,23 @@
+@namespace Orbit.Web.Components
+@using System.Reflection
+
+<Router AppAssembly="@typeof(Routes).Assembly" AdditionalAssemblies="@Screens">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(OrbitLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="@typeof(OrbitLayout)">
+            <StatePanel Icon="alert" Title="صفحه پیدا نشد" Body="نشانی که باز کرده‌اید در اوربیت وجود ندارد.">
+                <Actions>
+                    <a class="btn btn-primary" href="/">بازگشت به داشبورد</a>
+                </Actions>
+            </StatePanel>
+        </LayoutView>
+    </NotFound>
+</Router>
+
+@code {
+    /// <summary>Every CRM screen lives in the shared library, so the router has to be told about it.</summary>
+    private static readonly Assembly[] Screens = [typeof(OrbitLayout).Assembly];
+}

@@ -1,0 +1,12 @@
+@namespace Orbit.Ui.Components
+@inject ThemeService Theme
+
+@* Renders nothing: it only hands the circuit its first true reading of the painted palette and starts
+   listening for the device flipping underneath a "system" preference. Both layouts mount it. *@
+
+@code {
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await Theme.AttachAsync();
+    }
+}

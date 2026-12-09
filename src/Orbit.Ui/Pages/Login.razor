@@ -1,0 +1,100 @@
+@page "/login"
+@namespace Orbit.Ui.Pages
+@layout EmptyLayout
+@inject IAuthService Auth
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject IAppHost Host
+
+<PageTitle>ورود به اوربیت</PageTitle>
+
+<div class="auth">
+    <div class="auth-card card">
+        <div class="auth-brand">
+            <img class="auth-mark" src="/_content/Orbit.Ui/img/orbit-logo.svg" width="42" height="42" alt="" aria-hidden="true" />
+            <div>
+                <h1 class="auth-title">اوربیت</h1>
+                <p class="auth-sub">سامانه مدیریت ارتباط با مشتری</p>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_failure))
+        {
+            <div class="alert alert--danger" role="alert">@_failure</div>
+        }
+
+        <form class="auth-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+            <TextField Label="نام کاربری یا ایمیل" @bind-Value="@_userName" Required="true"
+                       HtmlType="text" Placeholder="مثلاً admin" AutoComplete="username" />
+
+            <TextField Label="گذرواژه" @bind-Value="@_password" Required="true" HtmlType="password"
+                       Placeholder="گذرواژه حساب شما" AutoComplete="current-password" OnEnter="SubmitAsync" />
+
+            <Btn Type="submit" Variant="primary" Block="true" Busy="_busy">ورود</Btn>
+        </form>
+
+        <p class="auth-foot">
+            اگر گذرواژه خود را فراموش کرده‌اید، با مدیر سیستم تماس بگیرید.
+        </p>
+
+        @* A phone can be pointed at any server, so it says which one before the first failed attempt. *@
+        @if (Host.IsNativeApp)
+        {
+            <p class="auth-server">
+                <span>سرور: <span class="auth-server-url" dir="ltr">@Host.ApiBaseUrl</span></span>
+                <a href="/device">تغییر نشانی</a>
+            </p>
+        }
+    </div>
+</div>
+
+@code {
+    private string _userName = "";
+    private string _password = "";
+    private string? _failure;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync()
+    {
+        // Someone with a live session has no business on this page.
+        if (Session.IsSignedIn) Nav.NavigateTo("/");
+        return Task.CompletedTask;
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy) return;
+
+        _failure = null;
+        if (string.IsNullOrWhiteSpace(_userName) || string.IsNullOrWhiteSpace(_password))
+        {
+            _failure = "نام کاربری و گذرواژه را وارد کنید.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var login = await Auth.LoginAsync(new LoginRequest
+            {
+                UserNameOrEmail = _userName.Trim(),
+                Password = _password,
+                Client = "web"
+            }, ipAddress: "");
+
+            await Session.SignInAsync(login);
+            Toasts.Success($"خوش آمدید {login.User.DisplayName}");
+            Nav.NavigateTo("/");
+        }
+        catch (Exception ex)
+        {
+            // The API already answers in Persian; a transport failure is the only thing to dress up.
+            _failure = ex.Message;
+            _password = "";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

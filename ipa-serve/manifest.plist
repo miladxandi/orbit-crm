@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>items</key>
+    <array>
+      <dict>
+        <key>assets</key>
+        <array>
+          <dict>
+            <key>kind</key>
+            <string>software-package</string>
+            <key>url</key>
+            <!-- نام فایل ثابت است (Orbit.ipa) تا برای هر بیلد فقط نسخهٔ داخل manifest عوض شود و لینک‌ها نشکنند -->
+            <string>https://orbit.admetrix.ir/ios/Orbit.ipa</string>
+          </dict>
+        </array>
+        <key>metadata</key>
+        <dict>
+          <key>bundle-identifier</key>
+          <!-- همان package نسخهٔ اندروید؛ در CI از داخل خودِ .ipa هم بررسی می‌شود -->
+          <string>ir.admetrix.orbit</string>
+          <!--
+            bundle-version = CFBundleVersion برنامه (شمارهٔ بیلد). میان این کلید و مقدارش هیچ چیزی
+            نگذارید: مرحلهٔ OTA در CI همان جفتِ کلید و مقدار را با الگوی «کلید، فاصلهٔ سفید، رشته»
+            بازنویسی و همان‌طور بررسی می‌کند، پس یک کامنتِ فاصله‌انداز بازنویسی را بی‌صدا می‌شکند.
+          -->
+          <key>bundle-version</key>
+          <string>13</string>
+          <key>kind</key>
+          <string>software</string>
+          <key>title</key>
+          <string>اوربیت</string>
+        </dict>
+      </dict>
+    </array>
+  </dict>
+</plist>

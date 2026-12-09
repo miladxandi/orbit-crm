@@ -1,0 +1,7 @@
+.orbit-day-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    margin: var(--sp-5) 0 var(--sp-2);
+}

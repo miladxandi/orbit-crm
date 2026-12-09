@@ -1,0 +1,62 @@
+@namespace Orbit.Ui.Components
+
+@if (Text is not null)
+{
+    <Badge Tone="Tone" Label="@Text" Dot="@Dot" />
+}
+
+@code {
+    /// <summary>Any domain enum value; the label and colour always come from OrbitLabels.</summary>
+    [Parameter] public object? Value { get; set; }
+
+    [Parameter] public bool Dot { get; set; }
+
+    [Parameter] public string? Fallback { get; set; } = "—";
+
+    private string? Text => Value switch
+    {
+        null => Fallback,
+        LeadStatus v => OrbitLabels.LeadStatusLabel(v),
+        LeadQualification v => OrbitLabels.LeadQualificationLabel(v),
+        AccountType v => OrbitLabels.AccountTypeLabel(v),
+        AccountStatus v => OrbitLabels.AccountStatusLabel(v),
+        Priority v => OrbitLabels.PriorityLabel(v),
+        RelationshipType v => OrbitLabels.RelationshipTypeLabel(v),
+        RelationshipStatus v => OrbitLabels.RelationshipStatusLabel(v),
+        OpportunityStatus v => OrbitLabels.OpportunityStatusLabel(v),
+        CallStatus v => OrbitLabels.CallStatusLabel(v),
+        CallDirection v => OrbitLabels.CallDirectionLabel(v),
+        CallOutcome v => OrbitLabels.CallOutcomeLabel(v),
+        TaskItemStatus v => OrbitLabels.TaskStatusLabel(v),
+        ActivityType v => OrbitLabels.ActivityTypeLabel(v),
+        UserRole v => OrbitLabels.UserRoleLabel(v),
+        TelefonchyMatchState v => OrbitLabels.TelefonchyMatchLabel(v),
+        TelefonchyAnalysisState v => OrbitLabels.TelefonchyAnalysisLabel(v),
+        TelefonchyRecordingState v => OrbitLabels.TelefonchyRecordingLabel(v),
+        TelefonchyCallOrigin v => OrbitLabels.TelefonchyOriginLabel(v),
+        TelefonchyEventKind v => OrbitLabels.TelefonchyEventKindLabel(v),
+        TelefonchyEventState v => OrbitLabels.TelefonchyEventStateLabel(v),
+        // Every call site passes a domain enum. A record reaching this fallback would print its whole
+        // ToString() inside a badge, so an unlisted enum keeps its name and anything else is refused.
+        Enum v => v.ToString(),
+        _ => "(مقدار ناشناخته)"
+    };
+
+    private Tone Tone => Value switch
+    {
+        LeadStatus v => OrbitLabels.LeadStatusTone(v),
+        AccountStatus v => OrbitLabels.AccountStatusTone(v),
+        Priority v => OrbitLabels.PriorityTone(v),
+        CallStatus v => OrbitLabels.CallStatusTone(v),
+        CallOutcome v => OrbitLabels.CallOutcomeTone(v),
+        TaskItemStatus v => OrbitLabels.TaskStatusTone(v),
+        OpportunityStatus v => OrbitLabels.OpportunityStatusTone(v),
+        TelefonchyMatchState v => OrbitLabels.TelefonchyMatchTone(v),
+        TelefonchyAnalysisState v => OrbitLabels.TelefonchyAnalysisTone(v),
+        TelefonchyRecordingState v => OrbitLabels.TelefonchyRecordingTone(v),
+        TelefonchyEventState v => OrbitLabels.TelefonchyEventStateTone(v),
+        RelationshipStatus.Ended => Tone.Neutral,
+        RelationshipStatus.Inactive => Tone.Warning,
+        _ => Tone.Neutral
+    };
+}

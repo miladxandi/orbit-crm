@@ -1,0 +1,365 @@
+@page "/profile"
+@namespace Orbit.Ui.Pages
+@inject IAuthService Auth
+@inject ITeamService TeamApi
+@inject ICallService Calls
+@inject ISettingsService SettingsApi
+@inject IReportService Reports
+@inject OrbitSession Session
+@inject ToastService Toasts
+
+<PageTitle>پروفایل من</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">پروفایل من</h1>
+        <p class="orbit-page-sub">مشخصات حساب، گذرواژه و نشست شما</p>
+    </div>
+</div>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="پروفایل بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    var user = Session.User;
+
+    <div class="grid-sidebar">
+        <div>
+            @if (user is null)
+            {
+                <div class="card card-pad">
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                </div>
+            }
+            else
+            {
+                <Card Title="حساب کاربری">
+                    <ChildContent>
+                        <div class="row" style="gap:var(--sp-4);align-items:flex-start">
+                            <Avatar Name="@user.DisplayName" Color="@user.AvatarColor" Large="true"
+                                    Title="@user.DisplayName" />
+                            <div>
+                                <div class="strong">@user.DisplayName</div>
+                                <div class="tiny muted">@(user.JobTitle is null ? user.UserName : $"{user.UserName} · {user.JobTitle}")</div>
+                                <div class="chip-row" style="margin-top:var(--sp-2)">
+                                    <StatusBadge Value="@user.Role" />
+                                    <Badge Tone="Tone.Neutral" Label="@OrbitLabels.DataScopeLabel(user.Scope)" />
+                                    @if (!string.IsNullOrWhiteSpace(user.Email))
+                                    {
+                                        <span class="small muted truncate">@user.Email</span>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <div class="row-between small">
+                            <span class="muted">مدیر مستقیم</span>
+                            <span>@(ManagerName ?? "—")</span>
+                        </div>
+                        <div class="row-between small" style="margin-top:var(--sp-2)">
+                            <span class="muted">منطقهٔ زمانی</span>
+                            <span>@user.TimeZoneId</span>
+                        </div>
+                        <div class="row-between small" style="margin-top:var(--sp-2)">
+                            <span class="muted">زبان</span>
+                            <span>@LanguageText(user.Language)</span>
+                        </div>
+
+                        @if (_myStats is not null)
+                        {
+                            <div class="divider"></div>
+                            <div class="row-between">
+                                <span class="small muted">وضعیت فعلی من در خط فروش</span>
+                                <div class="chip-row">
+                                    <Badge Tone="Tone.Info"
+                                           Label="@($"{OrbitFormat.Number(_myStats.OpenDeals)} فرصت باز")" />
+                                    <Badge Tone="Tone.Neutral"
+                                           Label="@OrbitFormat.Money(_myStats.OpenPipelineInDefault, _defaultCurrency, compact: true)" />
+                                </div>
+                            </div>
+                        }
+                    </ChildContent>
+                </Card>
+
+                @if (_perf is not null)
+                {
+                    <div style="margin-top:var(--sp-5)">
+                        <Card Title="عملکرد فروش من" Subtitle="بازهٔ این ماه">
+                            <ChildContent>
+                                <div class="grid-2">
+                                    <div class="row-between">
+                                        <span class="muted small">تماس‌های انجام‌شده</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_perf.CallsMade)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">نرخ اتصال</span>
+                                        <span class="strong orbit-num">@Rate(_perf.ConnectionRate)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">قرارداد باخته</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_perf.DealsLost)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">نرخ برد</span>
+                                        <span class="strong orbit-num">@Rate(_perf.WinRate)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">پیگیری انجام‌شده</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_perf.FollowUpsCompleted)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">پیگیری برنامه‌ریزی‌شده</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_perf.FollowUpsScheduled)</span>
+                                    </div>
+                                </div>
+                            </ChildContent>
+                        </Card>
+                    </div>
+                }
+
+                @if (_callCounts is not null)
+                {
+                    <div style="margin-top:var(--sp-5)">
+                        <Card Title="تماس‌ها و پیگیری‌های من">
+                            <Actions>
+                                <a class="btn btn-ghost btn-sm" href="/calls">همه تماس‌ها</a>
+                            </Actions>
+                            <ChildContent>
+                                <div class="grid-2">
+                                    <div class="row-between">
+                                        <span class="muted small">تماس امروز</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_callCounts.DueToday)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">عقب‌افتاده</span>
+                                        <Badge Tone="@(_callCounts.Overdue > 0 ? Tone.Danger : Tone.Neutral)"
+                                               Label="@OrbitFormat.Number(_callCounts.Overdue)" />
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">آتی</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_callCounts.Upcoming)</span>
+                                    </div>
+                                    <div class="row-between">
+                                        <span class="muted small">انجام‌شده این هفته</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Number(_callCounts.CompletedThisWeek)</span>
+                                    </div>
+                                </div>
+                            </ChildContent>
+                        </Card>
+                    </div>
+                }
+            }
+        </div>
+
+        <div>
+            <Card Title="ظاهر برنامه" Subtitle="انتخاب شما روی همین دستگاه ذخیره می‌شود">
+                <ChildContent>
+                    <div class="col" style="gap:var(--sp-3)">
+                        <ThemePicker />
+                        <p class="small muted" style="margin:0">
+                            «خودکار» تم سیستم‌عامل دستگاه را دنبال می‌کند. در حالت تیره، نوار وضعیت گوشی هم
+                            هم‌رنگ سربرگ و سفیدبه‌تیره می‌شود تا محتوای بالای صفحه زیر آن پنهان نماند.
+                        </p>
+                    </div>
+                </ChildContent>
+            </Card>
+
+            <PwaInstall />
+
+            <div style="margin-top:var(--sp-5)">
+                <Card Title="تغییر گذرواژه" Subtitle="گذرواژه جدید دست‌کم ۸ نویسه باشد">
+                    <ChildContent>
+                        @if (_passwordError is not null)
+                        {
+                            <div class="alert alert--danger" role="alert">@_passwordError</div>
+                        }
+
+                        <TextField Label="گذرواژه فعلی" @bind-Value="@_currentPassword" HtmlType="password"
+                                   AutoComplete="current-password" Required="true" Error="@_currentError" />
+                        <TextField Label="گذرواژه جدید" @bind-Value="@_newPassword" HtmlType="password"
+                                   AutoComplete="new-password" Required="true" Error="@_newError" />
+                        <TextField Label="تکرار گذرواژه جدید" @bind-Value="@_confirmPassword" HtmlType="password"
+                                   AutoComplete="new-password" Required="true" Error="@_confirmError" />
+                    </ChildContent>
+                    <Footer>
+                        <Btn Variant="primary" Icon="check" Block="true" Busy="@_saving"
+                             OnClick="ChangePasswordAsync">تغییر گذرواژه</Btn>
+                    </Footer>
+                </Card>
+            </div>
+
+            <div style="margin-top:var(--sp-5)">
+                <Card Title="نشست من">
+                    <ChildContent>
+                        <p class="small muted" style="margin:0">
+                            با خروج از حساب، توکن نشست این دستگاه باطل می‌شود و باید دوباره وارد شوید.
+                        </p>
+                    </ChildContent>
+                    <Footer>
+                        <Btn Variant="danger" Icon="logout" Block="true" Busy="@_signingOut"
+                             OnClick="SignOutAsync">خروج از حساب</Btn>
+                    </Footer>
+                </Card>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool _saving;
+    private bool _signingOut;
+    private string? _error;
+
+    private TeamMemberDto? _myStats;
+    private SalespersonPerformanceDto? _perf;
+    private CallBucketCounts? _callCounts;
+    private string _managerName = "";
+    private string _defaultCurrency = "IRR";
+
+    private string _currentPassword = "";
+    private string _newPassword = "";
+    private string _confirmPassword = "";
+    private string? _currentError;
+    private string? _newError;
+    private string? _confirmError;
+    private string? _passwordError;
+
+    private string? ManagerName => string.IsNullOrEmpty(_managerName) ? null : _managerName;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            await Session.LoadAsync();
+            var user = Session.User;
+            if (user is null)
+            {
+                return;
+            }
+
+            try
+            {
+                _defaultCurrency = (await SettingsApi.GetMoneyContextAsync()).DefaultCurrencyCode;
+            }
+            catch (Exception)
+            {
+            }
+
+            if (Session.Can(Permissions.TeamManage))
+            {
+                var members = await TeamApi.ListAsync(includeInactive: true);
+                _myStats = members.FirstOrDefault(m => m.Id == user.Id);
+                _managerName = user.ManagerId is { } managerId
+                    ? members.FirstOrDefault(m => m.Id == managerId)?.DisplayName ?? ""
+                    : "";
+            }
+
+            if (Session.Can(Permissions.ReportsView) && _perf is null)
+            {
+                var rows = await Reports.TeamPerformanceAsync(new ReportQuery());
+                _perf = rows.FirstOrDefault(r => r.UserId == user.Id);
+            }
+
+            if (Session.Can(Permissions.CallsView))
+            {
+                _callCounts = await Calls.CountsAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        StateHasChanged();
+    }
+
+    private static string LanguageText(string language) => language switch
+    {
+        "fa" => "فارسی",
+        "en" => "English",
+        _ => language
+    };
+
+    private static string Rate(decimal value) => $"{OrbitFormat.Number(value, 1)}٪";
+
+    private async Task ChangePasswordAsync()
+    {
+        if (_saving) return;
+
+        _currentError = _newError = _confirmError = _passwordError = null;
+
+        if (string.IsNullOrEmpty(_currentPassword))
+        {
+            _currentError = "گذرواژه فعلی را وارد کنید.";
+            return;
+        }
+
+        if (_newPassword.Length < 8)
+        {
+            _newError = "گذرواژه جدید باید دست‌کم ۸ نویسه باشد.";
+            return;
+        }
+
+        if (_newPassword == _currentPassword)
+        {
+            _newError = "گذرواژه جدید نباید تکرار گذرواژه فعلی باشد.";
+            return;
+        }
+
+        if (_confirmPassword != _newPassword)
+        {
+            _confirmError = "تکرار گذرواژه جدید مطابقت ندارد.";
+            return;
+        }
+
+        var userId = Session.CurrentUser.UserId;
+        if (userId is null)
+        {
+            _passwordError = "نشست شما معتبر نیست؛ دوباره وارد شوید.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await Auth.ChangePasswordAsync(userId.Value, new ChangePasswordRequest
+            {
+                CurrentPassword = _currentPassword,
+                NewPassword = _newPassword
+            });
+
+            _currentPassword = _newPassword = _confirmPassword = "";
+            Toasts.Success("گذرواژه با موفقیت تغییر کرد.");
+        }
+        catch (Exception ex)
+        {
+            _passwordError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SignOutAsync()
+    {
+        if (_signingOut) return;
+
+        _signingOut = true;
+        await Session.SignOutAsync();
+        Nav.NavigateTo("/login");
+    }
+}

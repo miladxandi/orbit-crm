@@ -1,0 +1,186 @@
+@namespace Orbit.Ui.Layout
+@inherits LayoutComponentBase
+@implements IAsyncDisposable
+@inject OrbitSession Session
+@inject IJSRuntime JS
+@inject ICallService Calls
+
+@if (!Session.IsSignedIn)
+{
+    <div class="center" style="padding:var(--sp-12)">
+        <span class="spinner" aria-label="در حال بررسی نشست"></span>
+    </div>
+}
+else
+{
+    <div class="orbit-app">
+        <SideNav Active="@_active" Counts="_counts" />
+
+        <div class="orbit-main">
+            <SafeArea />
+            <ThemeBridge />
+
+            <TopBar OnSearch="() => _searchOpen = true" OnMenu="() => _drawer = true"
+                    OnSignOut="SignOut" PendingCount="@Pending" />
+
+            <main class="orbit-page" id="orbit-content">
+                @Body
+            </main>
+        </div>
+
+        <BottomNav Active="@_active" />
+    </div>
+
+    @if (_drawer)
+    {
+        <div class="drawer-backdrop" @onclick="() => _drawer = false"></div>
+        <div class="drawer" role="dialog" aria-modal="true" aria-label="فهرست بخش‌ها">
+            <button type="button" class="btn btn-ghost btn-icon drawer-close" aria-label="بستن فهرست"
+                    title="بستن" @onclick="() => _drawer = false">
+                <Icon Name="close" Size="20" />
+            </button>
+            <SideNav Active="@_active" Counts="_counts" OnNavigate="() => _drawer = false" Short="true" />
+        </div>
+    }
+
+    <SearchPalette @bind-IsOpen="_searchOpen" />
+    <ConfirmHost />
+    <ToastHost />
+}
+
+@code {
+    private string? _active;
+    private bool _drawer;
+    private bool _searchOpen;
+    private int _callsToday;
+    private int _callsOverdue;
+    private Dictionary<string, int>? _counts;
+    private DotNetObjectReference<OrbitLayout>? _self;
+
+    private int Pending => _callsToday + _callsOverdue;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // LoadAsync waits for the host's token store, so this is the first moment where "signed out" is
+        // a fact rather than a race with a read still in flight. Guarding later bounces a refresh
+        // through /login and lands it on the dashboard instead of on the page that was asked for.
+        await Session.LoadAsync();
+
+        if (!Session.IsSignedIn)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        Session.Changed += OnSessionChanged;
+        Nav.LocationChanged += OnLocationChanged;
+        _active = CurrentKey();
+
+        await RefreshCounts();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !Session.IsSignedIn) return;
+
+        _self = DotNetObjectReference.Create(this);
+        await JS.InvokeAsync<bool>("orbitUi.bindKeys", _self);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Session.Changed -= OnSessionChanged;
+        Nav.LocationChanged -= OnLocationChanged;
+
+        if (_self is not null)
+        {
+            var reference = _self;
+            _self = null;
+            _ = Unbind(reference);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private async Task Unbind(DotNetObjectReference<OrbitLayout> reference)
+    {
+        try
+        {
+            await JS.InvokeAsync<bool>("orbitUi.bindKeys", (object?)null);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+
+        reference.Dispose();
+    }
+
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        _active = CurrentKey();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private string? CurrentKey()
+    {
+        var path = new Uri(Nav.Uri).AbsolutePath;
+        return OrbitNav.ActiveKey(path, OrbitNav.Groups.SelectMany(g => g.Items).ToList());
+    }
+
+    /// <summary>The bell badge: what the caller has to act on today.</summary>
+    private async Task RefreshCounts()
+    {
+        if (!Session.Can(Permissions.CallsView)) return;
+
+        try
+        {
+            var buckets = await Calls.CountsAsync();
+            _callsToday = buckets.DueToday;
+            _callsOverdue = buckets.Overdue;
+            _counts = new Dictionary<string, int>
+            {
+                ["calls"] = _callsToday + _callsOverdue,
+                ["tasks"] = buckets.Overdue
+            };
+            StateHasChanged();
+        }
+        catch (Exception)
+        {
+            // A stale badge must never block the shell.
+        }
+    }
+
+    [JSInvokable]
+    public Task OpenSearch()
+    {
+        _searchOpen = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Alt+1..9 jumps to the nth visible nav entry.</summary>
+    [JSInvokable]
+    public Task ActivateNav(int index)
+    {
+        var items = OrbitNav.Groups.SelectMany(g => g.Items)
+            .Where(i => OrbitNav.IsVisible(i, CurrentUser))
+            .ToList();
+
+        if (index >= 1 && index <= items.Count)
+        {
+            Nav.NavigateTo(items[index - 1].Href);
+            return InvokeAsync(StateHasChanged);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private ICurrentUser CurrentUser => Session.CurrentUser;
+
+    private async Task SignOut()
+    {
+        await Session.SignOutAsync();
+        Nav.NavigateTo("/login");
+    }
+}

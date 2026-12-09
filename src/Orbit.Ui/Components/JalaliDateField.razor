@@ -1,0 +1,127 @@
+@namespace Orbit.Ui.Components
+@inject OrbitSession Session
+
+<Field Label="@Label" Hint="@Hint" Error="@Error" Required="@Required" FieldId="_dateId">
+    <div class="input-group">
+        @{ var parts = Decompose(); }
+        <select id="@_dateId" class="select" disabled="@Disabled" aria-label="روز" style="@Anchor('a')"
+                value="@parts.Day" @onchange="e => SetDay(e)">
+            @foreach (var day in Enumerable.Range(1, DaysInMonth(parts.Year, parts.Month)))
+            {
+                <option value="@day">@OrbitFormat.Digits(day.ToString())</option>
+            }
+        </select>
+        <select class="select" disabled="@Disabled" aria-label="ماه" style="@Anchor('b')" value="@parts.Month"
+                @onchange="e => SetMonth(e)">
+            @for (var m = 1; m <= 12; m++)
+            {
+                <option value="@m">@MonthNames[m - 1]</option>
+            }
+        </select>
+        <select class="select" disabled="@Disabled" aria-label="سال" style="@Anchor('c')" value="@parts.Year"
+                @onchange="e => SetYear(e)">
+            @foreach (var y in Years(parts.Year))
+            {
+                <option value="@y">@OrbitFormat.Digits(y.ToString())</option>
+            }
+        </select>
+        @if (ShowTime)
+        {
+            <select class="select" disabled="@Disabled" aria-label="ساعت" style="@Anchor('d')" value="@parts.Hour"
+                    @onchange="e => SetHour(e)">
+                @foreach (var h in Enumerable.Range(0, 24))
+                {
+                    <option value="@h">@OrbitFormat.Digits($"{h:00}")</option>
+                }
+            </select>
+            <select class="select" disabled="@Disabled" aria-label="دقیقه" style="@Anchor('e')" value="@parts.Minute"
+                    @onchange="e => SetMinute(e)">
+                @foreach (var step in Enumerable.Range(0, 12).Select(i => i * 5))
+                {
+                    <option value="@step">@OrbitFormat.Digits($"{step:00}")</option>
+                }
+            </select>
+        }
+    </div>
+</Field>
+
+@code {
+    /// <summary>Stored instant in UTC. Null renders the current date so the picker is never blank.</summary>
+    [Parameter] public DateTime? Value { get; set; }
+
+    [Parameter] public EventCallback<DateTime?> ValueChanged { get; set; }
+
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool Required { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Appends hour/minute selectors, in 5-minute steps, for calls and reminders.</summary>
+    [Parameter] public bool ShowTime { get; set; }
+
+    private readonly string _dateId = $"d{Guid.NewGuid():N}";
+
+    /// <summary>
+    /// Anchor name for one of the five boxes, carried as --orbit-field so ::picker(select) opens the list of
+    /// that box over that box. Anchor names are document-wide, so each instance and each part needs its own.
+    /// </summary>
+    private string Anchor(char part) => $"--orbit-field: --{_dateId}{part}";
+
+    private static readonly string[] MonthNames =
+    [
+        "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+        "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
+    ];
+
+    private static readonly PersianCalendar Jalali = new();
+
+    private record Parts(int Year, int Month, int Day, int Hour, int Minute);
+
+    private DateTime ZoneNow => OrbitFormat.ToUserTime(DateTime.UtcNow, Session.TimeZoneId);
+
+    private Parts Decompose()
+    {
+        var local = Value is { } utc ? OrbitFormat.ToUserTime(utc, Session.TimeZoneId) : ZoneNow;
+        return new Parts(Jalali.GetYear(local), Jalali.GetMonth(local), Jalali.GetDayOfMonth(local),
+            local.Hour, local.Minute);
+    }
+
+    private static int DaysInMonth(int year, int month) => Jalali.GetDaysInMonth(year, month);
+
+    private IEnumerable<int> Years(int current)
+    {
+        for (var y = current - 8; y <= current + 8; y++) yield return y;
+    }
+
+    /// <summary>Only the picker changes, so a day beyond the new month is clamped, not dropped.</summary>
+    private Task SetDay(ChangeEventArgs e) => Commit(p => p with { Day = int.Parse(e.Value?.ToString() ?? "1") });
+
+    private Task SetMonth(ChangeEventArgs e) => Commit(p => p with
+    {
+        Month = int.Parse(e.Value?.ToString() ?? "1"),
+        Day = Math.Min(p.Day, DaysInMonth(p.Year, int.Parse(e.Value?.ToString() ?? "1")))
+    });
+
+    private Task SetYear(ChangeEventArgs e) => Commit(p => p with
+    {
+        Year = int.Parse(e.Value?.ToString() ?? "1404"),
+        Day = Math.Min(p.Day, DaysInMonth(int.Parse(e.Value?.ToString() ?? "1404"), p.Month))
+    });
+
+    private Task SetHour(ChangeEventArgs e) => Commit(p => p with { Hour = int.Parse(e.Value?.ToString() ?? "0") });
+
+    private Task SetMinute(ChangeEventArgs e) => Commit(p => p with { Minute = int.Parse(e.Value?.ToString() ?? "0") });
+
+    private async Task Commit(Func<Parts, Parts> mutate)
+    {
+        var p = mutate(Decompose());
+        var wall = OrbitFormat.FromJalali(p.Year, p.Month, p.Day, ShowTime ? p.Hour : 9, ShowTime ? p.Minute : 0);
+        Value = OrbitFormat.FromUserTime(wall, Session.TimeZoneId);
+        if (ValueChanged.HasDelegate) await ValueChanged.InvokeAsync(Value);
+    }
+}

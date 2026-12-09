@@ -1,0 +1,23 @@
+@namespace Orbit.Ui.Components
+@inject ThemeService Theme
+@implements IDisposable
+
+<button type="button" class="btn btn-ghost btn-icon @Css" title="@Label" aria-label="@Label"
+        @onclick="FlipAsync">
+    <Icon Name="@(Theme.EffectiveDark ? "sun" : "moon")" />
+</button>
+
+@code {
+    [Parameter] public string Css { get; set; } = "";
+
+    private string Label => Theme.EffectiveDark ? "حالت روشن" : "حالت تیره";
+
+    protected override void OnInitialized() => Theme.Changed += OnThemeChanged;
+
+    public void Dispose() => Theme.Changed -= OnThemeChanged;
+
+    private void OnThemeChanged() => InvokeAsync(StateHasChanged);
+
+    /// <summary>A manual flip always leaves "system": the caller asked for this palette, not the device.</summary>
+    private Task FlipAsync() => Theme.SetModeAsync(Theme.EffectiveDark ? ThemeModes.Light : ThemeModes.Dark);
+}

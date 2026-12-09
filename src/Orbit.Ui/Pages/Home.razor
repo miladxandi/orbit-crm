@@ -1,0 +1,283 @@
+@page "/"
+@namespace Orbit.Ui.Pages
+@inject IDashboardService Dashboard
+@inject OrbitSession Session
+
+<PageTitle>داشبورد فروش</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">
+            @(string.IsNullOrWhiteSpace(_data?.GreetingName) ? "داشبورد فروش" : $"سلام {_data.GreetingName}")
+        </h1>
+        <p class="orbit-page-sub">
+            @OrbitFormat.PersianDate(DateTime.UtcNow, Session.TimeZoneId)
+            @if (_data is not null)
+            {
+                <text>· آخرین به‌روزرسانی ساعت @OrbitFormat.JalaliTime(_data.GeneratedAtUtc, Session.TimeZoneId)</text>
+            }
+        </p>
+    </div>
+
+    <Tabs Items="_periods" Active="@_period" ActiveChanged="SetPeriod" />
+</div>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="داشبورد بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else if (_data is null)
+{
+    <div class="grid-kpi">
+        @for (var i = 0; i < 6; i++)
+        {
+            <div class="card kpi">
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+            </div>
+        }
+    </div>
+    <div class="grid-2" style="margin-top:var(--sp-5)">
+        <div class="card card-pad">
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+        </div>
+        <div class="card card-pad">
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+            <span class="skeleton skeleton-line"></span>
+        </div>
+    </div>
+}
+else
+{
+    var money = _data.DefaultCurrency;
+
+    <div class="grid-kpi">
+        <KpiCard Metric="@_data.TotalRevenue"
+                 Display="@OrbitFormat.Money(_data.TotalRevenue.Value, money, compact: true)" Href="/reports" />
+        <KpiCard Metric="@_data.OpenPipeline"
+                 Display="@OrbitFormat.Money(_data.OpenPipeline.Value, money, compact: true)" Href="/deals" />
+        <KpiCard Metric="@_data.ActiveLeads" Href="/leads" />
+        <KpiCard Metric="@_data.ActiveCustomers" Href="/customers" />
+        <KpiCard Metric="@_data.OpenOpportunities" Href="/pipeline" />
+        <KpiCard Metric="@_data.WinRate" Href="/reports" />
+    </div>
+
+    <div class="grid-2" style="margin-top:var(--sp-5)">
+        <Card Title="روند درآمد" Subtitle="مجموع قراردادهای برنده‌شده در ۶ ماه اخیر">
+            <Actions>
+                <Badge Tone="Tone.Info" Label="@($"هدف ماهانه {OrbitFormat.Money(_data.MonthlyRevenueTarget, money, compact: true)}")" />
+            </Actions>
+            <ChildContent>
+                @if (_data.RevenuePerformance.Count == 0)
+                {
+                    <StatePanel Icon="money" Title="درآمدی در این بازه ثبت نشده"
+                                Body="با ثبت نتیجه تماس‌ها و بستن فرصت‌ها، این نمودار پر می‌شود." />
+                }
+                else
+                {
+                    <LineChart Points="@_data.RevenuePerformance"
+                               ValueText="@(v => OrbitFormat.Money(v, money, compact: true))" />
+
+                    <div style="margin-top:var(--sp-5)">
+                        <div class="row-between tiny muted" style="margin-bottom:var(--sp-2)">
+                            <span>محصول این ماه از هدف</span>
+                            <span class="orbit-num">@OrbitFormat.Percent(TargetShare)</span>
+                        </div>
+                        <div class="progress" role="progressbar" aria-label="پیشرفت هدف ماهانه"
+                             aria-valuenow="@TargetShare" aria-valuemin="0" aria-valuemax="100">
+                            <span style="width:@(Math.Min(100, TargetShare))%"></span>
+                        </div>
+                    </div>
+                }
+            </ChildContent>
+        </Card>
+
+        <Card Title="خط فروش بر پایه مرحله" Subtitle="ارزش باز هر مرحله در ارز پایه">
+            <Actions>
+                <a class="btn btn-ghost btn-sm" href="/pipeline">کانبان فروش</a>
+            </Actions>
+            <ChildContent>
+                @if (_data.PipelineSnapshot.Count == 0)
+                {
+                    <StatePanel Icon="pipeline" Title="فرصت بازی وجود ندارد"
+                                Body="برای شروع، یک سرنخ را به مشتری و فرصت تبدیل کنید.">
+                        <Actions>
+                            <a class="btn btn-primary btn-sm" href="/leads">سرنخ‌ها</a>
+                        </Actions>
+                    </StatePanel>
+                }
+                else
+                {
+                    <DonutChart Points="_pipelinePoints" Caption="ارزش باز فرصت‌ها"
+                                ValueText="@(v => OrbitFormat.Money(v, money, compact: true))" />
+                }
+            </ChildContent>
+        </Card>
+    </div>
+
+    <div class="grid-sidebar" style="margin-top:var(--sp-5)">
+        <Card Title="تماس‌های امروز" Subtitle="@($"""{OrbitFormat.Number(_data.TodaysCalls.Count)} تماس در برنامه امروز""")">
+            <Actions>
+                <a class="btn btn-ghost btn-sm" href="/calls">همه تماس‌ها</a>
+            </Actions>
+            <ChildContent>
+                @if (_data.TodaysCalls.Count == 0)
+                {
+                    <StatePanel Icon="calls" Title="امروز تماسی ندارید"
+                                Body="پیگیری‌های عقب‌افتاده را از بخش تماس‌ها برنامه‌ریزی کنید." />
+                }
+                else
+                {
+                    <div class="record-list">
+                        @foreach (var call in _data.TodaysCalls)
+                        {
+                            <a class="record-card" href="/calls/@call.Id">
+                                <div class="record-card-head">
+                                    <span class="record-card-title">@call.Purpose</span>
+                                    <StatusBadge Value="@call.Status" />
+                                </div>
+                                <div class="record-card-meta">
+                                    <span class="orbit-num">@OrbitFormat.JalaliTime(call.ScheduledAtUtc, Session.TimeZoneId)</span>
+                                    <StatusBadge Value="@call.Direction" />
+                                    <span class="truncate">@(call.AccountName ?? call.LeadName ?? "بدون ارتباط")</span>
+                                    <span>@call.OwnerName</span>
+                                </div>
+                            </a>
+                        }
+                    </div>
+                }
+            </ChildContent>
+            <Footer>
+                <div class="chip-row">
+                    <Badge Tone="@(_data.OverdueFollowUps > 0 ? Tone.Warning : Tone.Neutral)"
+                           Label="@($"""پیگیری عقب‌افتاده: {OrbitFormat.Number(_data.OverdueFollowUps)}""")" />
+                    <Badge Tone="@(_data.OverdueTasks > 0 ? Tone.Danger : Tone.Neutral)"
+                           Label="@($"""کار عقب‌افتاده: {OrbitFormat.Number(_data.OverdueTasks)}""")" />
+                </div>
+            </Footer>
+        </Card>
+
+        <div>
+            <Card Title="فرصت‌های اولویت‌دار" Subtitle="بیشترین ارزش در بازی‌های باز">
+                <Actions>
+                    <a class="btn btn-ghost btn-sm" href="/deals">همه فرصت‌ها</a>
+                </Actions>
+                <ChildContent>
+                    @if (_data.PriorityOpportunities.Count == 0)
+                    {
+                        <StatePanel Icon="deals" Title="فرصتی ثبت نشده"
+                                    Body="از بخش فرصت‌ها یک بازی فروش جدید باز کنید." />
+                    }
+                    else
+                    {
+                        <div class="record-list">
+                            @foreach (var deal in _data.PriorityOpportunities)
+                            {
+                                <a class="record-card" href="/deals/@deal.Id">
+                                    <div class="record-card-head">
+                                        <span class="record-card-title truncate">@deal.Title</span>
+                                        <span class="strong orbit-num">@OrbitFormat.Money(deal.Amount, deal.CurrencyCode)</span>
+                                    </div>
+                                    <div class="record-card-meta">
+                                        <Badge Tone="Tone.Neutral" Label="@deal.StageName" />
+                                        <span>@(deal.AccountName ?? deal.LeadName ?? "بدون مشتری")</span>
+                                        <StatusBadge Value="@deal.Priority" />
+                                        <span>@deal.OwnerName</span>
+                                    </div>
+                                </a>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <div style="margin-top:var(--sp-5)">
+                <Card Title="فعالیت‌های اخیر">
+                    <ChildContent>
+                        <Timeline Items="@_data.RecentActivities" />
+                    </ChildContent>
+                </Card>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly Tabs.TabItem[] _periods =
+    [
+        new("month", "این ماه"),
+        new("week", "این هفته"),
+        new("quarter", "این فصل"),
+        new("year", "امسال")
+    ];
+
+    private string _period = "month";
+    private DashboardDto? _data;
+    private string? _error;
+
+    private int TargetShare
+    {
+        get
+        {
+            if (_data is null || _data.MonthlyRevenueTarget <= 0) return 0;
+
+            return (int)Math.Round(_data.MonthToDateRevenue / _data.MonthlyRevenueTarget * 100m,
+                MidpointRounding.AwayFromZero);
+        }
+    }
+
+    private IReadOnlyList<ChartPoint> _pipelinePoints =>
+        _data?.PipelineSnapshot
+            .Where(s => s.IsOpen)
+            .Select(s => new ChartPoint(s.StageName, s.ValueInDefault, s.Count, s.Color))
+            .ToList() ?? [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _data = await Dashboard.GetAsync(Range());
+        }
+        catch (Exception ex)
+        {
+            // The API answers validation and permission failures in Persian.
+            _error = ex.Message;
+            _data = null;
+        }
+
+        StateHasChanged();
+    }
+
+    /// <summary>Windows built in the user's zone, then sent as UTC instants.</summary>
+    private DateRange Range()
+    {
+        var now = DateTime.UtcNow;
+        var zone = Session.Zone;
+        var local = TimeZoneInfo.ConvertTimeFromUtc(now, zone);
+        var start = _period switch
+        {
+            "week" => local.Date.AddDays(-6),
+            "quarter" => new DateTime(local.Year, (local.Month - 1) / 3 * 3 + 1, 1),
+            "year" => new DateTime(local.Year, 1, 1),
+            _ => new DateTime(local.Year, local.Month, 1)
+        };
+
+        return new DateRange(TimeZoneInfo.ConvertTimeToUtc(start, zone), now);
+    }
+
+    private async Task SetPeriod(string key)
+    {
+        _period = key;
+        await LoadAsync();
+    }
+}

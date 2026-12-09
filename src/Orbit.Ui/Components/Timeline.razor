@@ -1,0 +1,87 @@
+@namespace Orbit.Ui.Components
+
+@if (Items.Count == 0)
+{
+    <StatePanel Title="@EmptyTitle" Body="@EmptyBody" />
+}
+else
+{
+    <div class="timeline">
+        @foreach (var item in Items)
+        {
+            <div class="timeline-item">
+                <span class="timeline-marker" title="@OrbitLabels.ActivityTypeLabel(item.Type)" aria-hidden="true">
+                    @Glyph(item.Type)
+                </span>
+                <div class="timeline-body">
+                    <div class="row-between">
+                        <span class="strong">@item.Title</span>
+                        <span class="small muted">
+                            <DateText Utc="@item.OccurredAtUtc" Relative="true" />
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(item.Body))
+                    {
+                        <span class="small muted">@item.Body</span>
+                    }
+                    <div class="chip-row timeline-tags">
+                        <Badge Tone="ToneOf(item.Type)" Label="@OrbitLabels.ActivityTypeLabel(item.Type)" Outline="true" />
+                        @foreach (var link in Links(item))
+                        {
+                            <a class="link small" href="@link.Href">@link.Text</a>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(item.PerformedByName))
+                        {
+                            <span class="small muted">توسط @item.PerformedByName</span>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<ActivityDto> Items { get; set; } = [];
+
+    [Parameter] public string EmptyTitle { get; set; } = "فعالیتی ثبت نشده";
+
+    [Parameter] public string? EmptyBody { get; set; }
+        = "به‌محض ثبت تماس، یادداشت یا تغییر مرحله، اینجا نمایش داده می‌شود.";
+
+    private static string Glyph(ActivityType type) => type switch
+    {
+        ActivityType.Call => "☎",
+        ActivityType.Meeting => "◷",
+        ActivityType.Note => "✎",
+        ActivityType.Email => "✉",
+        ActivityType.StatusChange => "↻",
+        ActivityType.DealUpdate => "◆",
+        ActivityType.Task => "✓",
+        ActivityType.FollowUp => "⚑",
+        ActivityType.Conversion => "⇄",
+        ActivityType.RelationshipChange => "⌁",
+        ActivityType.File => "▤",
+        _ => "+"
+    };
+
+    private static Tone ToneOf(ActivityType type) => type switch
+    {
+        ActivityType.Call or ActivityType.Meeting => Tone.Info,
+        ActivityType.DealUpdate or ActivityType.Conversion => Tone.Success,
+        ActivityType.FollowUp => Tone.Warning,
+        ActivityType.StatusChange or ActivityType.RelationshipChange => Tone.Brand,
+        _ => Tone.Neutral
+    };
+
+    private record Link(string Href, string Text);
+
+    /// <summary>Deep links to whichever record the activity points at.</summary>
+    private static IEnumerable<Link> Links(ActivityDto item)
+    {
+        if (item.OpportunityId is { } dealId) yield return new($"/deals/{dealId}", item.OpportunityTitle ?? "فرصت فروش");
+        if (item.AccountId is { } accountId) yield return new($"/customers/{accountId}", item.AccountName ?? "مشتری");
+        if (item.ContactId is { } contactId) yield return new($"/contacts/{contactId}", item.ContactName ?? "مخاطب");
+        if (item.LeadId is { } leadId) yield return new($"/leads/{leadId}", item.LeadName ?? "سرنخ");
+    }
+}

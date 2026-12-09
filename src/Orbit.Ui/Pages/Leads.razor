@@ -1,0 +1,806 @@
+@page "/leads"
+@namespace Orbit.Ui.Pages
+@using Microsoft.AspNetCore.Components.Rendering
+@inject ILeadService LeadApi
+@inject ITeamService Team
+@inject ISettingsService Settings
+@inject IMoneyConverter CurrencyRates
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+
+<PageTitle>سرنخ‌ها</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">سرنخ‌ها</h1>
+        <p class="orbit-page-sub">
+            @if (_counts is not null)
+            {
+                <text>@OrbitFormat.Number(_counts.All) سرنخ در مجموع · @OrbitFormat.Number(_total) نتیجه با فیلترهای فعلی</text>
+            }
+            else
+            {
+                <text>از ثبت تا تبدیل؛ وضعیت هر سرنخ را از تب‌ها و ستون وضعیت ببینید.</text>
+            }
+        </p>
+    </div>
+
+    @if (Session.Can(Permissions.LeadsCreate))
+    {
+        <Btn Variant="primary" Icon="plus" OnClick="OpenCreateAsync">سرنخ جدید</Btn>
+    }
+</div>
+
+<Tabs Items="_tabs" Active="@_tab" ActiveChanged="SetTabAsync" />
+
+<div style="margin-top:var(--sp-4)">
+    <FilterBar Q="@_q" QChanged="SetQuery" Placeholder="جستجو در نام، شرکت، ایمیل یا تلفن…"
+               OnSearch="SearchAsync" OnClear="SearchAsync" Busy="_loading && !_firstLoad">
+        <Fields>
+            <SelectField TValue="string" Label="وضعیت" Items="_statusKeys"
+                         Value="@StatusKey" ValueChanged="SetStatusFilterAsync"
+                         Placeholder="همه وضعیت‌ها" TextField="@(k => OrbitLabels.LeadStatusLabel(ParseLeadStatus(k)))" />
+            <SelectField TValue="string" Label="تمایل" Items="_qualificationKeys"
+                         Value="@QualificationKey" ValueChanged="SetQualificationFilterAsync"
+                         Placeholder="همه" TextField="@(k => OrbitLabels.LeadQualificationLabel(ParseQualification(k)))" />
+            <SelectField TValue="string" Label="اولویت" Items="_priorityKeys"
+                         Value="@PriorityKey" ValueChanged="SetPriorityFilterAsync"
+                         Placeholder="همه" TextField="@(k => OrbitLabels.PriorityLabel(ParsePriority(k)))" />
+            <SelectField TValue="LeadSourceDto" Label="منبع" Items="_sources"
+                         Value="@SelectedSource" ValueChanged="SetSourceFilterAsync"
+                         Placeholder="همه منابع" KeyField="@(s => s.Id.ToString("N"))" TextField="@(s => s.Name)" />
+            <SelectField TValue="TeamMemberDto" Label="مسئول" Items="_members"
+                         Value="@SelectedOwner" ValueChanged="SetOwnerFilterAsync"
+                         Placeholder="همه اعضا" KeyField="@(m => m.Id.ToString("N"))" TextField="@(m => m.DisplayName)" />
+        </Fields>
+        <Actions>
+            @if (HasFilters)
+            {
+                <Btn Variant="ghost" Size="sm" Icon="close" OnClick="ClearFiltersAsync">حذف فیلترها</Btn>
+            }
+        </Actions>
+    </FilterBar>
+</div>
+
+@if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="فهرست سرنخ‌ها بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="ReloadAllAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <div style="margin-top:var(--sp-5)">
+        <DataGrid TItem="LeadListItemDto"
+                  Items="_items"
+                  Columns="_columns"
+                  Loading="_loading"
+                  Sort="@_sort" SortChanged="SetSortAsync"
+                  Dir="@_dir" DirChanged="SetDirAsync"
+                  Page="@_page" PageChanged="SetPageAsync"
+                  PageSize="@PageSize"
+                  TotalCount="_total"
+                  EmptyTitle="سرنخی پیدا نشد"
+                  EmptyBody="@EmptyBodyText"
+                  RowHref="@(l => $"/leads/{l.Id}")">
+            <EmptyActions>
+                @if (HasFilters)
+                {
+                    <Btn Variant="outline" Size="sm" Icon="close" OnClick="ClearFiltersAsync">حذف فیلترها</Btn>
+                }
+                @if (Session.Can(Permissions.LeadsCreate))
+                {
+                    <Btn Variant="primary" Size="sm" Icon="plus" OnClick="OpenCreateAsync">سرنخ جدید</Btn>
+                }
+            </EmptyActions>
+        </DataGrid>
+    </div>
+}
+
+<Modal IsOpen="_formOpen" Wide="true" Dismissable="@(!_saving)"
+       Title="@(_editingId is null ? "سرنخ جدید" : "ویرایش سرنخ")" OnClose="CloseForm">
+    <ChildContent>
+        <TextField Label="نام و نام خانوادگی" Required="true" MaxLength="160"
+                   Value="@_form.FullName" ValueChanged="OnFormName"
+                   Error="@FieldError("FullName")" Placeholder="مثلاً مریم رضایی" />
+
+        <SelectField TValue="AccountType" Label="نوع سرنخ" Items="_typeOptions"
+                     Value="@_form.Type" ValueChanged="OnFormType"
+                     TextField="@(t => OrbitLabels.AccountTypeLabel(t))" />
+
+        <TextField Label="شرکت" MaxLength="200"
+                   Value="@_form.CompanyName" ValueChanged="@(v => _form.CompanyName = v)"
+                   Placeholder="نام شرکت، در صورت حقوقی بودن" />
+
+        <TextField Label="سمت" MaxLength="120" Placeholder="مثلاً مدیر بازرگانی"
+                   Value="@_form.JobTitle" ValueChanged="@(v => _form.JobTitle = v)" />
+
+        <TextField Label="ایمیل" HtmlType="email" MaxLength="160"
+                   Value="@_form.Email" ValueChanged="@(v => _form.Email = v)"
+                   Error="@FieldError("Email")" Placeholder="نشانی ایمیل" />
+
+        <TextField Label="تلفن" HtmlType="tel" MaxLength="40"
+                   Value="@_form.Phone" ValueChanged="@(v => _form.Phone = v)"
+                   Error="@FieldError("Phone")" Placeholder="مثلاً ۰۹۱۲۱۲۳۴۵۶۷" />
+
+        <TextField Label="شهر" MaxLength="120" Placeholder="مثلاً تهران"
+                   Value="@_form.City" ValueChanged="@(v => _form.City = v)" />
+
+        <TextField Label="کانال" MaxLength="120"
+                   Value="@_form.Channel" ValueChanged="@(v => _form.Channel = v)"
+                   Hint="مثلاً نمایشگاه، وب‌سایت یا ارجاع" />
+
+        <SelectField TValue="LeadSourceDto" Label="منبع سرنخ" Items="_sources"
+                     Value="@FormSource" ValueChanged="OnFormSource"
+                     Placeholder="بدون منبع" KeyField="@(s => s.Id.ToString("N"))" TextField="@(s => s.Name)" />
+
+        <SelectField TValue="TeamMemberDto" Label="مسئول" Required="true" Items="_members"
+                     Value="@FormOwner" ValueChanged="OnFormOwner"
+                     Error="@FieldError("OwnerId")" KeyField="@(m => m.Id.ToString("N"))" TextField="@(m => m.DisplayName)" />
+
+        <SelectField TValue="LeadQualification" Label="تمایل" Items="_qualificationOptions"
+                     Value="@_form.Qualification" ValueChanged="OnFormQualification"
+                     TextField="@(q => OrbitLabels.LeadQualificationLabel(q))" />
+
+        <SelectField TValue="Priority" Label="اولویت" Items="_priorityOptions"
+                     Value="@_form.Priority" ValueChanged="OnFormPriority"
+                     TextField="@(p => OrbitLabels.PriorityLabel(p))" />
+
+        <SelectField TValue="CurrencyDto" Label="ارز" Items="_currencies"
+                     Value="@FormCurrency" ValueChanged="OnFormCurrency"
+                     KeyField="@(c => c.Code)" TextField="@(c => $"{c.Name} ({OrbitFormat.CurrencyLabel(c.Code)})")" />
+
+        <NumberField Label="ارزش برآوردی" Suffix="@FormCurrencySuffix"
+                     Value="@_form.EstimatedValue" ValueChanged="OnFormValue"
+                     Error="@FieldError("EstimatedValue")" />
+
+        <JalaliDateField Label="پیگیری بعدی" Hint="اگر تاریخ مشخصی دارید؛ خالی رها شود."
+                         Value="@_form.FollowUpAtUtc" ValueChanged="OnFormFollowUp" />
+
+        <TextAreaField Label="یادداشت" MaxLength="2000" Rows="4"
+                       Value="@_form.Notes" ValueChanged="@(v => _form.Notes = v)"
+                       Placeholder="زمینه سرنخ، نیاز مشتری و توافقات اولیه" />
+    </ChildContent>
+    <Footer>
+        <div class="row">
+            <Btn Variant="primary" Busy="_saving" OnClick="SaveAsync">
+                @(_editingId is null ? "ثبت سرنخ" : "ذخیره تغییرات")
+            </Btn>
+            <Btn Variant="ghost" Disabled="_saving" OnClick="CloseForm">انصراف</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="_assignFor is not null" Title="@AssignTitle" OnClose="CloseAssign">
+    <ChildContent>
+        @if (_members.Count == 0)
+        {
+            <Loading Rows="3" />
+        }
+        else
+        {
+            <div class="record-list">
+                @foreach (var member in _members)
+                {
+                    <div class="record-card">
+                        <div class="record-card-head">
+                            <span class="record-card-title">@member.DisplayName</span>
+                            @if (member.Id == _assignFor?.OwnerId)
+                            {
+                                <Badge Tone="Tone.Success" Label="مسئول فعلی" />
+                            }
+                        </div>
+                        <div class="record-card-meta">
+                            <StatusBadge Value="@member.Role" />
+                            <span>@(member.JobTitle ?? "—")</span>
+                        </div>
+                        <div class="record-card-foot">
+                            <Btn Variant="outline" Size="sm" Disabled="_assigning"
+                                 OnClick="() => AssignToAsync(member)">واگذاری به این نفر</Btn>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+</Modal>
+
+@code {
+    private const int PageSize = 25;
+
+    private static readonly string[] _statusKeys =
+        ["New", "Contacted", "Qualified", "Unqualified", "Converted"];
+
+    private static readonly string[] _qualificationKeys = ["Unknown", "Cold", "Warm", "Hot"];
+
+    private static readonly string[] _priorityKeys = ["Low", "Medium", "High"];
+
+    private static readonly LeadQualification[] _qualificationOptions =
+        [LeadQualification.Unknown, LeadQualification.Cold, LeadQualification.Warm, LeadQualification.Hot];
+
+    private static readonly Priority[] _priorityOptions = [Priority.Low, Priority.Medium, Priority.High];
+
+    private static readonly AccountType[] _typeOptions = [AccountType.Individual, AccountType.Corporate];
+
+    private IReadOnlyList<LeadListItemDto> _items = [];
+    private IReadOnlyList<LeadSourceDto> _sources = [];
+    private IReadOnlyList<TeamMemberDto> _members = [];
+    private IReadOnlyList<CurrencyDto> _currencies = [];
+    private GridColumn<LeadListItemDto>[] _columns = [];
+
+    private LeadTabCounts? _counts;
+    private LeadFilters _applied = new();
+    private string _tab = "all";
+    private string _q = "";
+    private LeadStatus? _status;
+    private LeadQualification? _qualification;
+    private Priority? _priority;
+    private Guid? _sourceId;
+    private Guid? _ownerId;
+
+    private int _page = 1;
+    private int _total;
+    private string _sort = "created";
+    private string _dir = "desc";
+
+    private bool _loading = true;
+    private bool _firstLoad = true;
+    private string? _error;
+
+    private bool _formOpen;
+    private bool _saving;
+    private Guid? _editingId;
+    private UpdateLeadRequest _form = NewForm();
+    private readonly Dictionary<string, string> _fieldErrors = [];
+
+    private LeadListItemDto? _assignFor;
+    private bool _assigning;
+
+    private IReadOnlyList<Tabs.TabItem> _tabs =>
+    [
+        new("all", "همه", _counts?.All),
+        new("mine", "سرنخ‌های من", _counts?.Mine),
+        new("follow", "نیازمند پیگیری", _counts?.NeedsFollowUp)
+    ];
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(_q) || _status is not null ||
+        _qualification is not null || _priority is not null || _sourceId is not null || _ownerId is not null;
+
+    private string EmptyBodyText => HasFilters
+        ? "با این فیلترها سرنخی موجود نیست. یکی‌شان را بردارید یا جستجو را تغییر دهید."
+        : "هنوز هیچ سرنخی ثبت نشده است. اولین سرنخ را بسازید تا خط فروش شما شروع شود.";
+
+    private string AssignTitle => $"واگذاری سرنخ «{_assignFor?.FullName ?? ""}»";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _columns =
+        [
+            GridColumn<LeadListItemDto>.Templated("سرنخ", "name", NameCell,
+                l => l.FullName, primary: true),
+            GridColumn<LeadListItemDto>.Templated("وضعیت", "status", l => BadgeCell(l.Status),
+                l => OrbitLabels.LeadStatusLabel(l.Status)),
+            GridColumn<LeadListItemDto>.Templated("تمایل", null, l => BadgeCell(l.Qualification),
+                l => OrbitLabels.LeadQualificationLabel(l.Qualification), hideOnMobile: true),
+            GridColumn<LeadListItemDto>.Plain("منبع", null, l => l.LeadSourceName, hideOnMobile: true),
+            GridColumn<LeadListItemDto>.Templated("مسئول", null, OwnerCell, l => l.OwnerName),
+            GridColumn<LeadListItemDto>.Templated("ارزش برآوردی", "value", l => MoneyCell(l),
+                l => OrbitFormat.Money(l.EstimatedValue, l.CurrencyCode, compact: true), align: "end"),
+            GridColumn<LeadListItemDto>.Templated("اولویت", "priority", l => BadgeCell(l.Priority),
+                l => OrbitLabels.PriorityLabel(l.Priority), align: "center"),
+            GridColumn<LeadListItemDto>.Templated("پیگیری بعدی", "followUp", FollowCell,
+                l => l.FollowUpAtUtc is { } due
+                    ? OrbitFormat.ShortJalaliDate(due, Session.TimeZoneId)
+                    : "—"),
+            GridColumn<LeadListItemDto>.Templated("ثبت", "created", l => DateCell(l.CreatedAtUtc),
+                l => OrbitFormat.ShortJalaliDate(l.CreatedAtUtc, Session.TimeZoneId), hideOnMobile: true),
+            GridColumn<LeadListItemDto>.Templated("عملیات", null, ActionsCell,
+                _ => null, align: "end")
+        ];
+
+        _ = LoadLookupsAsync();
+        await ReloadAllAsync();
+        _firstLoad = false;
+    }
+
+    private async Task LoadLookupsAsync()
+    {
+        // Lookups are optional polish; a slow settings call must never block the list.
+        try
+        {
+            var sources = Settings.ListSourcesAsync();
+            var members = Team.ListAsync();
+            var currencies = Settings.ListCurrenciesAsync();
+
+            _sources = await sources;
+            _members = await members;
+            _currencies = await currencies;
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task ReloadAllAsync()
+    {
+        _error = null;
+        _loading = true;
+        try
+        {
+            var counts = LeadApi.CountsAsync(BuildFilters(withTab: false));
+            await LoadPageAsync();
+            _counts = await counts;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _items = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadPageAsync()
+    {
+        _applied = BuildFilters(withTab: true);
+        var result = await LeadApi.ListAsync(_applied);
+        _items = result.Items;
+        _total = result.TotalCount;
+    }
+
+    private LeadFilters BuildFilters(bool withTab)
+    {
+        var filters = new LeadFilters
+        {
+            Page = _page,
+            PageSize = PageSize,
+            Sort = _sort,
+            Dir = _dir,
+            Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+            Status = _status,
+            Qualification = _qualification,
+            Priority = _priority,
+            LeadSourceId = _sourceId,
+            OwnerIdEq = _ownerId
+        };
+
+        if (withTab)
+        {
+            filters.OnlyMine = _tab == "mine";
+            filters.NeedsFollowUp = _tab == "follow";
+        }
+
+        return filters;
+    }
+
+    private async Task SearchAsync()
+    {
+        _page = 1;
+        await ReloadAllAsync();
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        _page = 1;
+        await ReloadAllAsync();
+    }
+
+    private void SetQuery(string? value) => _q = value ?? "";
+
+    private string? StatusKey => _status?.ToString();
+
+    private string? QualificationKey => _qualification?.ToString();
+
+    private string? PriorityKey => _priority?.ToString();
+
+    private static LeadStatus ParseLeadStatus(string key) => Enum.Parse<LeadStatus>(key);
+
+    private static LeadQualification ParseQualification(string key) => Enum.Parse<LeadQualification>(key);
+
+    private static Priority ParsePriority(string key) => Enum.Parse<Priority>(key);
+
+    private async Task SetStatusFilterAsync(string? key)
+    {
+        _status = string.IsNullOrEmpty(key) ? null : ParseLeadStatus(key);
+        await SearchAsync();
+    }
+
+    private async Task SetQualificationFilterAsync(string? key)
+    {
+        _qualification = string.IsNullOrEmpty(key) ? null : ParseQualification(key);
+        await SearchAsync();
+    }
+
+    private async Task SetPriorityFilterAsync(string? key)
+    {
+        _priority = string.IsNullOrEmpty(key) ? null : ParsePriority(key);
+        await SearchAsync();
+    }
+
+    private async Task SetSourceFilterAsync(LeadSourceDto? value)
+    {
+        _sourceId = value?.Id;
+        await SearchAsync();
+    }
+
+    private async Task SetOwnerFilterAsync(TeamMemberDto? value)
+    {
+        _ownerId = value?.Id;
+        await SearchAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _q = "";
+        _status = null;
+        _qualification = null;
+        _priority = null;
+        _sourceId = null;
+        _ownerId = null;
+        _page = 1;
+        await ReloadAllAsync();
+    }
+
+    private async Task SetSortAsync(string key)
+    {
+        _sort = key;
+        _page = 1;
+        await LoadPageAsync();
+    }
+
+    private async Task SetDirAsync(string dir)
+    {
+        _dir = dir;
+        _page = 1;
+        await LoadPageAsync();
+    }
+
+    private async Task SetPageAsync(int page)
+    {
+        _page = page;
+        _loading = true;
+        try
+        {
+            await LoadPageAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private LeadSourceDto? SelectedSource => _sources.FirstOrDefault(s => s.Id == _sourceId);
+
+    private TeamMemberDto? SelectedOwner => _members.FirstOrDefault(m => m.Id == _ownerId);
+
+    private LeadSourceDto? FormSource => _sources.FirstOrDefault(s => s.Id == _form.LeadSourceId);
+
+    private TeamMemberDto? FormOwner => _members.FirstOrDefault(m => m.Id == _form.OwnerId);
+
+    private CurrencyDto? FormCurrency => _currencies.FirstOrDefault(c => c.Code == _form.CurrencyCode);
+
+    private string? FormCurrencySuffix =>
+        FormCurrency is { } c ? OrbitFormat.CurrencyLabel(c.Code) : OrbitFormat.CurrencyLabel(_form.CurrencyCode);
+
+    private static UpdateLeadRequest NewForm() => new()
+    {
+        OwnerId = Guid.Empty,
+        CurrencyCode = "IRR"
+    };
+
+    private async Task OpenCreateAsync()
+    {
+        _editingId = null;
+        _fieldErrors.Clear();
+        _form = NewForm();
+        _form.OwnerId = Session.CurrentUser.UserId ?? Guid.Empty;
+        _form.CurrencyCode = CurrencyRates.DefaultCurrencyCode;
+        if (_members.Count == 0) await LoadLookupsAsync();
+        _formOpen = true;
+    }
+
+    private async Task OpenEditAsync(LeadListItemDto lead)
+    {
+        _editingId = lead.Id;
+        _fieldErrors.Clear();
+        _form = NewForm();
+        _formOpen = true;
+        _saving = false;
+
+        try
+        {
+            var full = await LeadApi.GetAsync(lead.Id);
+            _form = FormFrom(full);
+        }
+        catch (Exception ex)
+        {
+            _formOpen = false;
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private UpdateLeadRequest FormFrom(LeadDto lead) => new()
+    {
+        FullName = lead.FullName,
+        Type = lead.Type,
+        CompanyName = lead.CompanyName,
+        JobTitle = lead.JobTitle,
+        Email = lead.Email,
+        Phone = lead.Phone,
+        City = lead.City,
+        LeadSourceId = lead.LeadSourceId,
+        Channel = lead.Channel,
+        Priority = lead.Priority,
+        Qualification = lead.Qualification,
+        EstimatedValue = lead.EstimatedValue,
+        CurrencyCode = lead.CurrencyCode,
+        OwnerId = lead.OwnerId,
+        Notes = lead.Notes,
+        FollowUpAtUtc = lead.FollowUpAtUtc,
+        Status = lead.Status,
+        AccountId = lead.AccountId,
+        ContactId = lead.ContactId,
+        RelationshipType = lead.RelationshipType
+    };
+
+    private void CloseForm()
+    {
+        if (_saving) return;
+        _formOpen = false;
+    }
+
+    private void OnFormName(string? value)
+    {
+        _form.FullName = value ?? "";
+        _fieldErrors.Remove("FullName");
+    }
+
+    private void OnFormType(AccountType value) => _form.Type = value;
+
+    private void OnFormSource(LeadSourceDto? value) => _form.LeadSourceId = value?.Id;
+
+    private void OnFormOwner(TeamMemberDto? value)
+    {
+        _form.OwnerId = value?.Id ?? Guid.Empty;
+        _fieldErrors.Remove("OwnerId");
+    }
+
+    private void OnFormQualification(LeadQualification value) => _form.Qualification = value;
+
+    private void OnFormPriority(Priority value) => _form.Priority = value;
+
+    private void OnFormCurrency(CurrencyDto? value) => _form.CurrencyCode = value?.Code ?? _form.CurrencyCode;
+
+    private void OnFormValue(decimal value) => _form.EstimatedValue = value;
+
+    private void OnFormFollowUp(DateTime? value) => _form.FollowUpAtUtc = value;
+
+    private string? FieldError(string key) => _fieldErrors.GetValueOrDefault(key);
+
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+
+        _fieldErrors.Clear();
+        if (string.IsNullOrWhiteSpace(_form.FullName))
+            _fieldErrors["FullName"] = "نام و نام خانوادگی سرنخ الزامی است.";
+        if (_form.OwnerId == Guid.Empty)
+            _fieldErrors["OwnerId"] = "یک نفر را به‌عنوان مسئول سرنخ انتخاب کنید.";
+        if (_form.EstimatedValue < 0)
+            _fieldErrors["EstimatedValue"] = "ارزش برآوردی نمی‌تواند منفی باشد.";
+        if (_form.Email is { Length: > 0 } email && !email.Contains('@'))
+            _fieldErrors["Email"] = "قالب ایمیل درست نیست.";
+        if (_form.Phone is { Length: > 0 } phone &&
+            !OrbitFormat.ToLatinDigits(phone).All(c => char.IsDigit(c) || c is '+' or '-' or '*'))
+            _fieldErrors["Phone"] = "شماره تلفن فقط می‌تواند رقم و پیش‌شماره باشد.";
+
+        if (_fieldErrors.Count > 0) return;
+
+        _saving = true;
+        try
+        {
+            if (_editingId is null)
+                await LeadApi.CreateAsync(_form);
+            else
+                await LeadApi.UpdateAsync(_editingId.Value, _form);
+
+            Toasts.Success(_editingId is null
+                ? $"سرنخ «{_form.FullName}» ثبت شد."
+                : "تغییرات سرنخ ذخیره شد.");
+            _formOpen = false;
+            await ReloadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            // The API states its own reasons in Persian, including status and owner rules.
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteAsync(LeadListItemDto lead)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف سرنخ",
+            $"""با حذف «{lead.FullName}» همه یادداشت‌ها و فعالیت‌های آن هم از بین می‌رود. این عمل بازگشت‌پذیر نیست.""",
+            okText: "حذف کن", cancelText: "انصراف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await LeadApi.DeleteAsync(lead.Id);
+            Toasts.Success($"سرنخ «{lead.FullName}» حذف شد.");
+            await ReloadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenAssign(LeadListItemDto lead)
+    {
+        _assignFor = lead;
+        if (_members.Count == 0) _ = LoadLookupsAsync();
+    }
+
+    private void CloseAssign()
+    {
+        if (!_assigning) _assignFor = null;
+    }
+
+    private async Task AssignToAsync(TeamMemberDto member)
+    {
+        if (_assignFor is null || _assigning) return;
+
+        _assigning = true;
+        try
+        {
+            await LeadApi.AssignAsync(_assignFor.Id, member.Id);
+            Toasts.Success($"سرنخ «{_assignFor.FullName}» به {member.DisplayName} واگذار شد.");
+            _assignFor = null;
+            await ReloadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _assigning = false;
+        }
+    }
+
+    private static RenderFragment Elem(string tag, string? css, RenderFragment inner) => builder =>
+    {
+        builder.OpenElement(0, tag);
+        if (css is not null) builder.AddAttribute(1, "class", css);
+        builder.AddContent(2, inner);
+        builder.CloseElement();
+    };
+
+    private static RenderFragment BadgeCell(object value) => builder =>
+    {
+        builder.OpenComponent<StatusBadge>(0);
+        builder.AddAttribute(1, "Value", value);
+        builder.CloseComponent();
+    };
+
+    private static RenderFragment DateCell(DateTime utc) => builder =>
+    {
+        builder.OpenComponent<DateText>(0);
+        builder.AddAttribute(1, "Utc", utc);
+        builder.CloseComponent();
+    };
+
+    private static RenderFragment MoneyCell(LeadListItemDto lead) => builder =>
+    {
+        builder.OpenComponent<MoneyText>(0);
+        builder.AddAttribute(1, "Amount", lead.EstimatedValue);
+        builder.AddAttribute(2, "CurrencyCode", lead.CurrencyCode);
+        builder.CloseComponent();
+    };
+
+    private RenderFragment NameCell(LeadListItemDto lead) => builder =>
+    {
+        builder.AddContent(0, Elem("div", "strong", b => b.AddContent(0, lead.FullName)));
+        if (!string.IsNullOrWhiteSpace(lead.CompanyName))
+        {
+            builder.AddContent(1, Elem("div", "tiny muted", b => b.AddContent(0, lead.CompanyName)));
+        }
+
+        if (lead.IsConverted)
+        {
+            builder.AddContent(2, Elem("div", "tiny",
+                b => BadgeCell(LeadStatus.Converted)(b)));
+        }
+    };
+
+    private RenderFragment OwnerCell(LeadListItemDto lead) => builder =>
+    {
+        builder.OpenElement(0, "span");
+        builder.AddAttribute(1, "class", "row");
+        builder.AddContent(2, Elem("span", null, b =>
+        {
+            b.OpenComponent<Avatar>(0);
+            b.AddAttribute(1, "Name", lead.OwnerName);
+            b.AddAttribute(2, "Small", true);
+            b.CloseComponent();
+        }));
+        builder.AddContent(3, lead.OwnerName);
+        builder.CloseElement();
+    };
+
+    private RenderFragment FollowCell(LeadListItemDto lead) => builder =>
+    {
+        if (lead.FollowUpAtUtc is not { } due)
+        {
+            builder.AddContent(0, Elem("span", "muted", b => b.AddContent(0, "بدون زمان")));
+            return;
+        }
+
+        var overdue = due < DateTime.UtcNow && !lead.IsConverted;
+        builder.AddContent(0, Elem("span", overdue ? "strong" : null, b =>
+        {
+            b.OpenComponent<DateText>(0);
+            b.AddAttribute(1, "Utc", due);
+            b.AddAttribute(2, "Relative", true);
+            b.CloseComponent();
+        }));
+        if (overdue)
+        {
+            builder.AddContent(1, Elem("div", "tiny", b =>
+            {
+                b.OpenComponent<Badge>(0);
+                b.AddAttribute(1, "Tone", Tone.Danger);
+                b.AddAttribute(2, "Label", "گذشته");
+                b.CloseComponent();
+            }));
+        }
+    };
+
+    private RenderFragment ActionsCell(LeadListItemDto lead) => builder =>
+    {
+        var seq = 0;
+        builder.OpenElement(seq++, "div");
+        builder.AddAttribute(seq++, "class", "row");
+
+        if (Session.Can(Permissions.LeadsEdit) && !lead.IsConverted)
+            AppendBtn(builder, seq++, "edit", "ویرایش", () => OpenEditAsync(lead));
+        if (Session.Can(Permissions.LeadsAssign) && !lead.IsConverted)
+            AppendBtn(builder, seq++, "user", "واگذاری", () => { OpenAssign(lead); return Task.CompletedTask; });
+        if (Session.Can(Permissions.LeadsDelete) && !lead.IsConverted)
+            AppendBtn(builder, seq++, "trash", "حذف", () => DeleteAsync(lead));
+
+        builder.CloseElement();
+    };
+
+    private void AppendBtn(RenderTreeBuilder builder, int seq, string icon, string label, Func<Task> onClick)
+    {
+        builder.OpenComponent<Btn>(seq);
+        builder.AddAttribute(seq + 100, "Variant", "ghost");
+        builder.AddAttribute(seq + 101, "Size", "sm");
+        builder.AddAttribute(seq + 102, "Icon", icon);
+        builder.AddAttribute(seq + 103, "Title", label);
+        builder.AddAttribute(seq + 104, "OnClick",
+            EventCallback.Factory.Create<MouseEventArgs>(this, _ => onClick()));
+        builder.AddAttribute(seq + 105, "ChildContent",
+            (RenderFragment)(b => b.AddContent(0, label)));
+        builder.CloseComponent();
+    }
+}

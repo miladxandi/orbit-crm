@@ -1,0 +1,329 @@
+@page "/activities"
+@namespace Orbit.Ui.Pages
+@inject IActivityService ActivityApi
+@inject ITeamService TeamApi
+@inject OrbitSession Session
+@inject ToastService Toast
+
+<PageTitle>فعالیت‌ها</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">فعالیت‌ها</h1>
+        @if (_loaded && _error is null)
+        {
+            <p class="orbit-page-sub">@OrbitFormat.Number(_total) فعالیت در این نما</p>
+        }
+    </div>
+</div>
+
+@if (!Session.Can(Permissions.ActivitiesView))
+{
+    <StatePanel Icon="activities" Title="دسترسی ندارید"
+                Body="برای دیدن جریان فعالیت‌ها، نقش شما باید اجازهٔ مشاهدهٔ فعالیت‌ها را داشته باشد." />
+}
+else
+{
+    <FilterBar Q="@_q" QChanged="v => _q = v" Placeholder="جستجو در فعالیت‌ها…" Busy="_loading"
+               OnSearch="ReloadAsync" OnClear="ReloadAsync">
+        <Fields>
+            <SelectField TValue="FilterOption" Items="_typeOptions" Value="@_type" Placeholder="همه انواع"
+                         TextField="o => o.Label" KeyField="o => o.Key" ValueChanged="@PickType" />
+            @if (_owners.Count > 0)
+            {
+                <SelectField TValue="FilterOption" Items="_owners" Value="@_owner" Placeholder="همه کارشناسان"
+                             TextField="o => o.Label" KeyField="o => o.Key" ValueChanged="@PickOwner" />
+            }
+            <JalaliDateField Label="از تاریخ" Value="@_fromUtc" ValueChanged="PickFrom" />
+            <JalaliDateField Label="تا تاریخ" Value="@_toUtc" ValueChanged="PickTo" />
+        </Fields>
+        <Actions>
+            @if (HasFilters)
+            {
+                <Btn Variant="ghost" Size="sm" Icon="close" OnClick="ClearFilters">پاک کردن</Btn>
+            }
+        </Actions>
+    </FilterBar>
+
+    @if (_counts is not null)
+    {
+        <div class="chip-row" style="margin:var(--sp-3) 0">
+            <Badge Tone="Tone.Info" Outline="true" Label="@($"تماس: {OrbitFormat.Number(_counts.CallsCompleted)}")" />
+            <Badge Tone="Tone.Brand" Outline="true" Label="@($"ایمیل: {OrbitFormat.Number(_counts.EmailsSent)}")" />
+            <Badge Tone="Tone.Neutral" Outline="true" Label="@($"یادداشت: {OrbitFormat.Number(_counts.NotesAdded)}")" />
+            <Badge Tone="Tone.Success" Outline="true" Label="@($"پیشرفت معامله: {OrbitFormat.Number(_counts.DealsAdvanced)}")" />
+        </div>
+    }
+
+    @if (Session.Can(Permissions.AccountsEdit))
+    {
+        <Card Title="یادداشت سریع" Subtitle="به جریان فعالیت‌های شما افزوده می‌شود">
+            <ChildContent>
+                <form @onsubmit="AddNoteAsync">
+                    <TextField Label="عنوان" Required="true" MaxLength="200" Placeholder="مثلاً گفت‌وگو دربارهٔ تمدید قرارداد"
+                               Value="@_noteTitle" ValueChanged="v => _noteTitle = v" />
+                    <TextAreaField Label="متن" Rows="3" MaxLength="4000" Placeholder="جزئیات دلخواه…"
+                                   Value="@_noteBody" ValueChanged="v => _noteBody = v" />
+                    <p class="tiny muted">برای اتصال یادداشت به سرنخ، مشتری یا فرصت مشخص، از همان رکورد یادداشت بگذارید.</p>
+                    <div class="row">
+                        <Btn Type="submit" Variant="primary" Icon="note" Busy="_saving">ثبت یادداشت</Btn>
+                    </div>
+                </form>
+            </ChildContent>
+        </Card>
+    }
+
+    <div style="margin-top:var(--sp-5)">
+        @if (_error is not null)
+        {
+            <StatePanel Icon="alert" Title="جریان فعالیت بارگذاری نشد" Body="@_error">
+                <Actions>
+                    <Btn Variant="primary" Icon="refresh" OnClick="ReloadAsync">تلاش دوباره</Btn>
+                </Actions>
+            </StatePanel>
+        }
+        else if (_loading)
+        {
+            @for (var i = 0; i < 3; i++)
+            {
+                <div class="card card-pad" style="margin-bottom:var(--sp-4)">
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                </div>
+            }
+        }
+        else if (_items.Count == 0)
+        {
+            <StatePanel Icon="activities" Title="فعّالیتی در این نما نیست"
+                        Body="با ثبت تماس، تغییر مرحله یا یادداشت، فعالیت‌ها همین‌جا نمایش داده می‌شوند. اگر فیلتری انتخاب کرده‌اید، آن را پاک کنید." />
+        }
+        else
+        {
+            @foreach (var group in Groups)
+            {
+                <div class="orbit-day-head">
+                    <h3 class="card-title">@DayTitle(group.HeadUtc)</h3>
+                    <span class="small muted">
+                        @OrbitFormat.PersianDate(group.HeadUtc, Session.TimeZoneId)
+                        <span aria-hidden="true">·</span>
+                        @OrbitFormat.Number(group.Items.Count) مورد
+                    </span>
+                </div>
+                <div class="card card-pad">
+                    <Timeline Items="@group.Items" />
+                </div>
+            }
+
+            <div class="row-between" style="margin-top:var(--sp-4)">
+                <span class="small muted">نمایش @OrbitFormat.Number(_items.Count) از @OrbitFormat.Number(_total)</span>
+                @if (_hasNext)
+                {
+                    <Btn Variant="outline" Icon="chevron-down" Busy="_loadingMore" OnClick="LoadMoreAsync">بارگذاری بیشتر</Btn>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private sealed record FilterOption(string Key, string Label, ActivityType? Type = null, Guid? Owner = null);
+
+    private sealed record DayGroup(DateTime HeadUtc, List<ActivityDto> Items);
+
+    private const int PageSize = 30;
+
+    private static readonly FilterOption[] _typeOptions =
+        Enum.GetValues<ActivityType>()
+            .Select(t => new FilterOption(t.ToString(), OrbitLabels.ActivityTypeLabel(t), Type: t))
+            .ToArray();
+
+    private List<ActivityDto> _items = [];
+    private IReadOnlyList<FilterOption> _owners = [];
+    private ActivityCounts? _counts;
+    private FilterOption? _type;
+    private FilterOption? _owner;
+    private DateTime? _fromUtc;
+    private DateTime? _toUtc;
+    private string? _q;
+    private int _page = 1;
+    private int _total;
+    private bool _hasNext;
+    private bool _loading = true;
+    private bool _loaded;
+    private bool _loadingMore;
+    private bool _saving;
+    private string? _error;
+    private string? _noteTitle;
+    private string? _noteBody;
+
+    private bool HasFilters => _type is not null || _owner is not null || _fromUtc is not null
+        || _toUtc is not null || !string.IsNullOrWhiteSpace(_q);
+
+    private IReadOnlyList<DayGroup> Groups
+    {
+        get
+        {
+            var zone = Session.TimeZoneId;
+            var groups = new List<DayGroup>();
+            foreach (var item in _items)
+            {
+                var localDay = OrbitFormat.ToUserTime(item.OccurredAtUtc, zone).Date;
+                var last = groups.Count == 0 ? null : groups[^1];
+                if (last is null || OrbitFormat.ToUserTime(last.HeadUtc, zone).Date != localDay)
+                {
+                    groups.Add(new DayGroup(item.OccurredAtUtc, []));
+                }
+
+                groups[^1].Items.Add(item);
+            }
+
+            return groups;
+        }
+    }
+
+    protected override async Task OnInitializedAsync() => await Task.WhenAll(LoadAsync(first: true), LoadOwnersAsync());
+
+    private string DayTitle(DateTime utc)
+    {
+        var zone = Session.TimeZoneId;
+        var local = OrbitFormat.ToUserTime(utc, zone).Date;
+        var today = OrbitFormat.ToUserTime(DateTime.UtcNow, zone).Date;
+        if (local == today) return "امروز";
+        if (local == today.AddDays(-1)) return "دیروز";
+        return OrbitFormat.JalaliDayName(utc, zone);
+    }
+
+    private ActivityFilters BuildFilters(int page) => new()
+    {
+        Page = page,
+        PageSize = PageSize,
+        Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+        Type = _type?.Type,
+        OwnerId = _owner?.Owner,
+        FromUtc = _fromUtc is { } from ? OrbitFormat.FromUserTime(OrbitFormat.ToUserTime(from, Session.TimeZoneId).Date, Session.TimeZoneId) : null,
+        ToUtc = _toUtc is { } to ? OrbitFormat.FromUserTime(OrbitFormat.ToUserTime(to, Session.TimeZoneId).Date.AddDays(1), Session.TimeZoneId) : null,
+        IncludeCounts = page == 1
+    };
+
+    private async Task LoadAsync(bool first)
+    {
+        if (first) _loading = true; else _loadingMore = true;
+        _error = null;
+
+        try
+        {
+            var feed = await ActivityApi.FeedAsync(BuildFilters(first ? 1 : _page + 1));
+            if (first)
+            {
+                _items = feed.Items.ToList();
+                _page = 1;
+            }
+            else
+            {
+                _items.AddRange(feed.Items);
+                _page++;
+            }
+
+            _total = feed.Page.TotalCount;
+            _hasNext = feed.Page.HasNext;
+            if (feed.Counts is not null) _counts = feed.Counts;
+            _loaded = true;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            if (first) _items = [];
+        }
+
+        _loading = false;
+        _loadingMore = false;
+    }
+
+    private Task ReloadAsync() => LoadAsync(first: true);
+
+    private Task LoadMoreAsync() => LoadAsync(first: false);
+
+    private async Task PickType(FilterOption? option)
+    {
+        _type = option;
+        await ReloadAsync();
+    }
+
+    private async Task PickOwner(FilterOption? option)
+    {
+        _owner = option;
+        await ReloadAsync();
+    }
+
+    private async Task PickFrom(DateTime? value)
+    {
+        _fromUtc = value;
+        await ReloadAsync();
+    }
+
+    private async Task PickTo(DateTime? value)
+    {
+        _toUtc = value;
+        await ReloadAsync();
+    }
+
+    private async Task ClearFilters()
+    {
+        _q = null;
+        _type = null;
+        _owner = null;
+        _fromUtc = null;
+        _toUtc = null;
+        await ReloadAsync();
+    }
+
+    /// <summary>The owner picker rides on the team roster, which managers alone may read.</summary>
+    private async Task LoadOwnersAsync()
+    {
+        if (!Session.Can(Permissions.TeamManage)) return;
+
+        try
+        {
+            var members = await TeamApi.ListAsync(includeInactive: false);
+            _owners = members
+                .Select(m => new FilterOption(m.Id.ToString("N"), m.DisplayName, Owner: m.Id))
+                .ToList();
+        }
+        catch (Exception)
+        {
+            _owners = [];
+        }
+    }
+
+    private async Task AddNoteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_noteTitle))
+        {
+            Toast.Warning("برای یادداشت یک عنوان بنویسید.");
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await ActivityApi.AddAsync(new CreateActivityRequest
+            {
+                Type = ActivityType.Note,
+                Title = _noteTitle.Trim(),
+                Body = string.IsNullOrWhiteSpace(_noteBody) ? null : _noteBody.Trim()
+            });
+
+            _noteTitle = null;
+            _noteBody = null;
+            Toast.Success("یادداشت ثبت شد.");
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toast.Error(ex.Message);
+        }
+
+        _saving = false;
+    }
+}

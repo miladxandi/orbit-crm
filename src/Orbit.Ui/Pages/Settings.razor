@@ -1,0 +1,1977 @@
+@page "/settings"
+@namespace Orbit.Ui.Pages
+@using System.Text.Json
+@inject ISettingsService SettingsApi
+@inject IApiKeyService KeysApi
+@inject IWebhookService HooksApi
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirms
+@inject IJSRuntime JS
+
+<PageTitle>تنظیمات</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">تنظیمات</h1>
+        <p class="orbit-page-sub">فضای کاری، ارز، خط فروش، منابع سرنخ، کلیدهای API، وب‌هوک‌ها و دسترسی‌ها</p>
+    </div>
+
+    @if (_allowed)
+    {
+        <Tabs Items="_tabs" Active="@_tab" ActiveChanged="SetTabAsync" />
+    }
+</div>
+
+@if (!Session.IsSignedIn)
+{
+    <StatePanel Icon="settings" Title="برای مشاهده تنظیمات وارد شوید" Body="این بخش فقط برای کاربران واردشده باز می‌شود." />
+}
+else if (!_allowed)
+{
+    <StatePanel Icon="alert" Title="دسترسی ندارید"
+                Body="مشاهده و تغییر تنظیمات به اجازه «مدیریت تنظیمات» نیاز دارد. اگر لازم دارید، از مدیر سیستم بخواهید." />
+}
+else if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="تنظیمات بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAllAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else if (_workspace is null)
+{
+    <div class="card card-pad">
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line"></span>
+    </div>
+}
+else if (_tab == "workspace")
+{
+    <Card Title="فضای کاری" Subtitle="پارامترهایی که در همهٔ صفحه‌ها اعمال می‌شود">
+        <ChildContent>
+            <div class="grid-2">
+                <TextField Label="نام فضای کاری" @bind-Value="@_ws.WorkspaceName" Required="true" MaxLength="120" />
+                <TextField Label="منطقهٔ زمانی" @bind-Value="@_ws.TimeZoneId" Required="true"
+                           Hint="شناسهٔ IANA، مثلاً Asia/Tehran" />
+                <SelectField TValue="CurrencyDto" Label="ارز پیش‌فرض" Items="_activeCurrencies"
+                             Value="@DefaultCurrency" ValueChanged="SetDefaultCurrency"
+                             KeyField="CurrencyKey" TextField="CurrencyText" Placeholder="—" />
+                <SelectField TValue="int" Label="شروع هفته" Items="WeekDays" @bind-Value="@_ws.WeekStartsOn"
+                             TextField="WeekDayLabel" />
+                <NumberField Label="هدف درآمد ماهانه" @bind-Value="@_ws.MonthlyRevenueTarget"
+                             Suffix="@OrbitFormat.CurrencyLabel(_workspace?.DefaultCurrencyCode)" />
+                <NumberField Label="یادآوری پیش از تماس (دقیقه)" @bind-Value="@_ws.ReminderMinutesBeforeCall"
+                             Suffix="دقیقه" Disabled="@(!_ws.FollowUpRemindersEnabled)" />
+                <SwitchField Label="یادآوری پیگیری‌ها" Hint="پیش از هر تماس برنامه‌ریزی‌شده به کارشناس یادآوری می‌شود."
+                             Value="@_ws.FollowUpRemindersEnabled"
+                             ValueChanged="@(v => _ws.FollowUpRemindersEnabled = v)" />
+            </div>
+        </ChildContent>
+        <Footer>
+            <div class="row-between">
+                <span class="tiny muted">
+                    آخرین تغییر: <DateText Utc="@_workspace.UpdatedAtUtc" ShowTime="true" />
+                </span>
+                <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveWorkspaceAsync">ذخیره</Btn>
+            </div>
+        </Footer>
+    </Card>
+}
+else if (_tab == "money")
+{
+    <Card Title="ارز و پول" Subtitle="نرخ‌ها مبنای تبدیل همهٔ مبالغ به ارز پیش‌فرض است">
+        <Actions>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNewCurrency">افزودن ارز</Btn>
+        </Actions>
+        <ChildContent>
+            <div class="alert alert--info">
+                همهٔ مبالغ در کارتها و گزارش‌ها با «نرخ تبدیل به ارز پیش‌فرض» به ارز
+                @CurrencyFullName(_money?.DefaultCurrencyCode) تبدیل و جمع می‌شوند؛ برای هر ارز،
+                یک واحد آن برابر با مقدار ثبت‌شده در جدول روبه‌رو به‌حسب ارز پیش‌فرض است.
+                <span class="tiny muted">
+                    آخرین به‌روزرسانی نرخ‌ها: <DateText Utc="@_money?.RatesUpdatedAtUtc" ShowTime="true" />
+                    @if (_money?.RatesSource is { Length: > 0 } used)
+                    {
+                        <text> · نوشته‌شده توسط: @used</text>
+                    }
+                </span>
+            </div>
+
+            <div class="orbit-fx">
+                <div class="orbit-fx__fields">
+                    <div dir="ltr" class="orbit-fx__src">
+                        <TextField Label="منبع نرخ ارز" @bind-Value="_rates.Source" MaxLength="300"
+                                   Placeholder="مثلاً er-api"
+                                   Hint="«er-api» نرخ رسمی ارز را می‌خواند. منبع دلخواه = آدرس کامل با جای‌نهاد {0} برای ارز پایه، مثلاً https://…/latest/{0}" />
+                    </div>
+                    <SwitchField Label="به‌روزرسانی خودکار نرخ" @bind-Value="_rates.AutoRefresh"
+                                 Hint="روشن که باشد نرخ‌ها از همان منبع تازه می‌شوند. تا روشن نکنید، هیچ جمع و گزارشی خودش عوض نمی‌شود." />
+                </div>
+                <div class="orbit-fx__actions">
+                    <Btn Variant="outline" Icon="refresh" Busy="@_fetching" OnClick="FetchRatesAsync">دریافت نرخ</Btn>
+                    <Btn Variant="primary" Icon="check" Busy="@_savingRates" OnClick="SaveRatesAsync">ذخیرهٔ تنظیم نرخ</Btn>
+                </div>
+
+                @if (_fx is { } fx)
+                {
+                    <div class="orbit-fx__result">
+                        <div class="@(fx.Ok ? "alert alert--success" : "alert alert--danger")" role="status">
+                            @if (!fx.Ok)
+                            {
+                                <div>@(fx.Error ?? "نرخ‌ها گرفته نشد و چیزی تغییر نکرد.")</div>
+                            }
+                            else
+                            {
+                                <div>
+                                    نرخ از @fx.Source گرفته شد —
+                                    @if (fx.Changes.Count == 0)
+                                    {
+                                        <span>هیچ نرخی جابه‌جا نشد.</span>
+                                    }
+                                    else
+                                    {
+                                        <span>@OrbitFormat.Digits(fx.Changes.Count) ارز به‌روز شد.</span>
+                                    }
+                                </div>
+                                @if (fx.Changes.Count > 0)
+                                {
+                                    <ul class="orbit-fx__changes">
+                                        @foreach (var ch in fx.Changes)
+                                        {
+                                            <li>
+                                                <b>@ch.Code</b>
+                                                <span class="muted">از</span> <span class="orbit-num">@RateText(ch.From)</span>
+                                                <span class="muted">به</span> <span class="orbit-num">@RateText(ch.To)</span>
+                                                <span class="tiny @DeltaTone(ch.DeltaPercent)">@DeltaText(ch.DeltaPercent)</span>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                @if (fx.Unpriced.Count > 0)
+                                {
+                                    <div class="tiny muted">این ارزها در منبع پیدا نشدند: @string.Join("، ", fx.Unpriced)</div>
+                                }
+                            }
+                        </div>
+                        @if (fx.Ok && fx.Warning is { Length: > 0 } warn)
+                        {
+                            <div class="alert alert--warning">@warn</div>
+                        }
+                    </div>
+                }
+            </div>
+            <DataGrid TItem="CurrencyDto" Items="_currencies" Columns="_currencyColumns" PageSize="50"
+                      TotalCount="@_currencies.Count">
+                <EmptyActions>
+                    <Btn Variant="primary" Icon="plus" OnClick="OpenNewCurrency">افزودن ارز</Btn>
+                </EmptyActions>
+            </DataGrid>
+        </ChildContent>
+    </Card>
+}
+else if (_tab == "stages")
+{
+    <Card Title="مراحل خط فروش" Subtitle="ترتیب مراحل همان ترتیب ستون‌های کانبان است">
+        <Actions>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNewStage">مرحلهٔ جدید</Btn>
+        </Actions>
+        <ChildContent>
+            @if (_stages.Count == 0)
+            {
+                <StatePanel Icon="pipeline" Title="مرحله‌ای ثبت نشده"
+                            Body="حداقل یک مرحلهٔ باز برای حرکت فرصت‌ها لازم است.">
+                    <Actions>
+                        <Btn Variant="primary" Icon="plus" OnClick="OpenNewStage">مرحلهٔ جدید</Btn>
+                    </Actions>
+                </StatePanel>
+            }
+            else
+            {
+                <div class="record-list">
+                    @for (var i = 0; i < _stages.Count; i++)
+                    {
+                        var stage = _stages[i];
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title">
+                                    <span class="stage-dot" style="@($"background:{stage.Color ?? "var(--brand)"}")"
+                                          aria-hidden="true"></span>
+                                    @stage.Name
+                                </span>
+                                <div class="row">
+                                    <Btn Variant="ghost" Size="sm" Title="انتقال به بالا" Disabled="@(i == 0 || _reordering)"
+                                         OnClick="@(() => MoveStageAsync(i, -1))">↑</Btn>
+                                    <Btn Variant="ghost" Size="sm" Title="انتقال به پایین"
+                                         Disabled="@(i == _stages.Count - 1 || _reordering)"
+                                         OnClick="@(() => MoveStageAsync(i, 1))">↓</Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="edit" Title="ویرایش"
+                                         OnClick="@(() => OpenStage(stage))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف"
+                                         OnClick="@(() => DeleteStageAsync(stage))"></Btn>
+                                </div>
+                            </div>
+                            <div class="record-card-meta">
+                                <Badge Tone="Tone.Info" Label="@($"احتمال {OrbitFormat.Percent(stage.Probability)}")" />
+                                <Badge Tone="Tone.Neutral" Label="@($"{OrbitFormat.Number(stage.DealCount)} فرصت باز")" />
+                                <span class="orbit-num">@OrbitFormat.Money(stage.ValueInDefault, _money?.DefaultCurrencyCode, compact: true)</span>
+                                @if (stage.IsWon)
+                                {
+                                    <Badge Tone="Tone.Success" Label="برنده" />
+                                }
+                                @if (stage.IsLost)
+                                {
+                                    <Badge Tone="Tone.Danger" Label="باخته" />
+                                }
+                                @if (!stage.IsActive)
+                                {
+                                    <Badge Tone="Tone.Warning" Label="غیرفعال" />
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <p class="tiny muted" style="margin:0">
+                مرحله‌ای که فرصت باز یا تاریخچهٔ فرصت بسته داشته باشد حذف نمی‌شود؛ پیام خطای سامانه نمایش داده می‌شود.
+            </p>
+        </Footer>
+    </Card>
+}
+else if (_tab == "sources")
+{
+    <Card Title="منابع سرنخ" Subtitle="کانال‌هایی که سرنخ‌ها از آن‌ها می‌آیند">
+        <Actions>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNewSource">منبع جدید</Btn>
+        </Actions>
+        <ChildContent>
+            @if (_sources.Count == 0)
+            {
+                <StatePanel Icon="leads" Title="منبعی ثبت نشده"
+                            Body="منابع در گزارش «سرنخ بر پایهٔ منبع» استفاده می‌شوند.">
+                    <Actions>
+                        <Btn Variant="primary" Icon="plus" OnClick="OpenNewSource">منبع جدید</Btn>
+                    </Actions>
+                </StatePanel>
+            }
+            else
+            {
+                <div class="record-list">
+                    @foreach (var source in _sources)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title">
+                                    <span class="stage-dot" style="@($"background:{source.Color ?? "var(--brand)"}")"
+                                          aria-hidden="true"></span>
+                                    @source.Name
+                                </span>
+                                <div class="row">
+                                    <Btn Variant="ghost" Size="sm" Icon="edit" Title="ویرایش"
+                                         OnClick="@(() => OpenSource(source))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف"
+                                         OnClick="@(() => DeleteSourceAsync(source))"></Btn>
+                                </div>
+                            </div>
+                            <div class="record-card-meta">
+                                <Badge Tone="Tone.Neutral"
+                                       Label="@($"{OrbitFormat.Number(source.LeadCount)} سرنخ")" />
+                                @if (!source.IsActive)
+                                {
+                                    <Badge Tone="Tone.Warning" Label="غیرفعال" />
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <p class="tiny muted" style="margin:0">
+                منبعی که روی سرنخ‌ها تنظیم شده باشد حذف نمی‌شود؛ می‌توانید آن را غیرفعال کنید.
+            </p>
+        </Footer>
+    </Card>
+}
+else if (_tab == "keys")
+{
+    <Card Title="کلیدهای API" Subtitle="برای اینکه ابزارهای بیرونی بدون نام‌کاربری و رمز با API کار کنند">
+        <Actions>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNewKey">کلید جدید</Btn>
+        </Actions>
+        <ChildContent>
+            <div class="alert alert--info">
+                هر کلید به‌جای کسی که آن را ساخته وارد می‌شود: اجازه‌ها و دامنهٔ داده‌هایش دقیقاً همان چیزی است که آن
+                کاربر در برنامه دارد، نه بیشتر. سرور فقط اثرِ کلید را نگه می‌دارد، پس مقدار کامل را یک بار بیشتر نمی‌توان دید.
+                <span class="tiny muted">
+                    کلید را در هدر <span class="orbit-key-inline" dir="ltr">X-Orbit-Key</span> بفرستید. درخواست‌های
+                    بیش از حد با پاسخ <span class="orbit-num">@OrbitFormat.Digits("429")</span> و هدر
+                    <span dir="ltr">Retry-After</span> برگردانده می‌شود.
+                </span>
+            </div>
+            @if (_keys.Count == 0)
+            {
+                <StatePanel Icon="settings" Title="کلیدی ساخته نشده"
+                            Body="برای اتصال همگام‌سازها، وب‌سایت یا ابزارهای هوش مصنوعی به API، یک کلید بسازید.">
+                    <Actions>
+                        <Btn Variant="primary" Icon="plus" OnClick="OpenNewKey">کلید جدید</Btn>
+                    </Actions>
+                </StatePanel>
+            }
+            else
+            {
+                <div class="record-list">
+                    @foreach (var row in _keys)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title">
+                                    @row.Name
+                                    <span class="orbit-key-inline" dir="ltr">@row.Prefix…</span>
+                                </span>
+                                <div class="row">
+                                    @if (row.RevokedAtUtc is null)
+                                    {
+                                        <Btn Variant="ghost" Size="sm" Icon="trash" Title="لغو کلید"
+                                             OnClick="@(() => RevokeKeyAsync(row))"></Btn>
+                                    }
+                                </div>
+                            </div>
+                            <div class="record-card-meta">
+                                <span class="tiny muted">صاحب کلید: @row.OwnerName</span>
+                                <span class="tiny muted">ساخته‌شده: <DateText Utc="@row.CreatedAtUtc" /></span>
+                                <span class="tiny muted">آخرین استفاده: @LastUsedText(row)</span>
+                                @if (row.RevokedAtUtc is not null)
+                                {
+                                    <Badge Tone="Tone.Danger" Label="لغو شده" />
+                                }
+                                else if (!row.IsActive)
+                                {
+                                    <Badge Tone="Tone.Warning" Label="منقضی شده" />
+                                }
+                                else if (row.ExpiresAtUtc is null)
+                                {
+                                    <Badge Tone="Tone.Success" Label="فعال — بدون انقضا" />
+                                }
+                                else
+                                {
+                                    <Badge Tone="Tone.Info"
+                                           Label="@($"انقضا: {OrbitFormat.JalaliDate(row.ExpiresAtUtc.Value, Session.TimeZoneId)}")" />
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <p class="tiny muted" style="margin:0">
+                لغو کردن بی‌درنگ اثر دارد و کلیدِ لغوشده دیگر پذیرفته نمی‌شود. اگر به کلیدی شک دارید، آن را لغو و یکی جدید بسازید.
+            </p>
+        </Footer>
+    </Card>
+}
+else if (_tab == "webhooks")
+{
+    <Card Title="وب‌هوک‌ها" Subtitle="وقتی چیزی در CRM عوض می‌شود، خود Orbit به آدرس شما خبر می‌دهد">
+        <Actions>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNewHook">آدرس جدید</Btn>
+        </Actions>
+        <ChildContent>
+            <div class="alert alert--info">
+                هر رویداد با <span dir="ltr">POST</span> و بدنهٔ JSON فرستاده می‌شود و همین بدنه با کلیدِ همان آدرس
+                امضا می‌گیرد؛ گیرنده باید هدر
+                <span class="orbit-key-inline" dir="ltr">X-Orbit-Signature</span> را با
+                <span dir="ltr">HMAC-SHA256</span> بررسی کند، نه با مقایسهٔ سادهٔ متن.
+                <span class="tiny muted">
+                    اگر گیرنده پاسخ ندهد، تلاش‌های بعدی ۱، ۵، ۳۰ دقیقه و ۲ ساعت بعد انجام می‌شود و پس از
+                    <span class="orbit-num">@OrbitFormat.Digits("5")</span> تلاش، ردیف «مرده» می‌ماند تا در گزارش ببینید چه چیزی نرسیده است.
+                </span>
+            </div>
+            @if (_hooks.Count == 0)
+            {
+                <StatePanel Icon="bell" Title="آدرسی ثبت نشده"
+                            Body="برای اینکه همگام‌ساز، سایت یا ابزار هوش مصنوعی از تغییرات CRM باخبر شود، یک آدرس https بسازید.">
+                    <Actions>
+                        <Btn Variant="primary" Icon="plus" OnClick="OpenNewHook">آدرس جدید</Btn>
+                    </Actions>
+                </StatePanel>
+            }
+            else
+            {
+                <div class="record-list">
+                    @foreach (var hook in _hooks)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title">
+                                    <span class="orbit-hook-url" dir="ltr">@hook.Url</span>
+                                    <span class="orbit-key-inline" dir="ltr">@hook.SecretHint</span>
+                                </span>
+                                <div class="row">
+                                    <Btn Variant="ghost" Size="sm" Icon="play" Title="تست ارسال"
+                                         Busy="@(_testingHook == hook.Id)"
+                                         OnClick="@(() => TestHookAsync(hook))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="link" Title="گزارش ارسال"
+                                         OnClick="@(() => OpenLogAsync(hook))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="edit" Title="ویرایش"
+                                         OnClick="@(() => OpenHook(hook))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="refresh" Title="تغییر کلید امضا"
+                                         OnClick="@(() => RotateHookAsync(hook))"></Btn>
+                                    <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف"
+                                         OnClick="@(() => DeleteHookAsync(hook))"></Btn>
+                                </div>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(hook.Description))
+                            {
+                                <p class="tiny muted" style="margin:0">@hook.Description</p>
+                            }
+                            <div class="chip-row">
+                                @foreach (var name in hook.Events)
+                                {
+                                    <Badge Tone="Tone.Info" Label="@EventCaption(name)" />
+                                }
+                            </div>
+                            <div class="record-card-meta">
+                                <span class="tiny muted">ساخته‌شده: <DateText Utc="@hook.CreatedAtUtc" /></span>
+                                <span class="tiny muted">آخرین تلاش: @LastHookAttempt(hook)</span>
+                                @if (hook.PendingCount > 0)
+                                {
+                                    <Badge Tone="Tone.Neutral"
+                                           Label="@($"{OrbitFormat.Number(hook.PendingCount)} در صف")" />
+                                }
+                                @if (hook.FailedCount > 0)
+                                {
+                                    <Badge Tone="Tone.Warning"
+                                           Label="@($"{OrbitFormat.Number(hook.FailedCount)} در انتظار تلاش دوباره")" />
+                                }
+                                @if (hook.DeadCount > 0)
+                                {
+                                    <Badge Tone="Tone.Danger"
+                                           Label="@($"{OrbitFormat.Number(hook.DeadCount)} نرسیده")" />
+                                }
+                                @if (!hook.IsActive)
+                                {
+                                    <Badge Tone="Tone.Warning" Label="غیرفعال" />
+                                }
+                            </div>
+                            @if (_testNote is { } note && _testFor == hook.Id)
+                            {
+                                <div class="@(note.Ok ? "alert alert--success" : "alert alert--danger")" role="status">
+                                    @note.Text
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <p class="tiny muted" style="margin:0">
+                فقط آدرس <span dir="ltr">https</span> پذیرفته می‌شود و نشانیِ خودِ این ماشین به‌صورت پیش‌فرض مسدود است.
+                رویدادها در همان تراکنشِ تغییر ثبت می‌شوند، پس اگر نوشتن ناموفق باشد، خبری هم ارسال نمی‌شود.
+            </p>
+        </Footer>
+    </Card>
+
+    @if (_logFor is { } logged)
+    {
+        <Card Title="گزارش ارسال" Subtitle="@logged.Url">
+            <Actions>
+                <Btn Variant="ghost" Icon="refresh" Busy="@_logLoading"
+                     OnClick="@(() => OpenLogAsync(logged))">تازه‌سازی</Btn>
+                <Btn Variant="ghost" Icon="close" OnClick="CloseLog">بستن</Btn>
+            </Actions>
+            <ChildContent>
+                @if (_hookLog.Count == 0)
+                {
+                    <StatePanel Icon="link" Title="فعلاً ارسالی ثبت نشده"
+                                Body="با دکمهٔ «تست ارسال» می‌توانید همین حالا یک رویداد آزمایشی بفرستید." />
+                }
+                else
+                {
+                    <div class="record-list">
+                        @foreach (var row in _hookLog)
+                        {
+                            <div class="record-card">
+                                <div class="record-card-head">
+                                    <span class="record-card-title">
+                                        <span class="orbit-key-inline" dir="ltr">@row.Event</span>
+                                        <span class="tiny muted">· <DateText Utc="@row.CreatedAtUtc" ShowTime="true" /></span>
+                                    </span>
+                                    <div class="row">
+                                        <Btn Variant="ghost" Size="sm" Icon="play" Title="ارسال دوباره"
+                                             Busy="@(_resending == row.Id)"
+                                             OnClick="@(() => ResendDeliveryAsync(row))"></Btn>
+                                    </div>
+                                </div>
+                                <div class="record-card-meta">
+                                    <Badge Tone="@HookStatusTone(row.Status)" Label="@HookStatusLabel(row.Status)" />
+                                    <span class="tiny muted">
+                                        تلاش: <span class="orbit-num">@OrbitFormat.Digits(row.Attempts.ToString())</span>
+                                    </span>
+                                    @if (row.ResponseCode is { } code)
+                                    {
+                                        <span class="tiny muted">پاسخ: <span class="orbit-num">@OrbitFormat.Digits(code.ToString())</span></span>
+                                    }
+                                    @if (row.SentAtUtc is { } sent)
+                                    {
+                                        <span class="tiny muted">رسید: <DateText Utc="@sent" ShowTime="true" /></span>
+                                    }
+                                    @if (!row.IsFinal)
+                                    {
+                                        <span class="tiny muted">تلاش بعدی: <DateText Utc="@row.NextAttemptAtUtc" ShowTime="true" /></span>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(row.LastError))
+                                {
+                                    <p class="tiny" style="margin:0">@row.LastError</p>
+                                }
+                                <details class="orbit-hook-body">
+                                    <summary class="tiny muted">بدنهٔ ارسال‌شده</summary>
+                                    <pre dir="ltr" class="orbit-hook-json">@FormatHookBody(row.Payload)</pre>
+                                </details>
+                            </div>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </Card>
+    }
+}
+else
+{
+    <Card Title="دسترسی‌ها" Subtitle="نگاشت پیش‌فرض نقش‌ها به اجازه‌های سامانه — فقط خواندنی">
+        <ChildContent>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>اجازه</th>
+                            @foreach (var role in Roles)
+                            {
+                                <th class="text-center">@OrbitLabels.UserRoleLabel(role)</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var module in Modules)
+                        {
+                            var codes = Permissions.All
+                                .Where(c => c.StartsWith(module.Prefix + ".", StringComparison.Ordinal))
+                                .ToList();
+                            if (codes.Count == 0)
+                            {
+                                continue;
+                            }
+
+                            <tr>
+                                <td colspan="@(Roles.Length + 1)" class="strong">
+                                    @module.Title
+                                </td>
+                            </tr>
+                            @foreach (var permCode in codes)
+                            {
+                                <tr>
+                                    <td>
+                                        @PermissionLabel(permCode)
+                                        <span class="tiny muted"> · @permCode</span>
+                                    </td>
+                                    @foreach (var role in Roles)
+                                    {
+                                        <td class="text-center">
+                                            @if (Permissions.IsAllowed(role, permCode))
+                                            {
+                                                <span class="strong" title="دارد">✓</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="muted" title="ندارد">—</span>
+                                            }
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </ChildContent>
+        <Footer>
+            <p class="tiny muted" style="margin:0">
+                این جدول همان منبع یکتای مجوزهای نقش‌ها در سامانه است. تخصیص دستی اجازه برای یک کاربر
+                در پروفایل همان کاربر لحاظ می‌شود و اینجا نمایش داده نمی‌شود.
+            </p>
+        </Footer>
+    </Card>
+}
+
+<Modal IsOpen="@_stageOpen" Title="@(_stage.Id is null ? "مرحلهٔ جدید" : "ویرایش مرحله")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseStage">
+    <ChildContent>
+        @if (_stageError is not null)
+        {
+            <div class="alert alert--danger" role="alert">@_stageError</div>
+        }
+        <div class="grid-2">
+            <TextField Label="نام مرحله" @bind-Value="@_stage.Name" Required="true" MaxLength="80" />
+            <TextField Label="رنگ" @bind-Value="@_stage.Color" Placeholder="مثلاً FF6B6B" MaxLength="16"
+                       Hint="اختیاری — رنگ ستون در کانبان؛ با # شروع شود" />
+            <NumberField Label="احتمال برد (٪)" @bind-Value="@_stage.Probability" />
+        </div>
+        <div class="chip-row" style="margin-top:var(--sp-4)">
+            <CheckboxField Label="مرحلهٔ برنده" Value="@_stage.IsWon"
+                           ValueChanged="@(v => _stage.IsWon = v)" />
+            <CheckboxField Label="مرحلهٔ باخته" Value="@_stage.IsLost"
+                           ValueChanged="@(v => _stage.IsLost = v)" />
+            <CheckboxField Label="فعال" Value="@_stage.IsActive"
+                           ValueChanged="@(v => _stage.IsActive = v)" />
+        </div>
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseStage" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveStageAsync">ذخیره</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_sourceOpen" Title="@(_source.Id is null ? "منبع جدید" : "ویرایش منبع")"
+       Dismissable="@(!_saving)" OnClose="CloseSource">
+    <ChildContent>
+        @if (_sourceError is not null)
+        {
+            <div class="alert alert--danger" role="alert">@_sourceError</div>
+        }
+        <TextField Label="نام منبع" @bind-Value="@_source.Name" Required="true" MaxLength="80" />
+        <TextField Label="رنگ" @bind-Value="@_source.Color" Placeholder="مثلاً 2E90FA" MaxLength="16"
+                   Hint="اختیاری — رنگ این منبع؛ با # شروع شود" />
+        <SwitchField Label="فعال" Hint="منبع غیرفعال در فرم‌های سرنخ نمایش داده نمی‌شود."
+                     Value="@_source.IsActive" ValueChanged="@(v => _source.IsActive = v)" />
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseSource" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveSourceAsync">ذخیره</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_currencyOpen" Title="@(_currency.IsNew ? "ارز جدید" : "ویرایش ارز")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseCurrency">
+    <ChildContent>
+        @if (_currencyError is not null)
+        {
+            <div class="alert alert--danger" role="alert">@_currencyError</div>
+        }
+        <div class="grid-2">
+            <TextField Label="کد (۳ حرف)" @bind-Value="@_currency.Code" Required="true" MaxLength="3"
+                       Disabled="@(!_currency.IsNew)" Hint="مثلاً USD" />
+            <TextField Label="نام" @bind-Value="@_currency.Name" Required="true" MaxLength="60" />
+            <TextField Label="نماد" @bind-Value="@_currency.Symbol" MaxLength="8" />
+            <NumberField Label="نرخ تبدیل به ارز پیش‌فرض" @bind-Value="@_currency.ToDefaultRate" Required="true" />
+            <NumberField Label="رقم‌های اعشار" @bind-Value="@_currency.MinorUnits" />
+            <NumberField Label="ترتیب نمایش" @bind-Value="@_currency.SortOrder" />
+        </div>
+        <div class="chip-row" style="margin-top:var(--sp-4)">
+            <CheckboxField Label="ارز پیش‌فرض فضای کاری" Value="@_currency.IsDefault"
+                           ValueChanged="@(v => _currency.IsDefault = v)" />
+            <CheckboxField Label="فعال" Value="@_currency.IsActive"
+                           ValueChanged="@(v => _currency.IsActive = v)" />
+        </div>
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseCurrency" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveCurrencyAsync">ذخیره</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_keyOpen" Title="@(_revealed is null ? "کلید API جدید" : "کلید ساخته شد")"
+       Dismissable="@(!_keySaving)" OnClose="CloseKey">
+    <ChildContent>
+        @if (_revealed is { } revealed)
+        {
+            <div class="alert alert--warning" role="alert">
+                این تنها بار است که مقدار کامل را می‌بینید. همین حالا کپی‌اش کنید و در جای امنی نگه دارید؛
+                اگر گم شود، راهی برای دیدنش نیست و باید کلید جدیدی بسازید.
+            </div>
+            <div class="field-label">مقدار کلید</div>
+            <div class="orbit-key" dir="ltr" role="textbox" aria-label="مقدار کلید API">@revealed.RawKey</div>
+            <div class="row" style="margin-top:var(--sp-3)">
+                <Btn Variant="primary" Icon="copy" OnClick="CopyNewKeyAsync">کپی</Btn>
+                <span class="tiny muted">به‌حساب «@revealed.Key.OwnerName» وارد می‌شود.</span>
+            </div>
+            <div class="tiny muted" style="margin-top:var(--sp-3);direction:ltr;text-align:start">
+                curl -H "X-Orbit-Key: orbit_…" https://your-orbit-server/api/leads
+            </div>
+        }
+        else
+        {
+            @if (_keyError is not null)
+            {
+                <div class="alert alert--danger" role="alert">@_keyError</div>
+            }
+            <TextField Label="نام کلید" @bind-Value="@_keyName" Required="true" MaxLength="120"
+                       Placeholder="مثلاً همگام‌سازی سایت"
+                       Hint="فقط برای یادآوری اینکه این کلید را چه چیزی استفاده می‌کند" />
+            <NumberField Label="مدت اعتبار" @bind-Value="@_keyDays" Suffix="روز"
+                         Hint="عدد ۰ یعنی کلید تا لغوشدن معتبر می‌ماند" />
+            <p class="tiny muted" style="margin:0">
+                کلید اجازه‌ها و دامنهٔ داده‌های «@Session.DisplayName» را می‌گیرد و نمی‌تواند چیزی فراتر از آن‌ها ببیند.
+            </p>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            @if (_revealed is null)
+            {
+                <Btn Variant="ghost" OnClick="CloseKey" Disabled="@_keySaving">انصراف</Btn>
+                <Btn Variant="primary" Icon="check" Busy="@_keySaving" OnClick="CreateKeyAsync">ساخت کلید</Btn>
+            }
+            else
+            {
+                <span></span>
+                <Btn Variant="primary" Icon="check" OnClick="CloseKey">فهمیدم، ذخیره‌اش کردم</Btn>
+            }
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_hookOpen" Title="@(_hook.Id is null ? "آدرس وب‌هوک جدید" : "ویرایش آدرس وب‌هوک")" Wide="true"
+       Dismissable="@(!_hookSaving)" OnClose="CloseHook">
+    <ChildContent>
+        @if (_hookError is not null)
+        {
+            <div class="alert alert--danger" role="alert">@_hookError</div>
+        }
+        <div dir="ltr">
+            <TextField Label="آدرس دریافت رویدادها" HtmlType="url" @bind-Value="@_hook.Url" Required="true"
+                       MaxLength="500" Placeholder="https://hooks.example.com/orbit"
+                       Hint="فقط https — نشانیِ خود این ماشین و آدرس‌های داخلی به‌صورت پیش‌فرض مسدودند" />
+        </div>
+        <TextField Label="توضیح" @bind-Value="@_hook.Description" MaxLength="300"
+                   Placeholder="مثلاً همگام‌سازی با سایت" Hint="اختیاری — فقط برای اینکه یاد باشید این آدرس چه کاری می‌کند" />
+        <div class="field-label" style="margin-top:var(--sp-4)">رویدادهایی که ارسال می‌شود</div>
+        <div class="orbit-hook-events">
+            @foreach (var option in _eventCatalog)
+            {
+                <CheckboxField Label="@option.Caption" Hint="@option.Hint"
+                               Value="@_hook.Events.Contains(option.Name, StringComparer.Ordinal)"
+                               ValueChanged="@(v => ToggleHookEvent(option.Name, v))" />
+            }
+        </div>
+        <SwitchField Label="فعال" Hint="غیرفعال کردن تاریخچهٔ ارسال‌ها را پاک نمی‌کند، فقط ارسال‌های جدید متوقف می‌شود."
+                     Value="@_hook.IsActive" ValueChanged="@(v => _hook.IsActive = v)" />
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseHook" Disabled="@_hookSaving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_hookSaving" OnClick="SaveHookAsync">ذخیره</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_secretOpen" Title="@(_revealedHook is null ? "کلید امضا" : "کلید امضا ساخته شد")"
+       OnClose="CloseSecret">
+    <ChildContent>
+        @if (_revealedHook is { } revealed)
+        {
+            <div class="alert alert--warning" role="alert">
+                این تنها بار است که کلید را کامل می‌بینید. همین حالا کپی‌اش کنید و در تنظیمات گیرنده بگذارید؛
+                اگر گم شود، راهی برای دیدنش نیست و باید کلید جدیدی بسازید.
+            </div>
+            <div class="field-label">کلید امضا (HMAC-SHA256)</div>
+            <div class="orbit-key" dir="ltr" role="textbox" aria-label="کلید امضا وب‌هوک">@revealed.Secret</div>
+            <div class="row" style="margin-top:var(--sp-3)">
+                <Btn Variant="primary" Icon="copy" OnClick="CopyNewSecretAsync">کپی</Btn>
+                <span class="tiny muted" dir="ltr">@revealed.Endpoint.Url</span>
+            </div>
+            <p class="tiny muted" style="margin:var(--sp-3) 0 0">
+                گیرنده باید بدنهٔ خام درخواست را با این کلید امضا و مقایسه کند؛ هدر امضا
+                <span dir="ltr">X-Orbit-Signature: sha256=…</span> است.
+            </p>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <span></span>
+            <Btn Variant="primary" Icon="check" OnClick="CloseSecret">فهمیدم، ذخیره‌اش کردم</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    private static readonly Tabs.TabItem[] _tabs =
+    [
+        new("workspace", "فضای کاری"),
+        new("money", "ارز و پول"),
+        new("stages", "مراحل خط فروش"),
+        new("sources", "منابع سرنخ"),
+        new("keys", "کلیدهای API"),
+        new("webhooks", "وب‌هوک‌ها"),
+        new("access", "دسترسی‌ها")
+    ];
+
+    private static readonly int[] WeekDays = [0, 1, 2, 3, 4, 5, 6];
+
+    private static readonly (string Prefix, string Title)[] Modules =
+    [
+        ("leads", "سرنخ‌ها"),
+        ("accounts", "مشتریان"),
+        ("contacts", "مخاطبان"),
+        ("relationships", "ارتباط‌ها"),
+        ("deals", "فرصت‌های فروش"),
+        ("pipeline", "خط فروش"),
+        ("calls", "تماس‌ها"),
+        ("tasks", "کارها"),
+        ("activities", "فعالیت‌ها"),
+        ("reports", "گزارش‌ها"),
+        ("settings", "تنظیمات"),
+        ("team", "تیم"),
+        ("audit", "رد سیستم")
+    ];
+
+    private static readonly string[] ActionLabels =
+    [
+        "نمایش", "ایجاد", "ویرایش", "حذف", "واگذاری", "تبدیل", "واردات", "بستن", "مدیریت"
+    ];
+
+    private static readonly string[] ActionCodes =
+    [
+        "view", "create", "edit", "delete", "assign", "convert", "import", "close", "manage"
+    ];
+
+    private static readonly UserRole[] Roles = Enum.GetValues<UserRole>();
+
+    private string _tab = "workspace";
+    private bool _allowed;
+    private bool _saving;
+    private bool _reordering;
+    private string? _error;
+
+    private WorkspaceSettingsDto? _workspace;
+    private MoneyContextDto? _money;
+    private List<PipelineStageDto> _stages = [];
+    private List<LeadSourceDto> _sources = [];
+    private List<CurrencyDto> _currencies = [];
+
+    private sealed class WorkspaceForm
+    {
+        public string WorkspaceName { get; set; } = "";
+        public string TimeZoneId { get; set; } = "";
+        public string DefaultCurrencyCode { get; set; } = "";
+        public int WeekStartsOn { get; set; }
+        public bool FollowUpRemindersEnabled { get; set; } = true;
+        public decimal ReminderMinutesBeforeCall { get; set; }
+        public decimal MonthlyRevenueTarget { get; set; }
+    }
+
+    private WorkspaceForm _ws = new();
+
+    private sealed class StageDraft
+    {
+        public Guid? Id { get; set; }
+        public string Name { get; set; } = "";
+        public string? Color { get; set; }
+        public decimal Probability { get; set; }
+        public bool IsWon { get; set; }
+        public bool IsLost { get; set; }
+        public bool IsActive { get; set; } = true;
+        public int SortOrder { get; set; }
+    }
+
+    private bool _stageOpen;
+    private string? _stageError;
+    private StageDraft _stage = new();
+
+    private sealed class SourceDraft
+    {
+        public Guid? Id { get; set; }
+        public string Name { get; set; } = "";
+        public string? Color { get; set; }
+        public bool IsActive { get; set; } = true;
+        public int SortOrder { get; set; }
+    }
+
+    private bool _sourceOpen;
+    private string? _sourceError;
+    private SourceDraft _source = new();
+
+    private sealed class CurrencyDraft
+    {
+        public bool IsNew { get; set; } = true;
+        public string Code { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Symbol { get; set; } = "";
+        public decimal ToDefaultRate { get; set; } = 1m;
+        public decimal MinorUnits { get; set; }
+        public bool IsDefault { get; set; }
+        public bool IsActive { get; set; } = true;
+        public decimal SortOrder { get; set; }
+    }
+
+    private bool _currencyOpen;
+    private string? _currencyError;
+    private CurrencyDraft _currency = new();
+
+    private List<ApiKeyDto> _keys = [];
+    private bool _keyOpen;
+    private bool _keySaving;
+    private string? _keyError;
+    private string _keyName = "";
+    private decimal _keyDays;
+    private CreatedApiKeyDto? _revealed;
+
+    private List<WebhookEndpointDto> _hooks = [];
+    private List<WebhookEventOptionDto> _eventCatalog = [];
+    private bool _hookOpen;
+    private bool _hookSaving;
+    private string? _hookError;
+    private bool _secretOpen;
+    private CreatedWebhookEndpointDto? _revealedHook;
+    private Guid? _testingHook;
+    private (string Text, bool Ok)? _testNote;
+    private Guid? _testFor;
+    private WebhookEndpointDto? _logFor;
+    private List<WebhookDeliveryDto> _hookLog = [];
+    private bool _logLoading;
+    private Guid? _resending;
+
+    private sealed class HookDraft
+    {
+        public Guid? Id { get; set; }
+        public string Url { get; set; } = "";
+        public string? Description { get; set; }
+        public bool IsActive { get; set; } = true;
+        public List<string> Events { get; set; } = [];
+    }
+
+    private HookDraft _hook = new();
+
+    private IReadOnlyList<GridColumn<CurrencyDto>> _currencyColumns = [];
+
+    private sealed class RatesForm
+    {
+        public string Source { get; set; } = "er-api";
+        public bool AutoRefresh { get; set; }
+    }
+
+    private RatesForm _rates = new();
+    private FxRefreshResultDto? _fx;
+    private bool _fetching;
+    private bool _savingRates;
+
+    private void FillRatesForm()
+    {
+        var m = _money;
+        _rates = new RatesForm
+        {
+            Source = m?.RatesSourceConfigured is { Length: > 0 } s ? s : "er-api",
+            AutoRefresh = m?.RatesAutoRefresh ?? false
+        };
+    }
+
+    /// <summary>
+    /// Reads the configured feed and applies it now. The panel stays open with the per-currency deltas because
+    /// every total in the workspace is about to move with them; a dead feed is a normal answer, not an error.
+    /// </summary>
+    private async Task FetchRatesAsync()
+    {
+        if (_fetching) return;
+
+        _fetching = true;
+        try
+        {
+            _fx = await SettingsApi.RefreshRatesAsync();
+            _money = await SettingsApi.GetMoneyContextAsync();
+            _currencies = _money.Currencies.ToList();
+            BuildCurrencyColumns();
+            FillRatesForm();
+            if (_fx.Ok)
+            {
+                if (_fx.Changes.Count > 0) Toasts.Success($"نرخ {_fx.Changes.Count} ارز به‌روز شد.");
+                else Toasts.Info("نرخ‌ها تازه بود و چیزی تغییر نکرد.");
+            }
+            else
+            {
+                Toasts.Warning(_fx.Error ?? "نرخ ارز گرفته نشد.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _fx = null;
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _fetching = false;
+        }
+    }
+
+    private async Task SaveRatesAsync()
+    {
+        if (_savingRates) return;
+
+        _savingRates = true;
+        try
+        {
+            _money = await SettingsApi.UpdateRatesAsync(
+                new UpdateRatesRequest { Source = _rates.Source, AutoRefresh = _rates.AutoRefresh });
+            _currencies = _money.Currencies.ToList();
+            BuildCurrencyColumns();
+            FillRatesForm();
+            _fx = null;
+            Toasts.Success("تنظیم نرخ ارز ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _savingRates = false;
+        }
+    }
+
+    private static string DeltaText(decimal percent) =>
+        (percent > 0m ? "+" : string.Empty) + OrbitFormat.Number(percent, 1) + "٪";
+
+    private static string DeltaTone(decimal percent) => percent switch
+    {
+        > 0m => "orbit-fx__up",
+        < 0m => "orbit-fx__down",
+        _ => "muted"
+    };
+
+    private List<CurrencyDto> _activeCurrencies => _currencies.Where(c => c.IsActive).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Session.LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+
+        _allowed = Session.Can(Permissions.SettingsManage);
+        if (_allowed)
+        {
+            await LoadAllAsync();
+        }
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _error = null;
+        try
+        {
+            _workspace = await SettingsApi.GetWorkspaceAsync();
+            _money = await SettingsApi.GetMoneyContextAsync();
+            _currencies = _money.Currencies.ToList();
+            _stages = (await SettingsApi.ListStagesAsync()).ToList();
+            _sources = (await SettingsApi.ListSourcesAsync()).ToList();
+            FillWorkspaceForm();
+            FillRatesForm();
+            BuildCurrencyColumns();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        StateHasChanged();
+    }
+
+    private void FillWorkspaceForm()
+    {
+        var w = _workspace!;
+        _ws = new WorkspaceForm
+        {
+            WorkspaceName = w.WorkspaceName,
+            TimeZoneId = w.TimeZoneId,
+            DefaultCurrencyCode = w.DefaultCurrencyCode,
+            WeekStartsOn = w.WeekStartsOn,
+            FollowUpRemindersEnabled = w.FollowUpRemindersEnabled,
+            ReminderMinutesBeforeCall = w.ReminderMinutesBeforeCall,
+            MonthlyRevenueTarget = w.MonthlyRevenueTarget
+        };
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        if (key is "stages" or "sources" or "money" or "keys" or "webhooks")
+        {
+            await RefreshTabDataAsync(key);
+        }
+    }
+
+    private async Task RefreshTabDataAsync(string key)
+    {
+        try
+        {
+            if (key == "stages")
+            {
+                _stages = (await SettingsApi.ListStagesAsync()).ToList();
+            }
+            else if (key == "sources")
+            {
+                _sources = (await SettingsApi.ListSourcesAsync()).ToList();
+            }
+            else if (key == "keys")
+            {
+                _keys = (await KeysApi.ListAsync()).ToList();
+            }
+            else if (key == "webhooks")
+            {
+                await RefreshHooksAsync();
+            }
+            else
+            {
+                _money = await SettingsApi.GetMoneyContextAsync();
+                _currencies = _money.Currencies.ToList();
+                FillRatesForm();
+                BuildCurrencyColumns();
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+
+        StateHasChanged();
+    }
+
+    private CurrencyDto? DefaultCurrency =>
+        _activeCurrencies.FirstOrDefault(c => c.Code == _ws.DefaultCurrencyCode);
+
+    private void SetDefaultCurrency(CurrencyDto? currency)
+    {
+        if (currency is not null)
+        {
+            _ws.DefaultCurrencyCode = currency.Code;
+        }
+    }
+
+    private static string CurrencyKey(CurrencyDto c) => c.Code;
+
+    private static string CurrencyText(CurrencyDto c) => $"{c.Name} ({c.Code})";
+
+    private string CurrencyFullName(string? code)
+    {
+        var currency = _currencies.FirstOrDefault(c => c.Code == code);
+        return currency is null ? code ?? "—" : $"«{currency.Name}» ({currency.Code})";
+    }
+
+    private static string WeekDayLabel(int day) => day switch
+    {
+        0 => "یکشنبه",
+        1 => "دوشنبه",
+        2 => "سه‌شنبه",
+        3 => "چهارشنبه",
+        4 => "پنجشنبه",
+        5 => "جمعه",
+        _ => "شنبه"
+    };
+
+    private string RateText(decimal rate) =>
+        rate == Math.Truncate(rate) ? OrbitFormat.Number(rate) : OrbitFormat.Number(rate, 4);
+
+    private static string PermissionLabel(string code)
+    {
+        var parts = code.Split('.');
+        var module = Modules.FirstOrDefault(m => m.Prefix == parts[0]).Title ?? parts[0];
+        var action = Array.IndexOf(ActionCodes, parts.Length > 1 ? parts[1] : "");
+        return action >= 0 ? $"{module}: {ActionLabels[action]}" : module;
+    }
+
+    private async Task SaveWorkspaceAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_ws.WorkspaceName) || string.IsNullOrWhiteSpace(_ws.TimeZoneId)
+            || string.IsNullOrWhiteSpace(_ws.DefaultCurrencyCode))
+        {
+            Toasts.Warning("نام، منطقهٔ زمانی و ارز پیش‌فرض را کامل کنید.");
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            _workspace = await SettingsApi.UpdateWorkspaceAsync(new UpdateWorkspaceSettingsRequest
+            {
+                WorkspaceName = _ws.WorkspaceName.Trim(),
+                TimeZoneId = _ws.TimeZoneId.Trim(),
+                DefaultCurrencyCode = _ws.DefaultCurrencyCode,
+                WeekStartsOn = _ws.WeekStartsOn,
+                FollowUpRemindersEnabled = _ws.FollowUpRemindersEnabled,
+                ReminderMinutesBeforeCall = (int)_ws.ReminderMinutesBeforeCall,
+                MonthlyRevenueTarget = _ws.MonthlyRevenueTarget
+            });
+            FillWorkspaceForm();
+            _money = await SettingsApi.GetMoneyContextAsync();
+            _currencies = _money.Currencies.ToList();
+            BuildCurrencyColumns();
+            Toasts.Success("تنظیمات فضای کاری ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void BuildCurrencyColumns()
+    {
+        _currencyColumns =
+        [
+            GridColumn<CurrencyDto>.Plain("کد", null, c => c.Code, primary: true),
+            GridColumn<CurrencyDto>.Plain("نام", null, c => c.Name),
+            GridColumn<CurrencyDto>.Plain("نماد", null, c => c.Symbol),
+            GridColumn<CurrencyDto>.Templated("نرخ به ارز پیش‌فرض", null,
+                c => @<div class="orbit-rate-cell">
+                    <span class="orbit-num">@RateText(c.ToDefaultRate)</span>
+                    @if (c.RateSource is { Length: > 0 } src)
+                    {
+                        <span class="tiny muted">@src · <DateText Utc="@c.RateFetchedAtUtc" Relative="true" /></span>
+                    }
+                </div>),
+            GridColumn<CurrencyDto>.Templated("وضعیت", null,
+                c => @<div class="chip-row">
+                    @if (c.IsDefault)
+                    {
+                        <Badge Tone="Tone.Success" Label="پیش‌فرض" />
+                    }
+                    @if (!c.IsActive)
+                    {
+                        <Badge Tone="Tone.Warning" Label="غیرفعال" />
+                    }
+                    @if (c.IsDefault && c.IsActive)
+                    {
+                        <Badge Tone="Tone.Info" Label="فعال" />
+                    }
+                </div>),
+            GridColumn<CurrencyDto>.Templated("عملیات", null,
+                c => @<div class="row">
+                    <Btn Variant="ghost" Size="sm" Icon="edit" Title="ویرایش" OnClick="@(() => OpenCurrency(c))" />
+                    <Btn Variant="ghost" Size="sm" Icon="trash" Title="حذف" OnClick="@(() => DeleteCurrencyAsync(c))" />
+                </div>, align: "end")
+        ];
+    }
+
+    private void OpenNewCurrency()
+    {
+        _currency = new CurrencyDraft
+        {
+            IsNew = true,
+            SortOrder = _currencies.Count
+        };
+        _currencyError = null;
+        _currencyOpen = true;
+    }
+
+    private void OpenCurrency(CurrencyDto currency)
+    {
+        _currency = new CurrencyDraft
+        {
+            IsNew = false,
+            Code = currency.Code,
+            Name = currency.Name,
+            Symbol = currency.Symbol,
+            ToDefaultRate = currency.ToDefaultRate,
+            MinorUnits = currency.MinorUnits,
+            IsDefault = currency.IsDefault,
+            IsActive = currency.IsActive,
+            SortOrder = currency.SortOrder
+        };
+        _currencyError = null;
+        _currencyOpen = true;
+    }
+
+    private void CloseCurrency()
+    {
+        if (_saving) return;
+        _currencyOpen = false;
+    }
+
+    private async Task SaveCurrencyAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_currency.Code) || string.IsNullOrWhiteSpace(_currency.Name)
+            || _currency.ToDefaultRate <= 0)
+        {
+            _currencyError = "کد، نام و نرخ مثبت را وارد کنید.";
+            return;
+        }
+
+        _saving = true;
+        _currencyError = null;
+        try
+        {
+            await SettingsApi.UpsertCurrencyAsync(new UpsertCurrencyRequest
+            {
+                Code = _currency.Code.Trim().ToUpperInvariant(),
+                Name = _currency.Name.Trim(),
+                Symbol = _currency.Symbol.Trim(),
+                ToDefaultRate = _currency.ToDefaultRate,
+                MinorUnits = Math.Clamp((int)_currency.MinorUnits, 0, 4),
+                IsDefault = _currency.IsDefault,
+                IsActive = _currency.IsActive,
+                SortOrder = (int)_currency.SortOrder
+            });
+            _currencyOpen = false;
+            await RefreshTabDataAsync("money");
+            Toasts.Success("ارز ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _currencyError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteCurrencyAsync(CurrencyDto currency)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف ارز",
+            $"ارز «{currency.Name}» ({currency.Code}) حذف شود؟ این کار بازگشت ندارد.", "حذف", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            await SettingsApi.DeleteCurrencyAsync(currency.Code);
+            await RefreshTabDataAsync("money");
+            Toasts.Success("ارز حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenNewStage()
+    {
+        _stage = new StageDraft { SortOrder = _stages.Count, Probability = 10 };
+        _stageError = null;
+        _stageOpen = true;
+    }
+
+    private void OpenStage(PipelineStageDto stage)
+    {
+        _stage = new StageDraft
+        {
+            Id = stage.Id,
+            Name = stage.Name,
+            Color = stage.Color,
+            Probability = stage.Probability,
+            IsWon = stage.IsWon,
+            IsLost = stage.IsLost,
+            IsActive = stage.IsActive,
+            SortOrder = stage.SortOrder
+        };
+        _stageError = null;
+        _stageOpen = true;
+    }
+
+    private void CloseStage()
+    {
+        if (_saving) return;
+        _stageOpen = false;
+    }
+
+    private async Task SaveStageAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_stage.Name))
+        {
+            _stageError = "نام مرحله را وارد کنید.";
+            return;
+        }
+
+        var request = new UpsertPipelineStageRequest
+        {
+            Name = _stage.Name.Trim(),
+            Color = string.IsNullOrWhiteSpace(_stage.Color) ? null : _stage.Color.Trim(),
+            Probability = Math.Clamp((int)_stage.Probability, 0, 100),
+            IsWon = _stage.IsWon,
+            IsLost = _stage.IsLost,
+            IsActive = _stage.IsActive,
+            SortOrder = _stage.SortOrder
+        };
+
+        _saving = true;
+        _stageError = null;
+        try
+        {
+            if (_stage.Id is { } id)
+            {
+                await SettingsApi.UpdateStageAsync(id, request);
+            }
+            else
+            {
+                await SettingsApi.CreateStageAsync(request);
+            }
+
+            _stageOpen = false;
+            _stages = (await SettingsApi.ListStagesAsync()).ToList();
+            Toasts.Success("مرحله ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _stageError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteStageAsync(PipelineStageDto stage)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف مرحله",
+            $"مرحلهٔ «{stage.Name}» حذف شود؟ این کار بازگشت ندارد.", "حذف", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            await SettingsApi.DeleteStageAsync(stage.Id);
+            _stages = (await SettingsApi.ListStagesAsync()).ToList();
+            Toasts.Success("مرحله حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task MoveStageAsync(int index, int delta)
+    {
+        var target = index + delta;
+        if (target < 0 || target >= _stages.Count || _reordering) return;
+
+        var list = _stages.ToList();
+        (list[index], list[target]) = (list[target], list[index]);
+        _stages = list;
+        _reordering = true;
+        StateHasChanged();
+
+        try
+        {
+            await SettingsApi.ReorderStagesAsync(list.Select(s => s.Id).ToList());
+            _stages = (await SettingsApi.ListStagesAsync()).ToList();
+            Toasts.Success("ترتیب مراحل ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+            try
+            {
+                _stages = (await SettingsApi.ListStagesAsync()).ToList();
+            }
+            catch (Exception)
+            {
+            }
+        }
+        finally
+        {
+            _reordering = false;
+        }
+    }
+
+    private void OpenNewSource()
+    {
+        _source = new SourceDraft { SortOrder = _sources.Count };
+        _sourceError = null;
+        _sourceOpen = true;
+    }
+
+    private void OpenSource(LeadSourceDto source)
+    {
+        _source = new SourceDraft
+        {
+            Id = source.Id,
+            Name = source.Name,
+            Color = source.Color,
+            IsActive = source.IsActive,
+            SortOrder = source.SortOrder
+        };
+        _sourceError = null;
+        _sourceOpen = true;
+    }
+
+    private void CloseSource()
+    {
+        if (_saving) return;
+        _sourceOpen = false;
+    }
+
+    private async Task SaveSourceAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_source.Name))
+        {
+            _sourceError = "نام منبع را وارد کنید.";
+            return;
+        }
+
+        var request = new UpsertLeadSourceRequest
+        {
+            Name = _source.Name.Trim(),
+            Color = string.IsNullOrWhiteSpace(_source.Color) ? null : _source.Color.Trim(),
+            IsActive = _source.IsActive,
+            SortOrder = _source.SortOrder
+        };
+
+        _saving = true;
+        _sourceError = null;
+        try
+        {
+            if (_source.Id is { } id)
+            {
+                await SettingsApi.UpdateSourceAsync(id, request);
+            }
+            else
+            {
+                await SettingsApi.CreateSourceAsync(request);
+            }
+
+            _sourceOpen = false;
+            _sources = (await SettingsApi.ListSourcesAsync()).ToList();
+            Toasts.Success("منبع ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _sourceError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeleteSourceAsync(LeadSourceDto source)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف منبع",
+            $"منبع «{source.Name}» حذف شود؟ این کار بازگشت ندارد.", "حذف", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            await SettingsApi.DeleteSourceAsync(source.Id);
+            _sources = (await SettingsApi.ListSourcesAsync()).ToList();
+            Toasts.Success("منبع حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenNewKey()
+    {
+        _keyName = "";
+        _keyDays = 0;
+        _keyError = null;
+        _revealed = null;
+        _keyOpen = true;
+    }
+
+    private void CloseKey()
+    {
+        if (_keySaving) return;
+        _keyOpen = false;
+        _revealed = null;
+    }
+
+    private async Task CreateKeyAsync()
+    {
+        if (_keySaving) return;
+
+        if (string.IsNullOrWhiteSpace(_keyName))
+        {
+            _keyError = "نام کلید را وارد کنید.";
+            return;
+        }
+
+        _keySaving = true;
+        _keyError = null;
+        try
+        {
+            var days = (int)_keyDays;
+            _revealed = await KeysApi.CreateAsync(new CreateApiKeyRequest
+            {
+                Name = _keyName.Trim(),
+                ExpiresInDays = days > 0 ? days : null
+            }, null);
+
+            _keys = (await KeysApi.ListAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            _keyError = ex.Message;
+        }
+        finally
+        {
+            _keySaving = false;
+        }
+    }
+
+    private async Task CopyNewKeyAsync()
+    {
+        if (_revealed is null) return;
+
+        bool copied;
+        try
+        {
+            // A JSException escaping a handler halts the circuit, and a halted circuit leaves this
+            // modal open with nothing able to close it. The clipboard is a browser boundary: degrade to the hint.
+            copied = await JS.InvokeAsync<bool>("orbitUi.copy", _revealed.RawKey);
+        }
+        catch (Exception)
+        {
+            copied = false;
+        }
+
+        if (copied)
+        {
+            Toasts.Success("کلید کپی شد.");
+        }
+        else
+        {
+            Toasts.Warning("کپی نشد؛ یک بار روی متن کلید کلیک کنید تا کامل انتخاب شود، بعد دستی کپی‌اش کنید.");
+        }
+    }
+
+    private async Task RevokeKeyAsync(ApiKeyDto row)
+    {
+        var ok = await Confirms.ConfirmAsync("لغو کلید",
+            $"کلید «{row.Name}» لغو شود؟ هر سیستمی با همین کلید کار می‌کند، از دسترس می‌افتد.",
+            "لغو کلید", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            await KeysApi.RevokeAsync(row.Id);
+            _keys = (await KeysApi.ListAsync()).ToList();
+            Toasts.Success("کلید لغو شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private string LastUsedText(ApiKeyDto row) => row.LastUsedAtUtc == default
+        ? "هرگز استفاده نشده"
+        : OrbitFormat.Relative(row.LastUsedAtUtc, Session.TimeZoneId);
+
+    // ---------------------------------------------------------------- webhooks
+
+    private async Task RefreshHooksAsync()
+    {
+        _hooks = (await HooksApi.ListAsync()).ToList();
+        if (_eventCatalog.Count == 0) _eventCatalog = (await HooksApi.CatalogAsync()).ToList();
+    }
+
+    private void OpenNewHook()
+    {
+        _hook = new HookDraft();
+        _hookError = null;
+        _hookOpen = true;
+    }
+
+    private void OpenHook(WebhookEndpointDto row)
+    {
+        _hook = new HookDraft
+        {
+            Id = row.Id,
+            Url = row.Url,
+            Description = row.Description,
+            IsActive = row.IsActive,
+            Events = [.. row.Events]
+        };
+        _hookError = null;
+        _hookOpen = true;
+    }
+
+    private void CloseHook()
+    {
+        if (_hookSaving) return;
+        _hookOpen = false;
+    }
+
+    private void ToggleHookEvent(string name, bool on)
+    {
+        if (on)
+        {
+            if (!_hook.Events.Contains(name, StringComparer.Ordinal)) _hook.Events.Add(name);
+        }
+        else
+        {
+            _hook.Events.RemoveAll(x => x == name);
+        }
+    }
+
+    private async Task SaveHookAsync()
+    {
+        if (_hookSaving) return;
+
+        if (string.IsNullOrWhiteSpace(_hook.Url))
+        {
+            _hookError = "آدرس رویدادها را وارد کنید.";
+            return;
+        }
+
+        if (_hook.Events.Count == 0)
+        {
+            _hookError = "دست‌کم‌تر یک رویداد برای ارسال انتخاب کنید.";
+            return;
+        }
+
+        _hookSaving = true;
+        _hookError = null;
+        try
+        {
+            var request = new UpsertWebhookEndpointRequest
+            {
+                Url = _hook.Url.Trim(),
+                Description = _hook.Description,
+                IsActive = _hook.IsActive,
+                Events = [.. _hook.Events]
+            };
+
+            if (_hook.Id is { } id)
+            {
+                await HooksApi.UpdateAsync(id, request);
+                Toasts.Success("آدرس وب‌هوک ذخیره شد.");
+            }
+            else
+            {
+                // The secret only comes back on this one response, so the reveal modal follows the create.
+                _revealedHook = await HooksApi.CreateAsync(request);
+                _secretOpen = true;
+            }
+
+            _hookOpen = false;
+            await RefreshHooksAsync();
+        }
+        catch (Exception ex)
+        {
+            _hookError = ex.Message;
+        }
+        finally
+        {
+            _hookSaving = false;
+        }
+    }
+
+    private void CloseSecret()
+    {
+        _secretOpen = false;
+        _revealedHook = null;
+    }
+
+    private async Task CopyNewSecretAsync()
+    {
+        if (_revealedHook is null) return;
+
+        bool copied;
+        try
+        {
+            copied = await JS.InvokeAsync<bool>("orbitUi.copy", _revealedHook.Secret);
+        }
+        catch (Exception)
+        {
+            copied = false;
+        }
+
+        if (copied)
+        {
+            Toasts.Success("کلید امضا کپی شد.");
+        }
+        else
+        {
+            Toasts.Warning("کپی نشد؛ یک بار روی متن کلید کلیک کنید تا کامل انتخاب شود، بعد دستی کپی‌اش کنید.");
+        }
+    }
+
+    private async Task RotateHookAsync(WebhookEndpointDto row)
+    {
+        var ok = await Confirms.ConfirmAsync("تغییر کلید امضا",
+            $"برای «{row.Url}» کلید جدیدی ساخته شود؟ گیرنده باید کلید جدید را در تنظیماتش بگذارد، وگرنه امضاها رد می‌شوند.",
+            "کلید جدید", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            _revealedHook = await HooksApi.RotateSecretAsync(row.Id);
+            _secretOpen = true;
+            await RefreshHooksAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task DeleteHookAsync(WebhookEndpointDto row)
+    {
+        var ok = await Confirms.ConfirmAsync("حذف آدرس وب‌هوک",
+            $"«{row.Url}» حذف شود؟ گزارش ارسال‌هایش هم از فهرست این آدرس می‌رود.", "حذف", "انصراف");
+        if (!ok) return;
+
+        try
+        {
+            await HooksApi.DeleteAsync(row.Id);
+            if (_logFor?.Id == row.Id) CloseLog();
+            await RefreshHooksAsync();
+            Toasts.Success("آدرس وب‌هوک حذف شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task TestHookAsync(WebhookEndpointDto row)
+    {
+        if (_testingHook is not null) return;
+
+        _testingHook = row.Id;
+        _testFor = row.Id;
+        _testNote = null;
+        try
+        {
+            var result = await HooksApi.TestAsync(row.Id);
+            _testNote = result.Status switch
+            {
+                WebhookDeliveryStatus.Sent => ($"رسید — پاسخ {OrbitFormat.Digits(result.ResponseCode?.ToString() ?? "200")} ثبت شد.", true),
+                WebhookDeliveryStatus.Dead => ($"فرستاده نشد: {result.LastError ?? "گیرنده آماده نیست."}", false),
+                _ => ($"گیرنده پاسخ نداد: {result.LastError ?? "ارسال نشد."} تلاش دوباره خودش انجام می‌شود.", false)
+            };
+
+            if (_logFor?.Id == row.Id) await LoadLogAsync(row);
+            await RefreshHooksAsync();
+        }
+        catch (Exception ex)
+        {
+            _testNote = (ex.Message, false);
+        }
+        finally
+        {
+            _testingHook = null;
+        }
+    }
+
+    private async Task OpenLogAsync(WebhookEndpointDto row)
+    {
+        _logFor = row;
+        _logLoading = true;
+        try
+        {
+            await LoadLogAsync(row);
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _logLoading = false;
+        }
+    }
+
+    private async Task LoadLogAsync(WebhookEndpointDto row)
+        => _hookLog = (await HooksApi.DeliveriesAsync(row.Id, take: 20)).ToList();
+
+    private void CloseLog()
+    {
+        _logFor = null;
+        _hookLog = [];
+    }
+
+    private async Task ResendDeliveryAsync(WebhookDeliveryDto row)
+    {
+        if (_resending is not null) return;
+
+        _resending = row.Id;
+        try
+        {
+            var result = await HooksApi.ResendAsync(row.Id);
+            if (result.Status == WebhookDeliveryStatus.Sent)
+            {
+                Toasts.Success("ارسال دوباره رسید.");
+            }
+            else
+            {
+                Toasts.Warning($"ارسال دوباره نرسید: {result.LastError ?? "گیرنده پاسخ نداد."}");
+            }
+            if (_logFor is { } logged) await LoadLogAsync(logged);
+            await RefreshHooksAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _resending = null;
+        }
+    }
+
+    private string EventCaption(string name)
+        => _eventCatalog.FirstOrDefault(x => x.Name == name)?.Caption ?? name;
+
+    private static string HookStatusLabel(WebhookDeliveryStatus status) => status switch
+    {
+        WebhookDeliveryStatus.Sent => "رسید",
+        WebhookDeliveryStatus.Failed => "در انتظار تلاش دوباره",
+        WebhookDeliveryStatus.Dead => "نرسیده",
+        _ => "در صف"
+    };
+
+    private static Tone HookStatusTone(WebhookDeliveryStatus status) => status switch
+    {
+        WebhookDeliveryStatus.Sent => Tone.Success,
+        WebhookDeliveryStatus.Failed => Tone.Warning,
+        WebhookDeliveryStatus.Dead => Tone.Danger,
+        _ => Tone.Neutral
+    };
+
+    private string LastHookAttempt(WebhookEndpointDto row) => row.LastAttemptAtUtc is { } last
+        ? OrbitFormat.Relative(last, Session.TimeZoneId)
+        : "هنوز ارسالی نداشته";
+
+    private static string FormatHookBody(string payload)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            var pretty = JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true });
+            return pretty.Length > 4000 ? pretty[..4000] + "…" : pretty;
+        }
+        catch (JsonException)
+        {
+            return payload;
+        }
+    }
+}

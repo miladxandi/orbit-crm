@@ -1,0 +1,63 @@
+@namespace Orbit.Ui.Components
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Blazor keeps no child markers inside the canvas div: Apex owns that node, and a fragment Blazor
+   diffs would have its painted chart wiped on the next parameter change. *@
+<div class="orbit-chart @(Ring ? "orbit-chart--ring" : "")" role="img" aria-label="@AriaLabel">
+    <div class="orbit-chart-canvas" id="@_id"></div>
+</div>
+
+@code {
+    /// <summary>What to paint, built by the calling component through ChartSpec.</summary>
+    [Parameter, EditorRequired] public ChartSpec Spec { get; set; } = default!;
+
+    [Parameter] public string? AriaLabel { get; set; }
+
+    /// <summary>A ring is sized from its width, so it gets a square box instead of a chart-height row.</summary>
+    [Parameter] public bool Ring { get; set; }
+
+    private readonly string _id = "orbit-chart-" + Guid.NewGuid().ToString("n");
+    private string? _sent;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var json = Spec.ToJson();
+        if (json == _sent) return;
+
+        _sent = json;
+        await PushAsync(firstRender ? "orbitCharts.render" : "orbitCharts.update", json);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_sent is null) return;
+        _sent = null;
+
+        // A page can be discarded while its circuit is already closing.
+        try
+        {
+            await JS.InvokeVoidAsync("orbitCharts.dispose", _id);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private async Task PushAsync(string fn, string json)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(fn, _id, json);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+}

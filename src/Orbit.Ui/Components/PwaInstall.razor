@@ -1,0 +1,135 @@
+@namespace Orbit.Ui.Components
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Device-local, like the theme, so it lives on the profile page and not behind a management permission.
+   Renders nothing in the hybrid shell: orbit-pwa.js belongs to the web host, and a packaged web view is
+   already an installed app. *@
+
+@if (_state is { } s)
+{
+    <Card Css="pwa-install" Title="نصب روی این دستگاه" Subtitle="اوربیت به‌صورت یک اپلیکیشن جدا از مرورگر باز شود">
+        <ChildContent>
+            <div class="col" style="gap:var(--sp-3)">
+                @if (!s.Supported)
+                {
+                    <div class="alert alert--warning" role="status">
+                        نصب فقط روی HTTPS (یا localhost) ممکن است. نشانی این سرور را به https ببرید تا
+                        دکمهٔ نصب فعال شود.
+                    </div>
+                }
+                else if (s.Installed)
+                {
+                    <div class="row" style="gap:var(--sp-2)">
+                        <span class="icon"><Icon Name="check" Size="20" /></span>
+                        <span class="strong">اوربیت همین حالا به‌صورت اپلیکیشن نصب‌شده باز شده است.</span>
+                    </div>
+                }
+                else
+                {
+                    <p class="small muted" style="margin:0">
+                        نصب باعث می‌شود اوربیت با آیکون خودش و بدون نوار آدرس مرورگر باز شود.
+                        @if (s.Registered)
+                        {
+                            <text>فایل‌های ظاهری برنامه روی این دستگاه می‌مانند، پس بدون اینترنت هم همین ظاهر
+                            باز می‌شود؛ داده‌های مشتریان اما فقط از سرور خوانده می‌شوند.</text>
+                        }
+                    </p>
+
+                    @if (s.Installable)
+                    {
+                        <Btn Variant="primary" Icon="download" Block="true" Busy="@_asking"
+                             OnClick="InstallAsync">نصب اوربیت</Btn>
+                    }
+                    else
+                    {
+                        <p class="tiny muted" style="margin:0">
+                            مرورگر شما پیشنهاد نصب را هنوز نشان نداده است. از منوی مرورگر گزینهٔ
+                            «Install app» یا «اوربیت را نصب کنید» را بزنید. روی iPhone: دکمهٔ اشتراک‌گذاری و سپس
+                            «افزودن به صفحهٔ اصلی».
+                        </p>
+                    }
+
+                    @if (!s.Registered)
+                    {
+                        <p class="tiny muted" style="margin:0">
+                            ذخیرهٔ فایل‌های ظاهری هنوز فعال نشده؛ با یک بار باز و بستن همین صفحه روشن می‌شود.
+                        </p>
+                    }
+                }
+            </div>
+        </ChildContent>
+    </Card>
+}
+
+@code {
+    private PwaState? _state;
+    private bool _asking;
+    private DotNetObjectReference<PwaInstall>? _self;
+
+    /// <summary>The shape orbit-pwa.js hands back; null means this host has no install surface.</summary>
+    public sealed record PwaState(bool Supported, bool Registered, bool Installable, bool Installed);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _self = DotNetObjectReference.Create(this);
+            _state = await JS.InvokeAsync<PwaState?>("orbitUi.pwa.watch", _self);
+            StateHasChanged();
+        }
+        catch (JSException)
+        {
+            // No orbitUi (or no orbitPwa): the card stays unrendered rather than reporting a broken device.
+        }
+    }
+
+    [JSInvokable]
+    public void OnPwaState(PwaState state)
+    {
+        _state = state;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task InstallAsync()
+    {
+        _asking = true;
+        StateHasChanged();
+        try
+        {
+            await JS.InvokeAsync<string>("orbitUi.pwa.prompt");
+        }
+        catch (JSException)
+        {
+            // The prompt vanished with the page context; the state push below is what the user sees.
+        }
+        finally
+        {
+            _asking = false;
+            StateHasChanged();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_self is null) return;
+
+        var reference = _self;
+        _self = null;
+
+        try
+        {
+            await JS.InvokeAsync<PwaState?>("orbitUi.pwa.watch", (object?)null);
+        }
+        catch (JSException)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+
+        reference.Dispose();
+    }
+}

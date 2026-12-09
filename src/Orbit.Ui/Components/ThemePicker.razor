@@ -1,0 +1,36 @@
+@namespace Orbit.Ui.Components
+@inject ThemeService Theme
+@implements IDisposable
+
+<div class="@($"segmented {(Full ? "segmented--full" : "")}")" role="group" aria-label="حالت نمایش برنامه">
+    @foreach (var option in Options)
+    {
+        var selected = Theme.Mode == option.Value;
+
+        <button type="button" class="@(selected ? "active" : "")" aria-pressed="@(selected ? "true" : "false")"
+                title="@option.Hint" @onclick="() => ChooseAsync(option.Value)">
+            <span class="icon"><Icon Name="@option.Icon" Size="20" /></span>
+            <span>@option.Label</span>
+        </button>
+    }
+</div>
+
+@code {
+    /// <summary>Stretch the three options across the row, as in a dropdown or a settings card.</summary>
+    [Parameter] public bool Full { get; set; } = true;
+
+    private static readonly (string Value, string Label, string Icon, string Hint)[] Options =
+    [
+        (ThemeModes.System, "خودکار", "monitor", "هماهنگ با تم دستگاه"),
+        (ThemeModes.Light, "روشن", "sun", "همیشه روشن"),
+        (ThemeModes.Dark, "تیره", "moon", "همیشه تیره")
+    ];
+
+    protected override void OnInitialized() => Theme.Changed += OnThemeChanged;
+
+    public void Dispose() => Theme.Changed -= OnThemeChanged;
+
+    private void OnThemeChanged() => InvokeAsync(StateHasChanged);
+
+    private Task ChooseAsync(string mode) => Theme.SetModeAsync(mode);
+}

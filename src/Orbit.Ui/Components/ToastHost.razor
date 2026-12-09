@@ -1,0 +1,87 @@
+@namespace Orbit.Ui.Components
+@implements IDisposable
+@inject ToastService Toasts
+
+@if (Toasts.Messages.Count > 0)
+{
+    <div class="toast-stack" role="status" aria-live="polite">
+        @foreach (var toast in Toasts.Messages)
+        {
+            <div class="toast toast-@Css(toast)">
+                <span class="toast-text">@toast.Text</span>
+                @if (toast.FieldErrors is { Count: > 0 })
+                {
+                    <ul class="toast-errors">
+                        @foreach (var pair in toast.FieldErrors)
+                        {
+                            <li><strong>@pair.Key</strong> @pair.Value[0]</li>
+                        }
+                    </ul>
+                }
+                <button type="button" class="toast-close" aria-label="بستن"
+                        @onclick="() => Toasts.Dismiss(toast.Id)">✕</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private readonly HashSet<Guid> _scheduled = [];
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Toasts.Changed += OnChanged;
+        Schedule();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Toasts.Changed -= OnChanged;
+    }
+
+    private void OnChanged()
+    {
+        Schedule();
+        InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Every toast that fades on its own gets one timer, started the first time it appears.</summary>
+    private void Schedule()
+    {
+        foreach (var toast in Toasts.Messages)
+        {
+            var ms = Toasts.AutoHideMs(toast);
+            if (ms <= 0 || !_scheduled.Add(toast.Id)) continue;
+
+            var id = toast.Id;
+            _ = Task.Delay(ms).ContinueWith(_ =>
+            {
+                if (_disposed) return;
+
+                _scheduled.Remove(id);
+                try
+                {
+                    InvokeAsync(() =>
+                    {
+                        Toasts.Dismiss(id);
+                        StateHasChanged();
+                    });
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The circuit ended before the toast faded; nothing left to redraw.
+                }
+            }, TaskScheduler.Default);
+        }
+    }
+
+    private static string Css(ToastMessage toast) => toast.Tone switch
+    {
+        ToastTone.Success => "success",
+        ToastTone.Warning => "warning",
+        ToastTone.Danger => "danger",
+        _ => "info"
+    };
+}

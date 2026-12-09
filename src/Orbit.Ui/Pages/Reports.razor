@@ -1,0 +1,625 @@
+@page "/reports"
+@namespace Orbit.Ui.Pages
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Rendering
+@inject IReportService ReportApi
+@inject ISettingsService SettingsApi
+@inject ITeamService TeamApi
+@inject OrbitSession Session
+@inject ToastService Toast
+@inject IJSRuntime JS
+
+<PageTitle>گزارش‌ها</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">گزارش‌ها</h1>
+        @if (_summary is not null && _error is null)
+        {
+            <p class="orbit-page-sub">
+                @PeriodCaption
+                @if (_member is not null)
+                {
+                    <text>· فقط کارشناس: @_member.DisplayName</text>
+                }
+            </p>
+        }
+    </div>
+
+    <Tabs Items="_periods" Active="@_period" ActiveChanged="SetPeriod" />
+</div>
+
+@if (!Session.Can(Permissions.ReportsView))
+{
+    <StatePanel Icon="reports" Title="دسترسی ندارید"
+                Body="برای دیدن گزارش‌ها، نقش شما باید اجازهٔ مشاهدهٔ گزارش‌ها را داشته باشد." />
+}
+else
+{
+    <div class="filterbar" style="margin:var(--sp-4) 0">
+        @if (_members.Count > 0)
+        {
+            <SelectField TValue="TeamMemberDto" Items="_members" Value="@_member" Placeholder="همه کارشناسان"
+                         TextField="m => m.DisplayName" KeyField="m => m.Id.ToString()"
+                         ValueChanged="@PickOwner" />
+        }
+        @if (IsCustom)
+        {
+            <JalaliDateField Label="از تاریخ" Value="@_fromUtc" ValueChanged="PickFrom" />
+            <JalaliDateField Label="تا تاریخ" Value="@_toUtc" ValueChanged="PickTo" />
+            @if (_fromUtc is null || _toUtc is null)
+            {
+                <span class="small muted">برای محاسبهٔ گزارش، هر دو تاریخ را انتخاب کنید.</span>
+            }
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <StatePanel Icon="alert" Title="گزارش‌ها بارگذاری نشدند" Body="@_error">
+            <Actions>
+                <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+            </Actions>
+        </StatePanel>
+    }
+    else if (_summary is null)
+    {
+        <div class="grid-kpi">
+            @for (var i = 0; i < 5; i++)
+            {
+                <div class="card kpi">
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                </div>
+            }
+        </div>
+        <div class="grid-2" style="margin-top:var(--sp-5)">
+            @for (var i = 0; i < 4; i++)
+            {
+                <div class="card card-pad">
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                    <span class="skeleton skeleton-line"></span>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        var calls = _summary.Calls;
+
+        <div class="grid-kpi">
+            @foreach (var metric in Kpis)
+            {
+                <KpiCard Metric="metric" />
+            }
+        </div>
+
+        <div class="grid-2" style="margin-top:var(--sp-5)">
+            <Card Title="سرنخ بر پایه منبع" Subtitle="@($"بهترین منبع: {_summary.BestSourceLabel}")">
+                <Actions>@ExportActions("leads-by-source")</Actions>
+                <ChildContent>
+                    @if (_summary.LeadsBySource.Count == 0)
+                    {
+                        <StatePanel Icon="leads" Title="سرنخی در این بازه نیست"
+                                    Body="با تغییر بازه یا فیلتر کارشناس، دوباره تلاش کنید." />
+                    }
+                    else
+                    {
+                        <BarChart Points="SourcePoints" AriaLabel="سرنخ‌ها به تفکیک منبع" />
+                        <div style="margin-top:var(--sp-4)">
+                            <DataGrid Items="SourceRows" Columns="SourceColumns"
+                                      Sort="_sourceSort" SortChanged="SetSourceSort"
+                                      Dir="_sourceDir" DirChanged="d => _sourceDir = d"
+                                      EmptyTitle="داده‌ای برای این جدول نیست" />
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="قیف تبدیل" Subtitle="از سرنخ تا قرارداد برنده">
+                <Actions>@ExportActions("funnel")</Actions>
+                <ChildContent>
+                    @if (_summary.Funnel.Stages.Count == 0 || _summary.Funnel.Leads == 0)
+                    {
+                        <StatePanel Icon="pipeline" Title="قیفی برای این بازه شکل نگرفته"
+                                    Body="ورودی سرنخ در بازهٔ انتخابی صفر است." />
+                    }
+                    else
+                    {
+                        <FunnelChart Points="@_summary.Funnel.Stages" AriaLabel="قیف تبدیل فروش" />
+                    }
+                </ChildContent>
+                <Footer>
+                    <div class="row-between">
+                        <span class="small muted">نرخ تبدیل کلی سرنخ تا برد</span>
+                        <Badge Tone="Tone.Success" Label="@Pct(_summary.Funnel.OverallConversionRate)" />
+                    </div>
+                </Footer>
+            </Card>
+        </div>
+
+        <div class="grid-2" style="margin-top:var(--sp-5)">
+            <Card Title="فرصت‌ها بر پایه مرحله" Subtitle="ارزش باز و وزنی هر مرحله">
+                <Actions>@ExportActions("opportunities-by-stage")</Actions>
+                <ChildContent>
+                    @if (_summary.OpportunitiesByStage.Count == 0)
+                    {
+                        <StatePanel Icon="deals" Title="فرصت بازی در این نما نیست"
+                                    Body="از کانبان فروش یک بازی جدید باز کنید." />
+                    }
+                    else
+                    {
+                        <DonutChart Points="StagePoints" Caption="ارزش باز فرصت‌ها"
+                                    ValueText="v => M(v)" TotalText="v => M(v, compact: true)"
+                                    AriaLabel="توزیع فرصت‌ها بر پایه مرحله" />
+                        <div style="margin-top:var(--sp-4)">
+                            <DataGrid Items="StageRows" Columns="StageColumns"
+                                      Sort="_stageSort" SortChanged="SetStageSort"
+                                      Dir="_stageDir" DirChanged="d => _stageDir = d"
+                                      EmptyTitle="مرحله‌ای برای نمایش نیست" />
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="برد و باخت" Subtitle="نتیجهٔ معاملات بسته‌شده در بازه">
+                <Actions>@ExportActions("won-lost")</Actions>
+                <ChildContent>
+                    @if (_summary.WonLost.Won + _summary.WonLost.Lost == 0)
+                    {
+                        <StatePanel Icon="money" Title="معامله‌ای بسته نشده"
+                                    Body="در این بازه نه قراردادی بردید و نه باختید." />
+                    }
+                    else
+                    {
+                        <DonutChart Points="WonLostPoints" Caption="ارزش بسته‌شده"
+                                    ValueText="v => M(v)" TotalText="v => M(v, compact: true)"
+                                    AriaLabel="سهم برد و باخت از ارزش" />
+                        <div class="chip-row" style="margin-top:var(--sp-4)">
+                            <Badge Tone="Tone.Success" Label="@($"برنده: {OrbitFormat.Number(_summary.WonLost.Won)}")" />
+                            <Badge Tone="Tone.Danger" Label="@($"باخته: {OrbitFormat.Number(_summary.WonLost.Lost)}")" />
+                            <Badge Tone="Tone.Info" Outline="true" Label="@($"نرخ برد {Pct(_summary.WonLost.WinRate)}")" />
+                            <Badge Tone="Tone.Neutral" Outline="true"
+                                   Label="@($"میانگین معامله {M(_summary.WonLost.AverageDealSizeInDefault, compact: true)}")" />
+                            <Badge Tone="Tone.Neutral" Outline="true"
+                                   Label="@($"چرخه {OrbitFormat.Number(_summary.WonLost.AverageSalesCycleDays)} روز")" />
+                        </div>
+                        @if (_summary.WonLost.LostReasons.Count > 0)
+                        {
+                            <p class="small muted" style="margin:var(--sp-4) 0 var(--sp-2)">دلایل باخت</p>
+                            <div class="chip-row">
+                                @foreach (var reason in _summary.WonLost.LostReasons)
+                                {
+                                    <Badge Tone="Tone.Warning" Outline="true"
+                                           Label="@OrbitFormat.Digits($"{reason.Label} · {reason.Value}")" />
+                                }
+                            </div>
+                        }
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+
+        <div style="margin-top:var(--sp-5)">
+            <Card Title="فعالیت تماس‌ها" Subtitle="روند روزانه و توزیع بین کارشناسان">
+                <Actions>@ExportActions("calls")</Actions>
+                <ChildContent>
+                    @if (calls.Planned + calls.Completed + calls.Missed + calls.Cancelled == 0)
+                    {
+                        <StatePanel Icon="calls" Title="تماسی در این بازه ثبت نشده"
+                                    Body="از برنامهٔ تماس‌ها پیگیری‌ها را شروع کنید." />
+                    }
+                    else
+                    {
+                        <div class="grid-2">
+                            <div>
+                                <p class="small muted" style="margin-bottom:var(--sp-2)">روند روزانه</p>
+                                <LineChart Points="@calls.ByDay" AriaLabel="روند روزانهٔ تماس‌ها" />
+                            </div>
+                            <div>
+                                <p class="small muted" style="margin-bottom:var(--sp-2)">به تفکیک کارشناس</p>
+                                @if (calls.ByOwner.Count == 0)
+                                {
+                                    <StatePanel Title="سهم کارشناسی ثبت نشده" />
+                                }
+                                else
+                                {
+                                    <BarChart Points="@calls.ByOwner" ShowValue="true" AriaLabel="تماس‌ها به تفکیک کارشناس" />
+                                }
+                            </div>
+                        </div>
+
+                        <div class="chip-row" style="margin-top:var(--sp-4)">
+                            <Badge Tone="Tone.Info" Outline="true" Label="@($"برنامه‌ریزی: {OrbitFormat.Number(calls.Planned)}")" />
+                            <Badge Tone="Tone.Success" Outline="true" Label="@($"انجام: {OrbitFormat.Number(calls.Completed)}")" />
+                            <Badge Tone="Tone.Danger" Outline="true" Label="@($"بی‌پاسخ: {OrbitFormat.Number(calls.Missed)}")" />
+                            <Badge Tone="Tone.Neutral" Outline="true" Label="@($"لغو: {OrbitFormat.Number(calls.Cancelled)}")" />
+                            <Badge Tone="Tone.Brand" Outline="true" Label="@($"نرخ اتصال {Pct(calls.ConnectionRate)}")" />
+                            <Badge Tone="Tone.Neutral" Outline="true"
+                                   Label="@($"میانگین مکالمه {OrbitFormat.Duration((int)Math.Round(calls.AverageDurationMinutes))}")" />
+                        </div>
+
+                        <div style="margin-top:var(--sp-4)">
+                            <div class="row-between tiny muted" style="margin-bottom:var(--sp-2)">
+                                <span>تکمیل پیگیری‌ها (@OrbitFormat.Number(calls.FollowUpsCompleted) از @OrbitFormat.Number(calls.FollowUpsScheduled))</span>
+                                <span class="orbit-num">@Pct(calls.FollowUpCompletionRate)</span>
+                            </div>
+                            <div class="progress" role="progressbar" aria-label="درصد تکمیل پیگیری‌ها"
+                                 aria-valuenow="@Rate(calls.FollowUpCompletionRate)" aria-valuemin="0" aria-valuemax="100">
+                                <span style="width:@(Math.Min(100, Rate(calls.FollowUpCompletionRate)))%"></span>
+                            </div>
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+
+        <div style="margin-top:var(--sp-5)">
+            <Card Title="عملکرد کارشناسان" Subtitle="با کلیک روی سرستون‌ها مرتب می‌شود">
+                <Actions>@ExportActions("team-performance")</Actions>
+                <ChildContent>
+                    @if (_summary.TeamPerformance.Count == 0)
+                    {
+                        <StatePanel Icon="team" Title="کارشناسی در این نما نیست"
+                                    Body="با تغییر بازه یا پاک کردن فیلتر کارشناس دوباره ببینید." />
+                    }
+                    else
+                    {
+                        <DataGrid Items="TeamRows" Columns="TeamColumns"
+                                  Sort="_teamSort" SortChanged="SetTeamSort"
+                                  Dir="_teamDir" DirChanged="d => _teamDir = d"
+                                  EmptyTitle="فعالیت تیمی در این بازه ثبت نشده" />
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+    }
+}
+
+@code {
+    private static readonly Tabs.TabItem[] _periods =
+    [
+        new(nameof(ReportPeriod.ThisMonth), "این ماه"),
+        new(nameof(ReportPeriod.LastMonth), "ماه گذشته"),
+        new(nameof(ReportPeriod.ThisQuarter), "این فصل"),
+        new(nameof(ReportPeriod.ThisYear), "امسال"),
+        new(nameof(ReportPeriod.Last30Days), "۳۰ روز اخیر"),
+        new(nameof(ReportPeriod.Last90Days), "۹۰ روز اخیر"),
+        new(nameof(ReportPeriod.Custom), "بازه دلخواه")
+    ];
+
+    private string _period = nameof(ReportPeriod.ThisMonth);
+    private ReportSummaryDto? _summary;
+    private IReadOnlyList<TeamMemberDto> _members = [];
+    private TeamMemberDto? _member;
+    private DateTime? _fromUtc;
+    private DateTime? _toUtc;
+    private string? _currency;
+    private string? _error;
+    private string? _exporting;
+
+    private string _sourceSort = "leads";
+    private string _sourceDir = "desc";
+    private string _stageSort = "value";
+    private string _stageDir = "desc";
+    private string _teamSort = "revenue";
+    private string _teamDir = "desc";
+
+    private static readonly Dictionary<string, Func<LeadsBySourceReportDto, IComparable>> _sourceKeys = new()
+    {
+        ["source"] = r => r.SourceName,
+        ["leads"] = r => r.Leads,
+        ["converted"] = r => r.Converted,
+        ["won"] = r => r.Won,
+        ["conv"] = r => r.LeadToConversionRate,
+        ["value"] = r => r.ValueInDefault
+    };
+
+    private static readonly Dictionary<string, Func<StageDistributionReportDto, IComparable>> _stageKeys = new()
+    {
+        ["stage"] = r => r.StageName,
+        ["count"] = r => r.Count,
+        ["value"] = r => r.ValueInDefault,
+        ["weighted"] = r => r.WeightedInDefault
+    };
+
+    private static readonly Dictionary<string, Func<SalespersonPerformanceDto, IComparable>> _teamKeys = new()
+    {
+        ["name"] = r => r.Name,
+        ["revenue"] = r => r.RevenueInDefault,
+        ["won"] = r => r.DealsWon,
+        ["lost"] = r => r.DealsLost,
+        ["winrate"] = r => r.WinRate,
+        ["calls"] = r => r.CallsMade,
+        ["connected"] = r => r.CallsConnected,
+        ["connection"] = r => r.ConnectionRate,
+        ["pipeline"] = r => r.OpenPipelineInDefault,
+        ["followup"] = r => r.FollowUpCompletionRate
+    };
+
+    private bool IsCustom => _period == nameof(ReportPeriod.Custom);
+    private bool Ready => !IsCustom || (_fromUtc is not null && _toUtc is not null);
+
+    private IReadOnlyList<MetricCardDto> Kpis => _summary is not { } s
+        ? []
+        :
+        [
+            new("درآمد قطعی‌شده", s.RevenueWon, M(s.RevenueWon, compact: true),
+                s.RevenueWonChangePercent, null, null, "مجموع فرصت‌های برنده در بازه"),
+            new("میانگین هر معامله", s.AverageDealSize, M(s.AverageDealSize, compact: true),
+                null, null, null, "ارزش میانگین معاملات بسته‌شده"),
+            new("معاملات بسته‌شده", s.DealsClosed, OrbitFormat.Number(s.DealsClosed),
+                null, null, null, "برنده و باخته در بازه"),
+            new("تماس‌های متصل", s.CallsConnected, OrbitFormat.Number(s.CallsConnected),
+                null, $"نرخ اتصال {Pct(s.CallConnectionRate)}", null, "تماس‌هایی که به گفت‌وگو انجامید"),
+            new("میانگین چرخه فروش", s.SalesCycleDays, $"{OrbitFormat.Number(s.SalesCycleDays)} روز",
+                null, $"تغییر {(s.SalesCycleChangeDays >= 0 ? "+" : "−")} {OrbitFormat.Number(Math.Abs(s.SalesCycleChangeDays))} روز",
+                null, "روزهای میانهٔ ایجاد تا بسته‌شدن")
+        ];
+
+    private IReadOnlyList<ChartPoint> SourcePoints =>
+        _summary?.LeadsBySource.Select(r => new ChartPoint(r.SourceName, r.Leads)).ToList() ?? [];
+
+    private IReadOnlyList<ChartPoint> StagePoints =>
+        _summary?.OpportunitiesByStage
+            .Select(r => new ChartPoint(r.StageName, r.ValueInDefault, r.Count, r.Color))
+            .ToList() ?? [];
+
+    private IReadOnlyList<ChartPoint> WonLostPoints => _summary is not { } s
+        ? []
+        :
+        [
+            new("برنده", s.WonLost.WonValueInDefault, s.WonLost.Won, "var(--success)"),
+            new("باخته", s.WonLost.LostValueInDefault, s.WonLost.Lost, "var(--danger)")
+        ];
+
+    private IReadOnlyList<LeadsBySourceReportDto> SourceRows =>
+        Sorted(_summary?.LeadsBySource ?? [], _sourceSort, _sourceDir, _sourceKeys);
+
+    private IReadOnlyList<StageDistributionReportDto> StageRows =>
+        Sorted(_summary?.OpportunitiesByStage ?? [], _stageSort, _stageDir, _stageKeys);
+
+    private IReadOnlyList<SalespersonPerformanceDto> TeamRows =>
+        Sorted(_summary?.TeamPerformance ?? [], _teamSort, _teamDir, _teamKeys);
+
+    private IReadOnlyList<GridColumn<LeadsBySourceReportDto>> SourceColumns =>
+    [
+        GridColumn<LeadsBySourceReportDto>.Plain("منبع", "source", r => r.SourceName, primary: true),
+        GridColumn<LeadsBySourceReportDto>.Plain("سرنخ", "leads", r => OrbitFormat.Number(r.Leads), align: "end"),
+        GridColumn<LeadsBySourceReportDto>.Plain("تبدیل", "converted", r => OrbitFormat.Number(r.Converted), align: "end"),
+        GridColumn<LeadsBySourceReportDto>.Plain("برنده", "won", r => OrbitFormat.Number(r.Won), align: "end"),
+        GridColumn<LeadsBySourceReportDto>.Plain("نرخ تبدیل", "conv", r => Pct(r.LeadToConversionRate), align: "end"),
+        GridColumn<LeadsBySourceReportDto>.Plain("ارزش", "value", r => M(r.ValueInDefault), align: "end")
+    ];
+
+    private IReadOnlyList<GridColumn<StageDistributionReportDto>> StageColumns =>
+    [
+        GridColumn<StageDistributionReportDto>.Templated("مرحله", "stage", StageCell,
+            r => r.StageName, primary: true),
+        GridColumn<StageDistributionReportDto>.Plain("تعداد", "count", r => OrbitFormat.Number(r.Count), align: "end"),
+        GridColumn<StageDistributionReportDto>.Plain("ارزش", "value", r => M(r.ValueInDefault), align: "end"),
+        GridColumn<StageDistributionReportDto>.Plain("وزنی", "weighted", r => M(r.WeightedInDefault),
+            align: "end", hideOnMobile: true)
+    ];
+
+    private IReadOnlyList<GridColumn<SalespersonPerformanceDto>> TeamColumns =>
+    [
+        GridColumn<SalespersonPerformanceDto>.Templated("کارشناس", "name", TeamCell,
+            r => r.Name, primary: true),
+        GridColumn<SalespersonPerformanceDto>.Plain("درآمد", "revenue", r => M(r.RevenueInDefault), align: "end"),
+        GridColumn<SalespersonPerformanceDto>.Plain("برد/باخت", "won",
+            r => $"{OrbitFormat.Number(r.DealsWon)} / {OrbitFormat.Number(r.DealsLost)}", align: "end"),
+        GridColumn<SalespersonPerformanceDto>.Plain("نرخ برد", "winrate", r => Pct(r.WinRate), align: "end"),
+        GridColumn<SalespersonPerformanceDto>.Plain("تماس", "calls", r => OrbitFormat.Number(r.CallsMade), align: "end"),
+        GridColumn<SalespersonPerformanceDto>.Plain("متصل", "connected", r => OrbitFormat.Number(r.CallsConnected),
+            align: "end", hideOnMobile: true),
+        GridColumn<SalespersonPerformanceDto>.Plain("نرخ اتصال", "connection", r => Pct(r.ConnectionRate),
+            align: "end", hideOnMobile: true),
+        GridColumn<SalespersonPerformanceDto>.Plain("پایپ‌لاین باز", "pipeline", r => M(r.OpenPipelineInDefault),
+            align: "end", hideOnMobile: true),
+        GridColumn<SalespersonPerformanceDto>.Plain("تکمیل پیگیری", "followup", r => Pct(r.FollowUpCompletionRate),
+            align: "end", hideOnMobile: true)
+    ];
+
+    private static RenderFragment<StageDistributionReportDto> StageCell => row => builder =>
+    {
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "class", "row");
+        builder.OpenElement(2, "span");
+        builder.AddAttribute(3, "class", "stage-dot");
+        builder.AddAttribute(4, "style", $"background:{row.Color ?? "var(--brand)"}");
+        builder.CloseElement();
+        builder.OpenElement(5, "span");
+        builder.AddContent(6, row.StageName);
+        builder.CloseElement();
+        builder.CloseElement();
+    };
+
+    private static RenderFragment<SalespersonPerformanceDto> TeamCell => row => builder =>
+    {
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "class", "row");
+        builder.OpenComponent<Avatar>(2);
+        builder.AddAttribute(3, "Name", row.Name);
+        builder.AddAttribute(4, "Small", true);
+        builder.CloseComponent();
+        builder.OpenElement(5, "div");
+        builder.AddAttribute(6, "class", "col");
+        builder.OpenElement(7, "span");
+        builder.AddAttribute(8, "class", "strong");
+        builder.AddContent(9, row.Name);
+        builder.CloseElement();
+        builder.OpenElement(10, "span");
+        builder.AddAttribute(11, "class", "tiny muted");
+        builder.AddContent(12, row.Role);
+        builder.CloseElement();
+        builder.CloseElement();
+        builder.CloseElement();
+    };
+
+    private string PeriodCaption => _period switch
+    {
+        nameof(ReportPeriod.ThisMonth) => "بازه: این ماه",
+        nameof(ReportPeriod.LastMonth) => "بازه: ماه گذشته",
+        nameof(ReportPeriod.ThisQuarter) => "بازه: این فصل",
+        nameof(ReportPeriod.ThisYear) => "بازه: امسال",
+        nameof(ReportPeriod.Last30Days) => "بازه: ۳۰ روز اخیر",
+        nameof(ReportPeriod.Last90Days) => "بازه: ۹۰ روز اخیر",
+        _ => _fromUtc is { } from && _toUtc is { } to
+            ? $"بازه: {OrbitFormat.PersianDate(from, Session.TimeZoneId)} تا {OrbitFormat.PersianDate(to, Session.TimeZoneId)}"
+            : "بازه دلخواه را انتخاب کنید"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(LoadAsync(), LoadMembersAsync(), LoadCurrencyAsync());
+    }
+
+    private ReportQuery Query() => new()
+    {
+        Period = Enum.Parse<ReportPeriod>(_period),
+        OwnerId = _member?.Id,
+        FromUtc = IsCustom ? DayStart(_fromUtc) : null,
+        ToUtc = IsCustom ? DayEnd(_toUtc) : null
+    };
+
+    private DateTime? DayStart(DateTime? utc) => utc is { } value
+        ? OrbitFormat.FromUserTime(OrbitFormat.ToUserTime(value, Session.TimeZoneId).Date, Session.TimeZoneId)
+        : null;
+
+    private DateTime? DayEnd(DateTime? utc) => utc is { } value
+        ? OrbitFormat.FromUserTime(OrbitFormat.ToUserTime(value, Session.TimeZoneId).Date.AddDays(1), Session.TimeZoneId)
+        : null;
+
+    private async Task LoadAsync()
+    {
+        if (!Ready) return;
+
+        _error = null;
+        try
+        {
+            _summary = await ReportApi.SummaryAsync(Query());
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task SetPeriod(string key)
+    {
+        _period = key;
+        if (key != nameof(ReportPeriod.Custom))
+        {
+            _fromUtc = null;
+            _toUtc = null;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task PickOwner(TeamMemberDto? member)
+    {
+        _member = member;
+        await LoadAsync();
+    }
+
+    private async Task PickFrom(DateTime? value)
+    {
+        _fromUtc = value;
+        await LoadAsync();
+    }
+
+    private async Task PickTo(DateTime? value)
+    {
+        _toUtc = value;
+        await LoadAsync();
+    }
+
+    private async Task LoadMembersAsync()
+    {
+        if (!Session.Can(Permissions.TeamManage)) return;
+
+        try
+        {
+            _members = await TeamApi.ListAsync(includeInactive: false);
+        }
+        catch (Exception)
+        {
+            _members = [];
+        }
+    }
+
+    private async Task LoadCurrencyAsync()
+    {
+        try
+        {
+            var money = await SettingsApi.GetMoneyContextAsync();
+            _currency = money.DefaultCurrencyCode;
+        }
+        catch (Exception)
+        {
+            _currency = null;
+        }
+    }
+
+    private void SetSourceSort(string key) => _sourceSort = key;
+    private void SetStageSort(string key) => _stageSort = key;
+    private void SetTeamSort(string key) => _teamSort = key;
+
+    private string M(decimal value, bool compact = false) => OrbitFormat.Money(value, _currency, compact);
+
+    private static string Pct(decimal rate) => OrbitFormat.Percent(Rate(rate));
+
+    private static int Rate(decimal percent) => (int)Math.Round(percent, MidpointRounding.AwayFromZero);
+
+    private static IReadOnlyList<T> Sorted<T>(IReadOnlyList<T> rows, string sort, string dir,
+        IReadOnlyDictionary<string, Func<T, IComparable>> keys)
+    {
+        if (!keys.TryGetValue(sort, out var pick)) return rows;
+
+        return dir == "asc" ? [.. rows.OrderBy(pick)] : [.. rows.OrderByDescending(pick)];
+    }
+
+    private RenderFragment? ExportActions(string kind)
+    {
+        if (!Session.Can(Permissions.ReportsExport)) return null;
+
+        RenderFragment fragment = @<text>
+            <Btn Variant="ghost" Size="sm" Icon="download"
+                 Busy="@(BusyFor(kind, ExportFormat.Csv))"
+                 OnClick="() => ExportAsync(kind, ExportFormat.Csv)">خروجی CSV</Btn>
+            <Btn Variant="ghost" Size="sm" Icon="download"
+                 Busy="@(BusyFor(kind, ExportFormat.Excel))"
+                 OnClick="() => ExportAsync(kind, ExportFormat.Excel)">خروجی Excel</Btn>
+        </text>;
+        return fragment;
+    }
+
+    private bool BusyFor(string kind, ExportFormat format) => _exporting == $"{kind}:{format}";
+
+    private async Task ExportAsync(string kind, ExportFormat format)
+    {
+        _exporting = $"{kind}:{format}";
+        try
+        {
+            var file = await ReportApi.ExportAsync(kind, Query(), format);
+            await DownloadAsync(file);
+            Toast.Success($"فایل {file.FileName} دانلود شد.");
+        }
+        catch (Exception ex)
+        {
+            Toast.Error(ex.Message);
+        }
+        finally
+        {
+            _exporting = null;
+        }
+    }
+
+    /// <summary>The export answer carries bytes, not a URL, so the browser half builds a Blob download.</summary>
+    private async Task DownloadAsync(ExportResult file)
+        => await JS.InvokeVoidAsync("orbitUi.download", file.FileName, file.ContentType,
+            Convert.ToBase64String(file.Content));
+}

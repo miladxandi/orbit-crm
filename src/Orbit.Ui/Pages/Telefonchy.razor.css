@@ -1,0 +1,343 @@
+/*
+ * Layout for the cloud-phone screen only. Spacing, colour and type come from the shared tokens in
+ * orbit-ui.css so the page follows light/dark themes like every other screen.
+ */
+
+.telf-block {
+    margin-block-start: var(--sp-4);
+}
+
+.telf-alert {
+    margin-block-start: var(--sp-3);
+}
+
+.telf-stack {
+    display: grid;
+    gap: var(--sp-4);
+}
+
+.telf-stack-tight {
+    display: grid;
+    gap: var(--sp-2);
+}
+
+.telf-fields {
+    margin-block-start: var(--sp-3);
+}
+
+.telf-actions {
+    margin-block-start: var(--sp-4);
+    flex-wrap: wrap;
+}
+
+.telf-skeleton {
+    display: grid;
+    gap: var(--sp-3);
+    padding: var(--sp-4);
+}
+
+/* The first column of a grid doubles as the mobile card heading, so it stays a two-line block. */
+.cell-lead {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.telf-dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: var(--sp-2) var(--sp-4);
+    margin: 0;
+}
+
+.telf-dl > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    border-inline-start: 2px solid var(--line);
+    padding-inline-start: var(--sp-2);
+}
+
+.telf-dl dt {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.telf-dl dd {
+    margin: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.telf-mono {
+    font-family: "Vazirmatn", ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .2px;
+}
+
+.telf-detail-head {
+    align-items: flex-start;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+}
+
+.telf-detail-title {
+    margin: 0;
+    font-size: 18px;
+}
+
+.telf-links {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-block-start: var(--sp-3);
+}
+
+.telf-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 4px var(--sp-2);
+    border-radius: var(--radius-pill);
+    background: var(--brand-pale);
+    color: var(--brand-dark);
+    font-size: 12px;
+    text-decoration: none;
+}
+
+.telf-link:hover {
+    background: var(--brand-ring);
+}
+
+.telf-section {
+    margin-block-start: var(--sp-4);
+    padding-block-start: var(--sp-3);
+    border-block-start: 1px solid var(--line);
+    display: grid;
+    gap: var(--sp-2);
+}
+
+.telf-section-title {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.telf-audio,
+.vm-audio {
+    width: 100%;
+    height: 36px;
+}
+
+.telf-progress {
+    margin-block-start: var(--sp-1);
+}
+
+.telf-summary {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.telf-slot {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    flex-wrap: wrap;
+}
+
+.telf-slot-value {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.event-mini {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--sp-2);
+}
+
+.event-mini li {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+}
+
+.telf-raw {
+    margin-block-start: var(--sp-4);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--canvas);
+}
+
+.telf-raw summary {
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.telf-raw pre {
+    margin: var(--sp-2) 0 0;
+    padding: var(--sp-2);
+    overflow: auto;
+    max-height: 280px;
+    font-size: 11px;
+    line-height: 1.6;
+    direction: ltr;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* Provider webhook payloads are left-to-right technical text inside a Persian page. */
+.pick-list {
+    list-style: none;
+    margin: var(--sp-3) 0 0;
+    padding: 0;
+    display: grid;
+    gap: var(--sp-1);
+}
+
+.pick-item {
+    display: grid;
+    gap: 2px;
+    width: 100%;
+    text-align: start;
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    cursor: pointer;
+}
+
+.pick-item:hover {
+    border-color: var(--brand-line);
+    background: var(--brand-pale);
+}
+
+.telf-pick-search {
+    display: grid;
+    gap: var(--sp-1);
+    min-width: 0;
+}
+
+.vm-list,
+.line-list,
+.exten-list,
+.op-list {
+    display: grid;
+    gap: var(--sp-2);
+}
+
+.vm-item {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.vm-item--new {
+    border-inline-start: 3px solid var(--brand);
+}
+
+.vm-main {
+    display: grid;
+    gap: var(--sp-1);
+    min-width: 0;
+}
+
+.vm-actions {
+    flex-wrap: wrap;
+}
+
+.line-item,
+.op-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    flex-wrap: wrap;
+}
+
+.exten-item {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+
+.exten-name {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+}
+
+.exten-link {
+    align-items: flex-end;
+}
+
+.hook-row {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--sp-2);
+}
+
+.city-list {
+    list-style: none;
+    margin: var(--sp-2) 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: var(--sp-1) var(--sp-3);
+    max-height: 320px;
+    overflow: auto;
+}
+
+.city-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding-block: 2px;
+    border-block-end: 1px solid var(--line);
+    font-size: 12px;
+}
+
+.telf-success {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    border: 1px solid var(--success);
+    background: var(--success-pale);
+    color: var(--success-ink);
+    border-radius: var(--radius);
+    padding: var(--sp-3);
+    font-size: 13px;
+}
+
+@media (max-width: 720px) {
+    .telf-dl {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .hook-row {
+        align-items: stretch;
+        flex-direction: column;
+    }
+}

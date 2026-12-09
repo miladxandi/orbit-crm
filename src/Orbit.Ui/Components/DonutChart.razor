@@ -1,0 +1,70 @@
+@namespace Orbit.Ui.Components
+
+<div class="chart-donut">
+    <div class="chart-donut-ring">
+        <OrbitChart Ring="true" Spec="Spec()" AriaLabel="@AriaLabel" />
+        <div class="chart-donut-center">
+            <span class="chart-donut-total orbit-num">@Center(Total)</span>
+            @if (!string.IsNullOrEmpty(Caption))
+            {
+                <span class="chart-donut-caption">@Caption</span>
+            }
+        </div>
+    </div>
+
+    @if (ShowLegend)
+    {
+        <ul class="chart-legend">
+            @foreach (var arc in Arcs())
+            {
+                <li>
+                    <span class="stage-dot" style="background:@arc.Color"></span>
+                    <span class="chart-legend-label">@OrbitFormat.Digits(arc.Point.Label)</span>
+                    <span class="chart-legend-value orbit-num">@Text(arc.Point.Value)</span>
+                    <span class="chart-legend-share orbit-num">@OrbitFormat.Number(arc.Share, 1)٪</span>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<ChartPoint> Points { get; set; } = [];
+    [Parameter] public Func<decimal, string>? ValueText { get; set; }
+    // A full money string is wider than the hole; a page reading amounts passes the compact form here.
+    [Parameter] public Func<decimal, string>? TotalText { get; set; }
+    [Parameter] public string? Caption { get; set; }
+    [Parameter] public bool ShowLegend { get; set; } = true;
+    [Parameter] public string AriaLabel { get; set; } = "نمودار دونات";
+    [Parameter] public int Height { get; set; } = 196;
+
+    private decimal Total => Points.Sum(p => p.Value);
+
+    private string Text(decimal value) => ValueText?.Invoke(value) ?? OrbitFormat.Number(value);
+
+    private string Center(decimal value) => TotalText?.Invoke(value) ?? Text(value);
+
+    private ChartSpec Spec() => ChartSpecs.Ring(Points, Text, Height);
+
+    private record Slice(ChartPoint Point, decimal Share, string Color);
+
+    /// <summary>
+    /// The ring paints itself; these rows are the readable part of the chart, and they take the same
+    /// colour order the spec sends so a slice always matches its line.
+    /// </summary>
+    private List<Slice> Arcs()
+    {
+        var list = new List<Slice>();
+        if (Total <= 0) return list;
+
+        var index = 0;
+        foreach (var point in Points.Where(p => p.Value > 0))
+        {
+            var share = point.Value / Total * 100m;
+            list.Add(new Slice(point, share, point.Color ?? ChartSpecs.Ramp[index % ChartSpecs.Ramp.Length]));
+            index++;
+        }
+
+        return list;
+    }
+}

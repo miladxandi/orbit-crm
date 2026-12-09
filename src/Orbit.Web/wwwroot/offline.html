@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f7fb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111217" media="(prefers-color-scheme: dark)" />
+    <title>اتصال برقرار نیست | اوربیت</title>
+
+    <!-- Everything this page needs is inside the shell cache, including the face it typesets with:
+         an offline page that falls back to a system font looks like a different product. -->
+    <style>
+        @font-face {
+            font-family: Vazirmatn;
+            src: url('/_content/Orbit.Ui/fonts/vazirmatn-var.woff2') format('woff2-variations');
+            font-weight: 100 900;
+            font-display: block;
+        }
+
+        :root {
+            --surface: #f6f7fb;
+            --card: #ffffff;
+            --ink: #171922;
+            --muted: #6b7186;
+            --line: #e3e6ef;
+            --brand: #5546de;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --surface: #111217;
+                --card: #191b22;
+                --ink: #eceef5;
+                --muted: #9aa1b5;
+                --line: #262a35;
+                --brand: #8477ff;
+            }
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            min-height: 100%;
+            background: var(--surface);
+            color: var(--ink);
+        }
+
+        body {
+            font-family: Vazirmatn, system-ui, sans-serif;
+            display: grid;
+            place-items: center;
+            padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+        }
+
+        main {
+            width: min(440px, 100%);
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            padding: 32px 24px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+
+        img { width: 64px; height: 64px; display: block; }
+
+        h1 { font-size: 20px; font-weight: 700; margin: 8px 0 0; }
+
+        p { font-size: 14px; line-height: 1.9; color: var(--muted); margin: 0; }
+
+        button {
+            font: inherit;
+            font-weight: 600;
+            color: #fff;
+            background: var(--brand);
+            border: 0;
+            border-radius: 999px;
+            padding: 12px 24px;
+            margin-top: 12px;
+            cursor: pointer;
+            min-height: 44px;
+        }
+
+        button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    </style>
+</head>
+
+<body>
+    <main>
+        <img src="/_content/Orbit.Ui/img/orbit-logo.svg" alt="اوربیت" />
+        <h1>اتصال به سرور اوربیت برقرار نیست</h1>
+        <p>
+            این دستگاه به اینترنت یا به سرور سامانه دسترسی ندارد. اطلاعات مشتریان و پیگیری‌ها روی همین
+            دستگاه ذخیره نمی‌شود؛ به محض رسیدن اتصال، همان صفحه‌ای که خواسته بودید باز می‌شود.
+        </p>
+        <button type="button" onclick="location.reload()">تلاش دوباره</button>
+    </main>
+</body>
+
+</html>

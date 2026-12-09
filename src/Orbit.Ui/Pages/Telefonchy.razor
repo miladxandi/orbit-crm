@@ -1,0 +1,2253 @@
+@page "/telefonchy"
+@namespace Orbit.Ui.Pages
+@using System.IO
+@implements IAsyncDisposable
+@inject ITelefonchyService Phone
+@inject ITeamService TeamApi
+@inject ILeadService LeadApi
+@inject IAccountService AccountApi
+@inject IContactService ContactApi
+@inject IOpportunityService DealApi
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+<PageTitle>تلفن ابری</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">تلفن ابری</h1>
+        <p class="orbit-page-sub">@HeadlineText</p>
+    </div>
+    <div class="row">
+        @if (CanDial)
+        {
+            <Btn Variant="primary" Icon="phone-outgoing" OnClick="OpenDial">تماس سریع</Btn>
+        }
+        @if (CanManage)
+        {
+            <Btn Variant="outline" Icon="refresh" Busy="@(_syncing || _busy)" OnClick="SyncCallsNowAsync">همگام‌سازی تماس‌ها</Btn>
+        }
+    </div>
+</div>
+
+@if (!CanView)
+{
+    <StatePanel Icon="telefonchy" Title="دسترسی به تلفن ابری ندارید"
+                Body="برای دیدن گزارش تماس‌ها و تنظیمات اتصال تلفنچی به مجوز مشاهدهٔ تلفن ابری نیاز دارید.">
+        <Actions>
+            <a class="btn btn-outline btn-sm" href="/">بازگشت به داشبورد</a>
+        </Actions>
+    </StatePanel>
+}
+else if (_loading)
+{
+    <div class="grid grid-kpi" aria-busy="true">
+        @for (var i = 0; i < 4; i++)
+        {
+            <div class="card telf-skeleton"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
+        }
+    </div>
+    <div class="telf-block"><Loading Rows="4" /></div>
+}
+else if (_overview is not { } view)
+{
+    <StatePanel Icon="alert" Title="تلفن ابری بارگذاری نشد" Body="@(_error ?? "چیزی از سرویس نرسید.")">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <div class="grid grid-kpi">
+        <KpiCard Label="تماس‌های ثبت‌شده" Display="@OrbitFormat.Number(view.Counters.TotalCalls)"
+                 Hint="@AnswerHint" />
+        <KpiCard Label="بی‌نام‌ونشان" Display="@OrbitFormat.Number(view.Counters.Unmatched)"
+                 Hint="شماره‌ای که به رکوردی وصل نشده" />
+        <KpiCard Label="حجم گفتگو" Display="@Clock(view.Counters.TalkSeconds)" Hint="@RecordingHint" />
+        <KpiCard Label="رویداد امروز" Display="@OrbitFormat.Number(view.Counters.EventsToday)"
+                 Hint="وب‌هوک‌های رسیدهٔ امروز" />
+    </div>
+
+    @if (!view.Status.HasToken)
+    {
+        <div class="alert alert--warning telf-alert">
+            <div>
+                <strong>اتصال برقرار نشده.</strong>
+                توکن وب‌سرویس تلفنچی ذخیره نشده است؛ بدون آن نه وب‌هوک‌ها می‌رسند و نه گزارش تماس‌ها.
+            </div>
+            @if (CanManage)
+            {
+                <Btn Variant="outline" Size="sm" Icon="settings" OnClick="OpenSettingsTab">تنظیم اتصال</Btn>
+            }
+        </div>
+    }
+    else if (!view.Status.Enabled)
+    {
+        <div class="alert alert--info telf-alert">
+            توکن ذخیره شده اما همگام‌سازی خودکار خاموش است؛ فهرست تماس‌ها تا روشن کردن آن به‌روز نمی‌شود.
+        </div>
+    }
+
+    @if (view.Status.LastError is { Length: > 0 } lastError)
+    {
+        <div class="alert alert--danger telf-alert">
+            <div><strong>آخرین خطای سرویس:</strong> @lastError</div>
+            <span class="small muted">@OrbitFormat.Relative(view.Status.UpdatedAtUtc, Session.TimeZoneId)</span>
+        </div>
+    }
+
+    <div class="telf-block">
+        <Tabs Items="TabItems" Active="@_tab" ActiveChanged="SetTabAsync" />
+    </div>
+
+    @if (_error is { Length: > 0 } soft)
+    {
+        <div class="alert alert--danger telf-alert">@soft</div>
+    }
+
+    @if (_tab == "calls")
+    {
+        <div class="telf-block">
+            <FilterBar @bind-Q="_q" OnSearch="LoadCallsAsync" OnClear="LoadCallsAsync" Busy="@_busy"
+                       Placeholder="شماره، نام، Cuid یا یادداشت…">
+                <Fields>
+                    <SelectField TValue="string" Items="_directions" Value="@_fDirection"
+                                 TextField="OrbitLabels.TelefonchyDirectionLabel" Placeholder="جهت تماس"
+                                 ValueChanged="@(async v => { _fDirection = v; await LoadCallsAsync(); })" />
+                    <SelectField TValue="TelefonchyMatchState" Items="_matchStates" Value="@_fMatch.GetValueOrDefault()"
+                                 TextField="OrbitLabels.TelefonchyMatchLabel" Placeholder="تطبیق"
+                                 ValueChanged="@(async v => { _fMatch = v == default ? null : v; await LoadCallsAsync(); })" />
+                    <SelectField TValue="TelefonchyAnalysisState" Items="_analysisStates" Value="@_fAnalysis.GetValueOrDefault()"
+                                 TextField="OrbitLabels.TelefonchyAnalysisLabel" Placeholder="تحلیل"
+                                 ValueChanged="@(async v => { _fAnalysis = v == default ? null : v; await LoadCallsAsync(); })" />
+                    <SelectField TValue="string" Items="_recordingFilters" Value="@_fRecording"
+                                 TextField="RecordingLabel" Placeholder="ضبط مکالمه"
+                                 ValueChanged="@(async v => { _fRecording = v; await LoadCallsAsync(); })" />
+                    <SelectField TValue="string" Items="_extenNumbers" Value="@_fExten" Placeholder="داخلی"
+                                 ValueChanged="@(async v => { _fExten = v; await LoadCallsAsync(); })" />
+                    <SelectField TValue="TeamMemberDto" Items="_members" KeyField="@(m => m.Id.ToString())"
+                                 TextField="@(m => m.DisplayName)" Value="@_fOwner" Placeholder="مسئول"
+                                 ValueChanged="@(async v => { _fOwner = v; await LoadCallsAsync(); })" />
+                    <JalaliDateField Label="از تاریخ" Value="@_fFrom" Disabled="@_busy"
+                                     ValueChanged="@(async v => { _fFrom = v; await LoadCallsAsync(); })" />
+                    <JalaliDateField Label="تا تاریخ" Value="@_fTo" Disabled="@_busy"
+                                     ValueChanged="@(async v => { _fTo = v; await LoadCallsAsync(); })" />
+                </Fields>
+                <Actions>
+                    @if (HasCallFilters)
+                    {
+                        <Btn Variant="ghost" Size="sm" Icon="close" OnClick="ClearCallFiltersAsync">پاک کردن فیلترها</Btn>
+                    }
+                </Actions>
+            </FilterBar>
+        </div>
+
+        <div class="telf-block">
+            <DataGrid TItem="TelefonchyCallDto" Items="@(_calls ?? [])" Columns="CallCols" Loading="_busy"
+                      Sort="@_sort" SortChanged="OnSortChangedAsync" Dir="@_dir" DirChanged="OnDirChangedAsync"
+                      Page="@_page" PageChanged="OnPageChangedAsync" PageSize="@_pageSize" TotalCount="@_total"
+                      OnRowClick="OpenCallAsync" EmptyTitle="@CallsEmptyTitle" EmptyBody="@CallsEmptyBody" />
+        </div>
+    }
+
+    @if (_tab == "events")
+    {
+        <div class="telf-block">
+            <FilterBar @bind-Q="_evQ" OnSearch="LoadEventsAsync" OnClear="LoadEventsAsync" Busy="@_evBusy"
+                       Placeholder="Cuid، شماره، نام رویداد یا کلید فشارد…">
+                <Fields>
+                    <SelectField TValue="TelefonchyEventKind" Items="_eventKinds" Value="@_evKind.GetValueOrDefault()"
+                                 TextField="OrbitLabels.TelefonchyEventKindLabel" Placeholder="نوع رویداد"
+                                 ValueChanged="@(async v => { _evKind = v == default ? null : v; await LoadEventsAsync(); })" />
+                    <SelectField TValue="TelefonchyEventState" Items="_eventStates" Value="@_evState.GetValueOrDefault()"
+                                 TextField="OrbitLabels.TelefonchyEventStateLabel" Placeholder="وضعیت پردازش"
+                                 ValueChanged="@(async v => { _evState = v == default ? null : v; await LoadEventsAsync(); })" />
+                    <JalaliDateField Label="از تاریخ" Value="@_evFrom" Disabled="@_evBusy"
+                                     ValueChanged="@(async v => { _evFrom = v; await LoadEventsAsync(); })" />
+                    <JalaliDateField Label="تا تاریخ" Value="@_evTo" Disabled="@_evBusy"
+                                     ValueChanged="@(async v => { _evTo = v; await LoadEventsAsync(); })" />
+                </Fields>
+            </FilterBar>
+        </div>
+
+        <div class="telf-block">
+            <DataGrid TItem="TelefonchyEventDto" Items="@(_events ?? [])" Columns="EventCols" Loading="_evBusy"
+                      Page="@_evPage" PageChanged="OnEventPageChangedAsync" PageSize="@_evPageSize" TotalCount="@_evTotal"
+                      OnRowClick="OpenEventAsync"
+                      EmptyTitle="رویدادی از تلفنچی نرسیده است"
+                      EmptyBody="نشانهٔ وب‌هوک رویداد را در پنل تلفنچی ثبت کنید؛ زنگ خوردن، پایان تماس و کلیدهای تلفن‌گویا همین‌جا می‌آیند." />
+        </div>
+    }
+
+    @if (_tab == "voicemail")
+    {
+        <div class="grid grid-2 telf-block">
+            <Card Title="پیام‌های صوتی" Subtitle="@VoicemailSubtitle">
+                <Actions>
+                    <Btn Variant="ghost" Size="sm" Icon="refresh" Busy="@_vmBusy" OnClick="LoadVoicemailsAsync">تازه‌سازی</Btn>
+                </Actions>
+                <ChildContent>
+                    @if (_vmBusy)
+                    {
+                        <Loading Rows="3" />
+                    }
+                    else if (_voicemails is not { Count: > 0 })
+                    {
+                        <StatePanel Icon="note" Title="پیام صوتی ذخیره نشده"
+                                    Body="تلفنچی فهرست صندوق صوتی را در وب‌سرویس منتشر نمی‌کند؛ فایل‌ها با همان file_id دریافت می‌شوند که در وب‌هوک گزارش تماس می‌آید." />
+                    }
+                    else
+                    {
+                        <div class="vm-list">
+                            @foreach (var vm in _voicemails)
+                            {
+                                <div class="vm-item @(vm.IsHeard ? "" : "vm-item--new")">
+                                    <div class="vm-main">
+                                        <div class="row">
+                                            <strong>@VmTitle(vm)</strong>
+                                            @if (vm.IsHeard)
+                                            {
+                                                <Badge Tone="Tone.Neutral" Label="شنیده شد" />
+                                            }
+                                            else
+                                            {
+                                                <Badge Tone="Tone.Brand" Label="نو" />
+                                            }
+                                        </div>
+                                        <p class="small muted">@VmMeta(vm)</p>
+                                        <audio id="@VmAudioId(vm)" controls class="vm-audio"></audio>
+                                    </div>
+                                    <div class="row vm-actions">
+                                        <Btn Variant="primary" Size="sm" Icon="play" Busy="@(_vmLoadingId == vm.Id)"
+                                             OnClick="() => PlayVoicemailAsync(vm)">پخش</Btn>
+                                        <Btn Variant="outline" Size="sm" Icon="download" Busy="@(_vmLoadingId == vm.Id)"
+                                             OnClick="() => DownloadVoicemailAsync(vm)">دانلود</Btn>
+                                        @if (!vm.IsHeard)
+                                        {
+                                            <Btn Variant="ghost" Size="sm" Icon="check" OnClick="() => MarkHeardAsync(vm)">شنیده شد</Btn>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="دریافت با شناسه فایل" Subtitle="وقتی file_id را از وب‌هوک یا پیامک تلفنچی می‌گیرید">
+                <ChildContent>
+                    <TextField Label="شناسه فایل (file_id)" @bind-Value="@_vmFileId" MaxLength="64"
+                               Placeholder="مثلاً ۱۲۳۴۵"
+                               Hint="فایل در حافظهٔ سرور ذخیره می‌شود و در فهرست کنار همین‌جا ظاهر می‌گردد." />
+                    <div class="row telf-actions">
+                        <Btn Variant="primary" Icon="download" Busy="@_vmFetching"
+                             Disabled="@string.IsNullOrWhiteSpace(_vmFileId)" OnClick="FetchVoicemailByIdAsync">دریافت فایل</Btn>
+                    </div>
+                    @if (_voicemails is { Count: > 0 } stored)
+                    {
+                        <p class="small muted">@OrbitFormat.Number(stored.Count) فایل در حافظهٔ سرور نگه داشته شده است.</p>
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+    }
+
+    @if (_tab == "lines")
+    {
+        <div class="grid grid-2 telf-block">
+            <Card Title="خطوط سرویس" Subtitle="@LinesSubtitle">
+                <ChildContent>
+                    @if (view.Lines.Count == 0)
+                    {
+                        <StatePanel Icon="telefonchy" Title="خطی شناخته نشده"
+                                    Body="پس از ذخیرهٔ توکن، فهرست سرویس‌ها از تلفنچی خوانده و در همین‌جا نمایش داده می‌شود." />
+                    }
+                    else
+                    {
+                        <div class="line-list">
+                            @foreach (var line in view.Lines)
+                            {
+                                <div class="line-item">
+                                    <div>
+                                        <strong>@OrbitFormat.Phone(line.Number)</strong>
+                                        <p class="small muted">@LineMeta(line)</p>
+                                    </div>
+                                    <div class="row">
+                                        <Badge Tone="Tone.Info" Label="@($"اعتبار {OrbitFormat.Number(line.CreditValue ?? 0)}")" />
+                                        @if (line.CreditExpiresAt is { Length: > 0 } expires)
+                                        {
+                                            <Badge Tone="Tone.Neutral" Label="@OrbitFormat.Digits(expires)" />
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="داخلی‌ها و کاربران" Subtitle="@ExtensionsSubtitle">
+                <ChildContent>
+                    @if (view.Extensions.Count == 0)
+                    {
+                        <StatePanel Icon="user" Title="داخلی‌ای ثبت نشده"
+                                    Body="با دکمهٔ «همگام‌سازی دفترچه» در بخش اتصال، داخلی‌ها و اپراتورها از تلفنچی خوانده می‌شوند." />
+                    }
+                    else
+                    {
+                        <div class="exten-list">
+                            @foreach (var exten in view.Extensions)
+                            {
+                                <div class="exten-item">
+                                    <div class="exten-name">
+                                        <strong>@OrbitFormat.Digits(exten.Number)</strong>
+                                        <span class="small muted">@(exten.Name ?? "بی‌نام")</span>
+                                    </div>
+                                    @if (CanManage)
+                                    {
+                                        <div class="row exten-link">
+                                            <div class="grow">
+                                                <SelectField TValue="TeamMemberDto" Items="_members"
+                                                             KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                                                             Value="@OwnerOf(exten)" Placeholder="بدون کاربر"
+                                                             ValueChanged="@(v => SetExtensionOwner(exten, v))" />
+                                            </div>
+                                            <Btn Variant="outline" Size="sm" Icon="check" Busy="@(_assigning == exten.Number)"
+                                                 OnClick="() => AssignAsync(exten)">ذخیره</Btn>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <Badge Tone="@(exten.UserId is null ? Tone.Neutral : Tone.Success)"
+                                               Label="@(exten.UserName ?? "بدون کاربر")" />
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+
+            <Card Title="وضعیت اپراتورها" Subtitle="@OperatorsSubtitle">
+                <ChildContent>
+                    @if (view.Operators.Count == 0)
+                    {
+                        <StatePanel Icon="user" Title="وضعیتی خوانده نشده"
+                                    Body="هر همگام‌سازی، وضعیت آنلاین/آفلاین اپراتورها را از سرویس می‌گیرد." />
+                    }
+                    else
+                    {
+                        <div class="op-list">
+                            @foreach (var op in view.Operators)
+                            {
+                                <div class="op-item">
+                                    <Badge Tone="@(op.IsOnline ? Tone.Success : Tone.Neutral)" Dot="true"
+                                           Label="@(op.StateLabel ?? (op.IsOnline ? "آماده" : "آفلاین"))" />
+                                    <div>
+                                        <strong>@(op.Name ?? OrbitFormat.Digits(op.Exten))</strong>
+                                        <p class="small muted">@OperatorMeta(op)</p>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+    }
+
+    @if (_tab == "outbound")
+    {
+        <div class="telf-block">
+            <DataGrid TItem="TelefonchySmartCallDto" Items="@(_smart ?? [])" Columns="SmartCols" Loading="_smartBusy"
+                      EmptyTitle="تماس سریعی از این برنامه شروع نشده"
+                      EmptyBody="با دکمهٔ «تماس سریع» شماره را بگیرید؛ اول داخلی شما و بعد مقصد از سمت سرویس زنگ می‌خورد.">
+                <EmptyActions>
+                    @if (CanDial)
+                    {
+                        <Btn Variant="primary" Size="sm" Icon="phone-outgoing" OnClick="OpenDial">تماس سریع</Btn>
+                    }
+                </EmptyActions>
+            </DataGrid>
+        </div>
+    }
+
+    @if (_tab == "settings" && CanManage)
+    {
+        <div class="grid grid-sidebar telf-block">
+            <div class="telf-stack">
+                <Card Title="اتصال به وب‌سرویس تلفنچی" Subtitle="توکن فقط روی سرور می‌ماند و هرگز به برنامه برنمی‌گردد.">
+                    <ChildContent>
+                        @if (_settingsError is { Length: > 0 } settingsError)
+                        {
+                            <div class="alert alert--danger telf-alert">@settingsError</div>
+                        }
+                        @if (_settingsOk is { Length: > 0 } settingsOk)
+                        {
+                            <div class="alert telf-success telf-alert">@settingsOk</div>
+                        }
+
+                        <SwitchField Label="اتصال فعال" Value="@_sEnabled" ValueChanged="@(v => _sEnabled = v)"
+                                     Hint="با خاموشی، همگام‌سازی خودکار متوقف می‌شود؛ وب‌هوک‌های رسیده بازم ذخیره می‌شوند." />
+
+                        <div class="grid-2 telf-fields">
+                            <TextField Label="آدرس وب‌سرویس" @bind-Value="@_sBaseUrl" Required="true" MaxLength="300"
+                                       Placeholder="نشانی کامل وب‌سرویس"
+                                       Hint="آدرس باید با https شروع شود." />
+                            <TextField Label="توکن وب‌سرویس" HtmlType="password" @bind-Value="@_sToken" MaxLength="300"
+                                       Placeholder="@TokenPlaceholder" AutoComplete="new-password"
+                                       Hint="خالی بگذارید تا توکن فعلی حفظ شود." />
+                        </div>
+
+                        <div class="grid-2 telf-fields">
+                            <SelectField TValue="string" Items="_serviceIds" Label="خط پیش‌فرض (service_id)"
+                                         Value="@_sServiceId" Placeholder="همهٔ خطوط"
+                                         ValueChanged="@(v => _sServiceId = v ?? "")"
+                                         Hint="خالی بگذارید تا گزارش همهٔ خطوط خوانده شود." />
+                            <SelectField TValue="string" Items="_zonesWithStored" Label="منطقهٔ زمانی" Required="true"
+                                         Value="@_sTimeZone" ValueChanged="@(v => _sTimeZone = v ?? "Asia/Tehran")"
+                                         Hint="ساعت تماس‌ها با همین منطقه خوانده و ذخیره می‌شود." />
+                        </div>
+
+                        <div class="grid-2 telf-fields">
+                            <SelectField TValue="TeamMemberDto" Items="_members" Label="مالک پیش‌فرض تماس‌ها"
+                                         KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                                         Value="@_sDefaultOwner" Placeholder="انتخاب کنید"
+                                         ValueChanged="@(v => _sDefaultOwner = v)"
+                                         Hint="تماسی که شماره‌اش به کسی وصل نشد، به این کاربر می‌رسد." />
+                            <NumberField Label="فاصلهٔ همگام‌سازی" Suffix="دقیقه" Value="@_sSyncInterval"
+                                         ValueChanged="@(v => _sSyncInterval = v)"
+                                         Hint="کمتر از پنج دقیقه به سرویس فشار می‌آورد." />
+                        </div>
+
+                        <div class="telf-stack telf-fields">
+                            <SwitchField Label="ثبت خودکار در CRM" Value="@_sAutoLog" ValueChanged="@(v => _sAutoLog = v)"
+                                         Hint="هر تماس وصل‌شده به یک رکورد تماس و فعالیت تبدیل می‌شود." />
+                            <SwitchField Label="تطبیق با شماره" Value="@_sAutoMatch" ValueChanged="@(v => _sAutoMatch = v)"
+                                         Hint="با خاموشی، تطبیق فقط از راه شمارهٔ داخلی انجام می‌شود." />
+                            <SwitchField Label="تحلیل خودکار تماس" Value="@_sAutoAnalysis"
+                                         ValueChanged="@(v => _sAutoAnalysis = v)"
+                                         Hint="خلاصه و پیامد هر مکالمهٔ وصل‌شده به‌طور خودکار از تلفنچی گرفته و در کارت مشتری ثبت می‌شود." />
+                            <SwitchField Label="دریافت ضبط مکالمه‌ها" Value="@_sFetch" ValueChanged="@(v => _sFetch = v)"
+                                         Hint="صوت در حافظهٔ سرور ذخیره می‌شود، نه در مرورگر." />
+                            <SwitchField Label="چرخش کلید وب‌هوک" Value="@_sRotate" ValueChanged="@(v => _sRotate = v)"
+                                         Hint="با ذخیره، نشانه‌های فعلی باطل و نشانه‌های تازه ساخته می‌شود؛ باید دوباره در پنل تلفنچی وارد شوند." />
+                        </div>
+
+                        <div class="row telf-actions">
+                            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveAsync">ذخیره تنظیمات</Btn>
+                            <Btn Variant="outline" Icon="refresh" Busy="@_testBusy" OnClick="TestAsync">آزمایش اتصال</Btn>
+                            <Btn Variant="ghost" Icon="user" Busy="@_syncingDir" OnClick="SyncDirectoryNowAsync">همگام‌سازی دفترچه</Btn>
+                        </div>
+
+                        @if (_test is { } test)
+                        {
+                            <div class="alert @(test.Ok ? "telf-success" : "alert--danger") telf-alert">
+                                <div>@test.Message</div>
+                                <p class="small">@TestMeta(test)</p>
+                                @if (test.Error is { Length: > 0 } testError)
+                                {
+                                    <p class="small">@testError</p>
+                                }
+                            </div>
+                        }
+                    </ChildContent>
+                </Card>
+
+                <Card Title="نشانهٔ وب‌هوک‌ها" Subtitle="این آدرس‌ها را در پنل تلفنچی وارد کنید">
+                    <ChildContent>
+                        <div class="telf-stack">
+                            @foreach (var hook in HookRows)
+                            {
+                                <div class="hook-row">
+                                    <div class="grow">
+                                        <TextField Label="@hook.Label" Value="@hook.Url" Readonly="true" Hint="@hook.Hint" />
+                                    </div>
+                                    <Btn Variant="outline" Size="sm" Icon="copy" Title="کپی آدرس"
+                                         Disabled="@string.IsNullOrEmpty(hook.Url)" OnClick="() => CopyAsync(hook.Url)">کپی</Btn>
+                                </div>
+                            }
+                            @if (_rotateWarned)
+                            {
+                                <div class="alert alert--warning telf-alert">
+                                    کلید وب‌هوک تازه ساخته شده است؛ آدرس‌های قبلی در پنل تلفنچی دیگر کار نمی‌کنند.
+                                </div>
+                            }
+                        </div>
+                        <div class="alert alert--info telf-alert">
+                            تلفنچی وب‌هوک را فقط به آدرس عمومی HTTPS می‌فرستد. روی سرور، آدرس بیرونی برنامه را در
+                            <code>Orbit:Integrations:PublicBaseUrl</code> تنظیم کنید تا آدرس کامل همین‌جا ظاهر شود.
+                        </div>
+                    </ChildContent>
+                </Card>
+            </div>
+
+            <div class="telf-stack">
+                <Card Title="وضعیت همگام‌سازی">
+                    <ChildContent>
+                        <dl class="telf-dl">
+                            <div><dt>آخرین گزارش تماس‌ها</dt><dd><DateText Utc="@_status?.LastCallSyncAtUtc" ShowTime="true" Relative="true" /></dd></div>
+                            <div><dt>آخرین وضعیت اپراتورها</dt><dd><DateText Utc="@_status?.LastOperatorSyncAtUtc" ShowTime="true" Relative="true" /></dd></div>
+                            <div><dt>آخرین وب‌هوک رسیده</dt><dd><DateText Utc="@_status?.LastWebhookAtUtc" ShowTime="true" Relative="true" /></dd></div>
+                            <div><dt>به‌روزرسانی تنظیمات</dt><dd><DateText Utc="@_status?.UpdatedAtUtc" ShowTime="true" /></dd></div>
+                            <div><dt>مالک پیش‌فرض</dt><dd>@(_status?.DefaultOwnerName ?? "—")</dd></div>
+                            <div><dt>ساعت سرور تلفنچی</dt><dd>@ServerTimeText</dd></div>
+                        </dl>
+                        <div class="row telf-actions">
+                            <Btn Variant="outline" Size="sm" Icon="clock" Busy="@_serverTimeBusy" OnClick="LoadServerTimeAsync">ساعت سرویس</Btn>
+                            <Btn Variant="ghost" Size="sm" Icon="refresh" Busy="@_syncing" OnClick="SyncCallsNowAsync">گزارش تماس‌ها</Btn>
+                        </div>
+                    </ChildContent>
+                </Card>
+
+                <Card Title="شهرها و مراکز استان‌ها" Subtitle="فهرست شناخته‌شدهٔ تلفنچی برای شماره‌ها">
+                    <ChildContent>
+                        <div class="input-affix">
+                            <span class="input-icon" aria-hidden="true">⌕</span>
+                            <input class="input-affix-field" type="search" placeholder="نام شهر یا کد مکان…"
+                                   aria-label="جستجوی شهر" value="@_cityQ" @oninput="OnCityFilter" />
+                        </div>
+                        @if (_citiesBusy)
+                        {
+                            <div class="telf-fields"><Loading Rows="2" /></div>
+                        }
+                        else if (_cities is null)
+                        {
+                            <div class="row telf-actions">
+                                <Btn Variant="outline" Size="sm" Icon="refresh" OnClick="LoadCitiesAsync">خواندن شهرها</Btn>
+                            </div>
+                        }
+                        else if (CityMatches.Count == 0)
+                        {
+                            <p class="small muted">شهری با این نام یا کد پیدا نشد.</p>
+                        }
+                        else
+                        {
+                            <p class="small muted telf-fields">@CityCountText</p>
+                            <ul class="city-list">
+                                @foreach (var city in CityMatches.Take(40))
+                                {
+                                    <li>
+                                        <span>@city.Name</span>
+                                        <span class="small muted">@OrbitFormat.Digits(city.LocationId)</span>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </ChildContent>
+                </Card>
+            </div>
+        </div>
+    }
+}
+
+<Modal IsOpen="@_detailOpen" Title="جزئیات تماس" Wide="true" Dismissable="@(!_detailBusy)" OnClose="CloseDetail">
+    <ChildContent>
+        @if (_detailBusy)
+        {
+            <Loading Rows="4" />
+        }
+        else if (_detail is not { } detail)
+        {
+            <div class="alert alert--danger telf-alert">@(_detailError ?? "چیزی از سرویس نرسید.")</div>
+        }
+        else
+        {
+            var call = detail.Call;
+            <div class="row-between telf-detail-head">
+                <div>
+                    <h3 class="telf-detail-title">@DetailTitle(call)</h3>
+                    <p class="small muted">@DetailSub(call)</p>
+                </div>
+                <div class="row">
+                    <Badge Tone="@OrbitLabels.TelefonchyDirectionTone(call.DirectionRaw)"
+                           Label="@OrbitLabels.TelefonchyDirectionLabel(call.DirectionRaw)" />
+                    <StatusBadge Value="@call.MatchState" />
+                    <StatusBadge Value="@call.Origin" />
+                </div>
+            </div>
+
+            <dl class="telf-dl">
+                <div><dt>زمان زنگ</dt><dd><DateText Utc="@call.RingAtUtc" ShowTime="true" /></dd></div>
+                <div><dt>شروع گفتگو</dt><dd><DateText Utc="@call.StartedAtUtc" ShowTime="true" /></dd></div>
+                <div><dt>پایان</dt><dd><DateText Utc="@call.EndedAtUtc" ShowTime="true" /></dd></div>
+                <div><dt>مدت گفتگو</dt><dd>@Clock(call.TalkSeconds)</dd></div>
+                <div><dt>انتظار</dt><dd>@Clock(call.WaitSeconds)</dd></div>
+                <div><dt>وضعیت سرویس</dt><dd>@(call.StatusRaw ?? "—")</dd></div>
+                <div><dt>مسئول</dt><dd>@call.OwnerName</dd></div>
+                <div><dt>شناسه یکتا</dt><dd class="telf-mono">@call.Cuid</dd></div>
+                @if (call.TrunkNumber is { Length: > 0 } trunk)
+                {
+                    <div><dt>ترانک</dt><dd>@OrbitFormat.Phone(trunk)</dd></div>
+                }
+                @if (call.ProviderNote is { Length: > 0 } note)
+                {
+                    <div><dt>یادداشت سرویس</dt><dd>@note</dd></div>
+                }
+            </dl>
+
+            <div class="row telf-links">
+                @if (call.LeadId is { } leadId)
+                {
+                    <a class="telf-link" href="/leads/@leadId">سرنخ: @(call.LeadName ?? "—")</a>
+                }
+                @if (call.AccountId is { } accountId)
+                {
+                    <a class="telf-link" href="/customers/@accountId">مشتری: @(call.AccountName ?? "—")</a>
+                }
+                @if (call.ContactId is { } contactId)
+                {
+                    <a class="telf-link" href="/contacts/@contactId">مخاطب: @(call.ContactName ?? "—")</a>
+                }
+                @if (call.OpportunityId is { } dealId)
+                {
+                    <a class="telf-link" href="/deals/@dealId">فرصت: @(call.OpportunityTitle ?? "—")</a>
+                }
+                @if (call.CallId is { } crmCallId)
+                {
+                    <a class="telf-link" href="/calls/@crmCallId">رکورد تماس در CRM</a>
+                }
+            </div>
+
+            <div class="telf-section">
+                <h4 class="telf-section-title">ضبط مکالمه</h4>
+                <div class="row-between">
+                    <StatusBadge Value="@call.RecordingState" />
+                    <div class="row">
+                        @if (call.RecordingState == TelefonchyRecordingState.Stored)
+                        {
+                            <Btn Variant="primary" Size="sm" Icon="play" Busy="@(_audioLoading == call.Id)"
+                                 OnClick="() => PlayRecordingAsync(call)">پخش</Btn>
+                            <Btn Variant="outline" Size="sm" Icon="download" Busy="@(_audioLoading == call.Id)"
+                                 OnClick="() => DownloadRecordingAsync(call)">دانلود</Btn>
+                        }
+                        else
+                        {
+                            <Btn Variant="outline" Size="sm" Icon="download" Busy="@(_fetching == call.Id)"
+                                 OnClick="() => FetchRecordingAsync(call)">دریافت از تلفنچی</Btn>
+                        }
+                    </div>
+                </div>
+                <audio id="@RecordingPlayerId" controls class="telf-audio"></audio>
+                <p class="small muted">@RecordingFootnote(detail, call)</p>
+            </div>
+
+            <div class="telf-section">
+                <h4 class="telf-section-title">تحلیل هوشمند تماس</h4>
+                <div class="row-between">
+                    <StatusBadge Value="@call.AnalysisState" />
+                    <div class="row">
+                        @if (call.AnalysisState is TelefonchyAnalysisState.None or TelefonchyAnalysisState.Failed)
+                        {
+                            <Btn Variant="outline" Size="sm" Icon="star" Busy="@(_requesting == call.Id)"
+                                 OnClick="() => RequestAnalysisAsync(call)">درخواست تحلیل</Btn>
+                        }
+                        else
+                        {
+                            <Btn Variant="outline" Size="sm" Icon="refresh" Busy="@(_refreshing == call.Id)"
+                                 OnClick="() => RefreshAnalysisAsync(call)">به‌روزرسانی</Btn>
+                        }
+                    </div>
+                </div>
+                @if (call.AnalysisProgress is { } progress && call.AnalysisState != TelefonchyAnalysisState.Completed)
+                {
+                    <div class="progress telf-progress" role="progressbar"
+                         aria-valuenow="@progress" aria-valuemin="0" aria-valuemax="100">
+                        <span style="@BarStyle(progress)"></span>
+                    </div>
+                    <p class="small muted">@OrbitFormat.Percent(progress)</p>
+                }
+                @if (!string.IsNullOrEmpty(detail.Sentiment) || !string.IsNullOrEmpty(detail.Outcome))
+                {
+                    <p class="small">@AnalysisFacts(detail, detail.Sentiment, detail.Outcome)</p>
+                }
+                @if (call.AnalysisSummary is { Length: > 0 } summary)
+                {
+                    <p class="telf-summary">@summary</p>
+                }
+                @if (call.AnalysisStatusRaw is { Length: > 0 } analysisRaw)
+                {
+                    <p class="small muted">وضعیت سرویس: @analysisRaw</p>
+                }
+            </div>
+
+            <div class="telf-section">
+                <h4 class="telf-section-title">ارتباط با رکوردهای فروش</h4>
+                @if (_linkError is { Length: > 0 } linkError)
+                {
+                    <div class="alert alert--danger telf-alert">@linkError</div>
+                }
+                <div class="grid-2">
+                    <div class="telf-stack-tight">
+                        @foreach (var slot in LinkSlots)
+                        {
+                            <div class="telf-slot">
+                                <span class="small muted">@slot.Label</span>
+                                @if (slot.Value is { } picked)
+                                {
+                                    <span class="telf-slot-value">@picked.Label</span>
+                                    <Btn Variant="ghost" Size="sm" Icon="close" Title="برداشتن"
+                                         OnClick="() => ClearLink(slot.Key)">برداشتن</Btn>
+                                }
+                                else
+                                {
+                                    <Btn Variant="outline" Size="sm" Icon="search" OnClick="() => OpenLinkPicker(slot.Key)">انتخاب</Btn>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <div class="telf-stack-tight">
+                        <SelectField TValue="TeamMemberDto" Items="_members" Label="مسئول تماس"
+                                     KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                                     Value="@_linkOwner" Placeholder="انتخاب کاربر (فعلی بدون تغییر)"
+                                     ValueChanged="@(v => _linkOwner = v)" />
+                        <SwitchField Label="تطبیق خودکار ادامه یابد" Value="@_linkKeepMatching"
+                                     ValueChanged="@(v => _linkKeepMatching = v)"
+                                     Hint="با خاموشی این تماس بی‌اهمیت علامت می‌خورد و دوباره پیشنهاد نمی‌شود." />
+                        <Btn Variant="primary" Icon="link" Busy="@_linkSaving" OnClick="SaveLinkAsync">ذخیرهٔ ارتباط</Btn>
+                    </div>
+                </div>
+            </div>
+
+            @if (detail.Events.Count > 0)
+            {
+                <div class="telf-section">
+                    <h4 class="telf-section-title">رویدادهای این تماس</h4>
+                    <ul class="event-mini">
+                        @foreach (var ev in detail.Events)
+                        {
+                            <li>
+                                <StatusBadge Value="@ev.State" />
+                                <span>@EventLine(ev)</span>
+                                <span class="small muted">@OrbitFormat.JalaliDateTime(ev.ReceivedAtUtc, Session.TimeZoneId)</span>
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            @if (detail.RawJson is { Length: > 0 } raw)
+            {
+                <details class="telf-raw">
+                    <summary>پیام خام سرویس</summary>
+                    <pre>@raw</pre>
+                </details>
+            }
+        }
+    </ChildContent>
+</Modal>
+
+<Modal IsOpen="@_dialOpen" Title="تماس سریع" Dismissable="@(!_dialBusy)" OnClose="CloseDial">
+    <ChildContent>
+        @if (_dialError is { Length: > 0 } dialError)
+        {
+            <div class="alert alert--danger telf-alert">@dialError</div>
+        }
+        @if (_dialResult is { } dialResult)
+        {
+            <div class="alert telf-success telf-alert">@DialResultText(dialResult)</div>
+        }
+        <div class="grid-2">
+            <SelectField TValue="string" Items="_extenNumbers" Label="داخلی من" Value="@_dialExten"
+                         Placeholder="خودکار" ValueChanged="@(v => _dialExten = v ?? "")"
+                         Hint="خالی بگذارید تا داخلی خودتان انتخاب شود." />
+            <TextField Label="شماره مقصد" Required="true" @bind-Value="@_dialTo" MaxLength="32"
+                       Placeholder="مثلاً ۰۹۱۲۱۲۳۴۵۶۷" Hint="شمارهٔ ملی یا داخلی؛ پیش‌شمارهٔ کشور لازم نیست." />
+        </div>
+        <p class="small muted telf-fields">
+            تماس از سمت سرویس برقرار می‌شود: اول داخلی شما زنگ می‌خورد و بعد مقصد.
+        </p>
+    </ChildContent>
+    <Footer>
+        <div class="row">
+            <Btn Variant="primary" Icon="phone-outgoing" Busy="@_dialBusy"
+                 Disabled="@string.IsNullOrWhiteSpace(_dialTo)" OnClick="DialAsync">برقرار کردن</Btn>
+            <Btn Variant="ghost" OnClick="CloseDial">بستن</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_linkPickerOpen" Title="انتخاب رکورد" OnClose="ClosePicker">
+    <ChildContent>
+        <div class="grid-2">
+            <SelectField TValue="string" Items="_kinds" Label="نوع رکورد" TextField="KindLabel"
+                         Value="@_picker.Kind" ValueChanged="OnPickerKindChanged" />
+            <div class="telf-pick-search">
+                <span class="small muted">جستجو</span>
+                <div class="row">
+                    <div class="input-affix grow">
+                        <span class="input-icon" aria-hidden="true">⌕</span>
+                        <input class="input-affix-field" type="search" placeholder="نام را بنویسید…"
+                               aria-label="جستجوی رکورد" value="@_picker.Q"
+                               @oninput="@(e => _picker.Q = e.Value?.ToString())"
+                               @onkeydown="OnPickerKeyAsync" />
+                    </div>
+                    <Btn Variant="outline" Size="sm" Busy="@_picker.Busy" OnClick="SearchAsync">جستجو</Btn>
+                </div>
+            </div>
+        </div>
+        @if (_picker.Error is { Length: > 0 } pickerError)
+        {
+            <div class="alert alert--danger telf-alert">@pickerError</div>
+        }
+        else if (_picker.Busy)
+        {
+            <Loading Rows="2" />
+        }
+        else if (_picker.Searched && _picker.Results.Count == 0)
+        {
+            <p class="small muted">موردی پیدا نشد؛ نام کوتاه‌تری را امتحان کنید.</p>
+        }
+        else if (!_picker.Searched)
+        {
+            <p class="small muted">نام را بنویسید تا گزینه‌ها نمایش داده شوند.</p>
+        }
+        @if (_picker.Results.Count > 0)
+        {
+            <ul class="pick-list">
+                @foreach (var option in _picker.Results)
+                {
+                    <li>
+                        <button type="button" class="pick-item" @onclick="() => Choose(option)">
+                            <span>@option.Label</span>
+                            <span class="small muted">@PickMeta(option)</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    </ChildContent>
+</Modal>
+
+@code {
+    private static readonly string[] _directions = ["incoming", "outgoing"];
+    private static readonly string[] _recordingFilters = ["stored", "missing"];
+
+    private static readonly TelefonchyMatchState[] _matchStates =
+    [
+        TelefonchyMatchState.Unmatched, TelefonchyMatchState.MatchedByPhone, TelefonchyMatchState.MatchedByExtension,
+        TelefonchyMatchState.MatchedByText, TelefonchyMatchState.Manual, TelefonchyMatchState.Ignored
+    ];
+
+    private static readonly TelefonchyAnalysisState[] _analysisStates =
+    [
+        TelefonchyAnalysisState.None, TelefonchyAnalysisState.Requested, TelefonchyAnalysisState.Running,
+        TelefonchyAnalysisState.Completed, TelefonchyAnalysisState.Failed
+    ];
+
+    /// <summary>Unknown is the fallback stored value, so it is not offered as a filter.</summary>
+    private static readonly TelefonchyEventKind[] _eventKinds =
+        [TelefonchyEventKind.CallEvent, TelefonchyEventKind.Cdr, TelefonchyEventKind.IvrInput];
+
+    private static readonly TelefonchyEventState[] _eventStates =
+    [
+        TelefonchyEventState.Received, TelefonchyEventState.Processed, TelefonchyEventState.Duplicate,
+        TelefonchyEventState.Ignored, TelefonchyEventState.Failed
+    ];
+
+    private static readonly string[] _zones =
+    [
+        "Asia/Tehran", "Asia/Kabul", "Asia/Dubai", "Asia/Baku", "Asia/Tbilisi", "Asia/Yerevan", "Asia/Kolkata",
+        "Asia/Shanghai", "Europe/Istanbul", "Europe/Berlin", "Europe/London", "America/New_York", "UTC"
+    ];
+
+    private static readonly string[] _kinds = ["lead", "account", "contact", "deal"];
+
+    /// <summary>Anything larger than this is downloaded instead of copied into the page as base64.</summary>
+    private const long MaxInlineAudioBytes = 24L * 1024 * 1024;
+
+    private const string RecordingPlayerId = "orbit-telf-audio";
+
+    private bool _loading = true;
+    private bool _busy;
+    private string? _error;
+    private TelefonchyOverviewDto? _overview;
+    private TelefonchyStatusDto? _status;
+    private List<TeamMemberDto> _members = [];
+    private string _tab = "calls";
+
+    private IReadOnlyList<TelefonchyCallDto>? _calls;
+    private int _page = 1;
+    private int _total;
+    private int _pageSize = 15;
+    private string _sort = "received";
+    private string _dir = "desc";
+    private string? _q;
+    private string? _fDirection;
+    private TelefonchyMatchState? _fMatch;
+    private TelefonchyAnalysisState? _fAnalysis;
+    private string? _fRecording;
+    private string? _fExten;
+    private TeamMemberDto? _fOwner;
+    private DateTime? _fFrom;
+    private DateTime? _fTo;
+
+    private IReadOnlyList<TelefonchyEventDto>? _events;
+    private bool _evBusy;
+    private int _evPage = 1;
+    private int _evTotal;
+    private int _evPageSize = 15;
+    private string? _evQ;
+    private TelefonchyEventKind? _evKind;
+    private TelefonchyEventState? _evState;
+    private DateTime? _evFrom;
+    private DateTime? _evTo;
+
+    private IReadOnlyList<TelefonchyVoicemailDto>? _voicemails;
+    private bool _vmBusy;
+    private bool _vmFetching;
+    private string? _vmFileId;
+    private Guid? _vmLoadingId;
+
+    private IReadOnlyList<TelefonchySmartCallDto>? _smart;
+    private bool _smartBusy;
+    private Guid? _smartRefreshingId;
+
+    private string? _assigning;
+    private readonly Dictionary<string, TeamMemberDto?> _extenDraft = [];
+
+    private bool _detailOpen;
+    private bool _detailBusy;
+    private string? _detailError;
+    private TelefonchyCallDetailDto? _detail;
+    private Guid? _audioLoading;
+    private Guid? _fetching;
+    private Guid? _requesting;
+    private Guid? _refreshing;
+
+    private PickOption? _linkLead;
+    private PickOption? _linkAccount;
+    private PickOption? _linkContact;
+    private PickOption? _linkDeal;
+    private TeamMemberDto? _linkOwner;
+    private bool _linkKeepMatching = true;
+    private bool _linkSaving;
+    private string? _linkError;
+    private bool _linkPickerOpen;
+    private string _linkSlot = "lead";
+    private Picker _picker = new();
+
+    private bool _dialOpen;
+    private bool _dialBusy;
+    private string? _dialError;
+    private string _dialExten = "";
+    private string _dialTo = "";
+    private TelefonchySmartCallDto? _dialResult;
+
+    private bool _saving;
+    private bool _testBusy;
+    private bool _syncing;
+    private bool _syncingDir;
+    private string? _settingsError;
+    private string? _settingsOk;
+    private TelefonchyConnectionTestDto? _test;
+    private bool _sEnabled;
+    private string _sBaseUrl = "";
+    private string? _sToken;
+    private string _sServiceId = "";
+    private string _sTimeZone = "Asia/Tehran";
+    private bool _sAutoLog = true;
+    private bool _sAutoMatch = true;
+    private bool _sAutoAnalysis = true;
+    private bool _sFetch;
+    private bool _sRotate;
+    private bool _rotateWarned;
+    private TeamMemberDto? _sDefaultOwner;
+    private decimal _sSyncInterval = 10;
+
+    private IReadOnlyList<TelefonchyProvinceDto>? _cities;
+    private bool _citiesBusy;
+    private string? _cityQ;
+    private TelefonchyServerTimeDto? _serverTime;
+    private bool _serverTimeBusy;
+
+    private bool CanView => Session.Can(Permissions.TelefonchyView);
+    private bool CanManage => Session.Can(Permissions.TelefonchyManage);
+    private bool CanDial => CanView && Session.Can(Permissions.CallsManage);
+
+    private bool HasCallFilters =>
+        !string.IsNullOrEmpty(_fDirection) || _fMatch is not null || _fAnalysis is not null ||
+        !string.IsNullOrEmpty(_fRecording) || !string.IsNullOrEmpty(_fExten) || _fOwner is not null ||
+        _fFrom is not null || _fTo is not null;
+
+    private IReadOnlyList<string> _extenNumbers =>
+        _overview?.Extensions.Select(e => e.Number).Distinct().ToList() ?? [];
+
+    private IReadOnlyList<string> _serviceIds =>
+        _status is { ServiceIds.Count: > 0 } ids
+            ? ids.ServiceIds
+            : _overview?.Lines.Select(l => l.ServiceId).Distinct().ToList() ?? [];
+
+    private IReadOnlyList<string> _zonesWithStored =>
+        _status is { TimeZoneId: { } zone } && !_zones.Contains(zone)
+            ? [zone, .. _zones]
+            : _zones;
+
+    private IEnumerable<(string Key, string Label, PickOption? Value)> LinkSlots =>
+    [
+        ("lead", "سرنخ", _linkLead),
+        ("account", "مشتری", _linkAccount),
+        ("contact", "مخاطب", _linkContact),
+        ("deal", "فرصت فروش", _linkDeal)
+    ];
+
+    private IEnumerable<(string Label, string? Url, string Hint)> HookRows =>
+    [
+        ("رویداد تماس (Ringing / Hangup)", _status?.EventHookUrl, "بخش رویدادهای تماس در پنل تلفنچی."),
+        ("گزارش تماس (CDR)", _status?.CdrHookUrl, "پایانی که جزئیات تماس و file_id ضبط را می‌فرستد."),
+        ("ورودی تلفن‌گویا (DTMF)", _status?.IvrHookUrl, "کلیدهایی که تماس‌گیرنده در منو فشارد.")
+    ];
+
+    private string HeadlineText
+    {
+        get
+        {
+            if (_status is not { } st) return "تماس‌های تلفنچی، ضبط مکالمه، صندوق صوتی و تماس سریع";
+            var sync = st.LastCallSyncAtUtc is { } at ? OrbitFormat.Relative(at, Session.TimeZoneId) : "هنوز انجام نشده";
+            return $"{(st.Enabled ? "اتصال فعال" : "اتصال غیرفعال")} · آخرین همگام‌سازی تماس‌ها: {sync}";
+        }
+    }
+
+    private string AnswerHint
+    {
+        get
+        {
+            var c = _overview?.Counters;
+            return c is null ? "پاسخ‌داده‌شده و بی‌پاسخ"
+                : $"{OrbitFormat.Number(c.Answered)} پاسخ داده شد، {OrbitFormat.Number(c.Missed)} بی‌پاسخ";
+        }
+    }
+
+    private string RecordingHint
+    {
+        get
+        {
+            var c = _overview?.Counters;
+            return c is null ? "ضبط‌های موجود در سرور"
+                : $"{OrbitFormat.Number(c.WithRecording)} ضبط در حافظه، {OrbitFormat.Number(c.AnalysisPending)} در انتظار تحلیل";
+        }
+    }
+
+    private string CallsEmptyTitle => _status?.HasToken == true ? "تماسی در این نمای شما ثبت نشده" : "هنوز تماسی از تلفنچی نرسیده است";
+
+    private string CallsEmptyBody => _status?.HasToken == true
+        ? "اگر تماس اخیر در فهرست نیست، «همگام‌سازی تماس‌ها» را بزنید یا وب‌هوک گزارش تماس را در پنل تلفنچی فعال کنید."
+        : "ابتدا توکن وب‌سرویس را در بخش «اتصال» ذخیره کنید؛ پس از آن گزارش تماس‌ها و وب‌هوک‌ها وارد می‌شوند.";
+
+    private string VoicemailSubtitle => $"{OrbitFormat.Number(_voicemails?.Count ?? 0)} فایل دریافت‌شده در سرور";
+    private string LinesSubtitle => $"{OrbitFormat.Number(_overview?.Lines.Count ?? 0)} خط";
+    private string ExtensionsSubtitle => $"{OrbitFormat.Number(_overview?.Extensions.Count ?? 0)} داخلی";
+
+    private string OperatorsSubtitle
+    {
+        get
+        {
+            var ops = _overview?.Operators ?? [];
+            return $"{OrbitFormat.Number(ops.Count(o => o.IsOnline))} آنلاین از {OrbitFormat.Number(ops.Count)}";
+        }
+    }
+
+    private string TokenPlaceholder => _status?.TokenHint is { Length: > 0 } hint
+        ? $"••••{hint}"
+        : "توکن را وارد کنید";
+
+    // The provider answers both calendars as "1405-09-16 13:25:48" strings, so the digits are mapped here: the
+    // card is display, not a transcript of the API response.
+    private string ServerTimeText => _serverTime is { } t
+        ? $"{OrbitFormat.Digits(t.Persian ?? t.Unix.ToString(CultureInfo.InvariantCulture))}"
+          + (!string.IsNullOrEmpty(t.Gregorian) ? $" · {OrbitFormat.Digits(t.Gregorian)}" : "")
+        : "—";
+
+    private string CityCountText
+    {
+        get
+        {
+            var all = _cities?.SelectMany(p => p.Cities).ToList() ?? [];
+            return $"{OrbitFormat.Number(all.Count)} شهر در {OrbitFormat.Number(_cities?.Count ?? 0)} استان";
+        }
+    }
+
+    private IReadOnlyList<TelefonchyCityDto> CityMatches
+    {
+        get
+        {
+            if (_cities is null) return [];
+            var term = _cityQ?.Trim();
+            var all = _cities.SelectMany(p => p.Cities);
+            return string.IsNullOrEmpty(term)
+                ? all.Take(40).ToList()
+                : all.Where(c => c.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                                 || c.LocationId.Contains(term, StringComparison.Ordinal)).ToList();
+        }
+    }
+
+    private Tabs.TabItem[] TabItems =>
+        new[]
+        {
+            new Tabs.TabItem("calls", "تاریخچه تماس‌ها", _overview?.Counters.TotalCalls),
+            new Tabs.TabItem("voicemail", "صندوق صوتی", _voicemails?.Count),
+            new Tabs.TabItem("events", "رویدادهای وب‌هوک", _overview?.Counters.EventsToday),
+            new Tabs.TabItem("lines", "خطوط و داخلی‌ها", _overview?.Lines.Count),
+            new Tabs.TabItem("outbound", "تماس‌های سریع", _smart?.Count),
+            new Tabs.TabItem("settings", "اتصال", null)
+        }.Where(t => t.Key != "settings" || CanManage).ToArray();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!CanView) return;
+
+        await Session.LoadAsync();
+        try
+        {
+            _members = (await TeamApi.ListAsync(false)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = _overview is null;
+        _busy = _overview is not null;
+        _error = null;
+        try
+        {
+            _overview = await Phone.OverviewAsync();
+            _status = _overview.Status;
+            switch (_tab)
+            {
+                case "calls":
+                    await LoadCallsAsync();
+                    break;
+                case "events":
+                    await LoadEventsAsync();
+                    break;
+                case "voicemail":
+                    await LoadVoicemailsAsync();
+                    break;
+                case "outbound":
+                    await LoadSmartCallsAsync();
+                    break;
+                case "settings":
+                    FillSettings();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            _busy = false;
+        }
+    }
+
+    private async Task SetTabAsync(string tab)
+    {
+        if (tab == _tab) return;
+
+        _tab = tab;
+        _error = null;
+        switch (tab)
+        {
+            case "calls":
+                await LoadCallsAsync();
+                break;
+            case "events":
+                await LoadEventsAsync();
+                break;
+            case "voicemail":
+                await LoadVoicemailsAsync();
+                break;
+            case "outbound":
+                await LoadSmartCallsAsync();
+                break;
+            case "settings":
+                FillSettings();
+                break;
+        }
+    }
+
+    private Task OpenSettingsTab() => SetTabAsync("settings");
+
+    private TelefonchyCallFilters CallQuery() => new()
+    {
+        Page = _page,
+        PageSize = _pageSize,
+        Sort = _sort,
+        Dir = _dir,
+        Q = _q,
+        Direction = _fDirection,
+        MatchState = _fMatch,
+        AnalysisState = _fAnalysis,
+        HasRecording = _fRecording switch { "stored" => true, "missing" => false, _ => null },
+        Exten = _fExten,
+        OwnerId = _fOwner?.Id,
+        FromUtc = _fFrom,
+        ToUtc = _fTo
+    };
+
+    private async Task LoadCallsAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var page = await Phone.ListCallsAsync(CallQuery());
+            _calls = page.Items;
+            _total = page.TotalCount;
+            _page = page.Page;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnPageChangedAsync(int page)
+    {
+        _page = page;
+        await LoadCallsAsync();
+    }
+
+    private async Task OnSortChangedAsync(string sort)
+    {
+        _sort = sort;
+        _page = 1;
+        await LoadCallsAsync();
+    }
+
+    private async Task OnDirChangedAsync(string dir)
+    {
+        _dir = dir;
+        _page = 1;
+        await LoadCallsAsync();
+    }
+
+    private async Task ClearCallFiltersAsync()
+    {
+        _q = null;
+        _fDirection = null;
+        _fMatch = null;
+        _fAnalysis = null;
+        _fRecording = null;
+        _fExten = null;
+        _fOwner = null;
+        _fFrom = null;
+        _fTo = null;
+        _page = 1;
+        await LoadCallsAsync();
+    }
+
+    private static string RecordingLabel(string value) => value switch
+    {
+        "stored" => "دارای ضبط",
+        "missing" => "بدون ضبط",
+        _ => value
+    };
+
+    private static string KindLabel(string kind) => kind switch
+    {
+        "lead" => "سرنخ",
+        "account" => "مشتری",
+        "contact" => "مخاطب",
+        _ => "فرصت فروش"
+    };
+
+    private static bool Inbound(TelefonchyCallDto call) =>
+        string.Equals(call.DirectionRaw?.Trim(), "incoming", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(call.DirectionRaw?.Trim(), "inbound", StringComparison.OrdinalIgnoreCase);
+
+    private static string Number(TelefonchyCallDto call) => (Inbound(call) ? call.SourceNumber : call.DestNumber) ?? "—";
+
+    private static string Headline(TelefonchyCallDto call) =>
+        call.ContactName ?? call.AccountName ?? call.LeadName ?? Number(call);
+
+    /// <summary>The provider reports durations in seconds; the grid shows a clock, never a raw count.</summary>
+    private static string Clock(long? seconds)
+    {
+        if (seconds is not { } total || total <= 0) return "—";
+        var hours = total / 3600;
+        var minutes = total % 3600 / 60;
+        var rest = total % 60;
+        return OrbitFormat.Digits(hours > 0 ? $"{hours}:{minutes:00}:{rest:00}" : $"{minutes}:{rest:00}");
+    }
+
+    private static string BarStyle(int progress) => $"width:{Math.Clamp(progress, 0, 100)}%";
+
+    private static string VmTitle(TelefonchyVoicemailDto vm) =>
+        vm.Cuid is { Length: > 0 } cuid ? OrbitFormat.Digits(cuid) : OrbitFormat.Digits(vm.FileId);
+
+    private string VmMeta(TelefonchyVoicemailDto vm) =>
+        $"{OrbitFormat.JalaliDateTime(vm.FetchedAtUtc, Session.TimeZoneId)} · {OrbitFormat.Number(vm.SizeBytes / 1024)} کیلوبایت"
+        + (vm.FetchedByName is { Length: > 0 } by ? $" · دریافت توسط {by}" : "");
+
+    private static string VmAudioId(TelefonchyVoicemailDto vm) => $"orbit-telf-vm-{vm.Id:N}";
+
+    private static string LineMeta(TelefonchyLineDto line) =>
+        $"شناسه سرویس: {line.ServiceId}" + (line.TrunkId is { Length: > 0 } t ? $" · ترانک {OrbitFormat.Digits(t)}" : "");
+
+    private static string OperatorMeta(TelefonchyOperatorDto op) =>
+        $"داخلی {OrbitFormat.Digits(op.Exten)} · خط {op.ServiceId}";
+
+    private static string DetailTitle(TelefonchyCallDto call) =>
+        call.ContactName ?? call.AccountName ?? call.LeadName ?? "تماس بی‌نام";
+
+    private static string DetailSub(TelefonchyCallDto call)
+    {
+        var exten = call.ExtenNumber is { Length: > 0 } e ? $" · داخلی {OrbitFormat.Digits(e)}" : "";
+        var name = call.ExtenName is { Length: > 0 } n ? $" ({n})" : "";
+        return $"{OrbitFormat.Phone(Number(call))}{exten}{name}";
+    }
+
+    private static string RecordingFootnote(TelefonchyCallDetailDto detail, TelefonchyCallDto call)
+    {
+        if (call.RecordingState != TelefonchyRecordingState.Stored)
+        {
+            return detail.FileId is { Length: > 0 } fileId
+                ? $"شناسه فایل در سرویس: {fileId}"
+                : "صدای این تماس هنوز در سرور ذخیره نشده است.";
+        }
+
+        var name = detail.FileName ?? " ضبط مکالمه";
+        return $"{name} · {OrbitFormat.Number((call.RecordingBytes ?? 0) / 1024)} کیلوبایت";
+    }
+
+    private static string AnalysisFacts(TelefonchyCallDetailDto detail, string? sentiment, string? outcome)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(sentiment)) parts.Add($"احساس: {sentiment}");
+        if (!string.IsNullOrEmpty(outcome)) parts.Add($"نتیجه: {outcome}");
+        if (detail.FileId is { Length: > 0 } fileId) parts.Add($"شناسه فایل: {fileId}");
+        return string.Join(" · ", parts);
+    }
+
+    private static string EventLine(TelefonchyEventDto ev)
+    {
+        var name = ev.EventName is { Length: > 0 } n ? $" · {n}" : "";
+        var digits = ev.IvrDigits is { Length: > 0 } d ? $" · کلید {OrbitFormat.Digits(d)}" : "";
+        return $"{OrbitLabels.TelefonchyEventKindLabel(ev.Kind)}{name}{digits}";
+    }
+
+    private static string TestMeta(TelefonchyConnectionTestDto test)
+    {
+        var server = "";
+        if (test.ServerTimeUtc is { Length: > 0 } raw
+            && DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var instant))
+        {
+            server = $" · ساعت سرور {OrbitFormat.JalaliDateTime(instant, "Asia/Tehran")}";
+        }
+
+        return $"زمان پاسخ {OrbitFormat.Digits(test.LatencyMs)} میلی‌ثانیه · "
+               + $"{OrbitFormat.Number(test.ServiceCount)} سرویس · {OrbitFormat.Number(test.CallCount)} تماس{server}";
+    }
+
+    private static string DialResultText(TelefonchySmartCallDto smart) =>
+        $"درخواست ارسال شد. وضعیت سرویس: {smart.CallStatus} · شناسه درخواست {smart.RequestId}";
+
+    private static string SmartMeta(TelefonchySmartCallDto smart) =>
+        $"{smart.CreatedByName} · " + (smart.FailureReason is { Length: > 0 } reason
+            ? reason
+            : $"Cuid: {smart.Cuid ?? "—"}");
+
+    private string PickMeta(PickOption option) =>
+        option.Sub is { Length: > 0 } sub ? $"{option.KindLabel} · {sub}" : option.KindLabel;
+
+    private List<GridColumn<TelefonchyCallDto>>? _callCols;
+
+    private List<GridColumn<TelefonchyCallDto>> CallCols => _callCols ??=
+    [
+        GridColumn<TelefonchyCallDto>.Templated("تماس", null,
+            c => @<div class="cell-lead">
+                <div class="row">
+                    <Badge Tone="@OrbitLabels.TelefonchyDirectionTone(c.DirectionRaw)"
+                           Label="@OrbitLabels.TelefonchyDirectionLabel(c.DirectionRaw)" />
+                    <strong class="truncate">@Headline(c)</strong>
+                </div>
+                <span class="small muted truncate">@OrbitFormat.Phone(Number(c))</span>
+            </div>,
+            c => Headline(c), primary: true),
+        GridColumn<TelefonchyCallDto>.Plain("زمان", "received",
+            c => OrbitFormat.JalaliDateTime(c.ReceivedAtUtc, Session.TimeZoneId)),
+        GridColumn<TelefonchyCallDto>.Plain("داخلی", null,
+            c => c.ExtenNumber is { Length: > 0 } e ? OrbitFormat.Digits(e) : "—", align: "center", hideOnMobile: true),
+        GridColumn<TelefonchyCallDto>.Plain("گفتگو", "talk", c => Clock(c.TalkSeconds), align: "end"),
+        GridColumn<TelefonchyCallDto>.Templated("تطبیق", "match",
+            c => @<StatusBadge Value="@c.MatchState" />,
+            c => OrbitLabels.TelefonchyMatchLabel(c.MatchState)),
+        GridColumn<TelefonchyCallDto>.Templated("ضبط", null,
+            c => @<div class="row">
+                @if (c.RecordingState == TelefonchyRecordingState.Stored)
+                {
+                    <Icon Name="play" Size="18" />
+                }
+                else
+                {
+                    <Badge Tone="@OrbitLabels.TelefonchyRecordingTone(c.RecordingState)" Outline="true"
+                           Label="@OrbitLabels.TelefonchyRecordingLabel(c.RecordingState)" />
+                }
+            </div>,
+            c => OrbitLabels.TelefonchyRecordingLabel(c.RecordingState), align: "center", hideOnMobile: true),
+        GridColumn<TelefonchyCallDto>.Templated("تحلیل", null,
+            c => @<StatusBadge Value="@c.AnalysisState" />,
+            c => OrbitLabels.TelefonchyAnalysisLabel(c.AnalysisState), align: "center", hideOnMobile: true),
+        GridColumn<TelefonchyCallDto>.Plain("مسئول", null, c => c.OwnerName, hideOnMobile: true)
+    ];
+
+    private List<GridColumn<TelefonchyEventDto>>? _eventCols;
+
+    private List<GridColumn<TelefonchyEventDto>> EventCols => _eventCols ??=
+    [
+        GridColumn<TelefonchyEventDto>.Templated("رویداد", null,
+            e => @<div class="cell-lead">
+                <div class="row">
+                    <StatusBadge Value="@e.Kind" />
+                    @if (e.EventName is { Length: > 0 } name)
+                    {
+                        <strong class="truncate">@name</strong>
+                    }
+                </div>
+                <span class="small muted truncate">@(e.ContactName ?? e.AccountName ?? (e.Cuid is { } cuid ? OrbitFormat.Digits(cuid) : "—"))</span>
+            </div>,
+            e => OrbitLabels.TelefonchyEventKindLabel(e.Kind) + (e.EventName is { } n ? $" · {n}" : ""), primary: true),
+        GridColumn<TelefonchyEventDto>.Plain("زمان", null,
+            e => OrbitFormat.JalaliDateTime(e.ReceivedAtUtc, Session.TimeZoneId)),
+        GridColumn<TelefonchyEventDto>.Plain("شماره", null,
+            e => OrbitFormat.Phone(e.SourceNumber ?? e.DestNumber)),
+        GridColumn<TelefonchyEventDto>.Plain("کلیدها", null,
+            e => e.IvrDigits is { Length: > 0 } digits ? OrbitFormat.Digits(digits) : "—", align: "center"),
+        GridColumn<TelefonchyEventDto>.Templated("وضعیت", null,
+            e => @<StatusBadge Value="@e.State" />,
+            e => OrbitLabels.TelefonchyEventStateLabel(e.State)),
+        GridColumn<TelefonchyEventDto>.Plain("Cuid", null, e => e.Cuid ?? "—", hideOnMobile: true),
+        GridColumn<TelefonchyEventDto>.Plain("خطا", null, e => e.Error ?? "—", hideOnMobile: true)
+    ];
+
+    private List<GridColumn<TelefonchySmartCallDto>>? _smartCols;
+
+    private List<GridColumn<TelefonchySmartCallDto>> SmartCols => _smartCols ??=
+    [
+        GridColumn<TelefonchySmartCallDto>.Templated("مقصد", null,
+            s => @<div class="cell-lead">
+                <strong>@OrbitFormat.Phone(s.Destination)</strong>
+                <span class="small muted truncate">@SmartMeta(s)</span>
+            </div>,
+            s => OrbitFormat.Phone(s.Destination), primary: true),
+        GridColumn<TelefonchySmartCallDto>.Plain("از داخلی", null,
+            s => OrbitFormat.Digits(s.Exten), align: "center"),
+        GridColumn<TelefonchySmartCallDto>.Plain("زمان", null,
+            s => OrbitFormat.JalaliDateTime(s.CreatedAtUtc, Session.TimeZoneId)),
+        GridColumn<TelefonchySmartCallDto>.Plain("وضعیت", null, s => s.CallStatus),
+        GridColumn<TelefonchySmartCallDto>.Templated("کارها", null,
+            s => @<div class="row">
+                @if (s.Cuid is not null)
+                {
+                    <Btn Variant="ghost" Size="sm" Icon="telefonchy" OnClick="() => OpenSmartCallAsync(s)">گزارش</Btn>
+                }
+                <Btn Variant="ghost" Size="sm" Icon="refresh" Busy="@(_smartRefreshingId == s.Id)"
+                     OnClick="() => RefreshSmartAsync(s)">وضعیت</Btn>
+            </div>,
+            _ => null, align: "end")
+    ];
+
+    private async Task LoadEventsAsync()
+    {
+        _evBusy = true;
+        _error = null;
+        try
+        {
+            var page = await Phone.ListEventsAsync(new TelefonchyEventFilters
+            {
+                Page = _evPage,
+                PageSize = _evPageSize,
+                Q = _evQ,
+                Kind = _evKind,
+                State = _evState,
+                FromUtc = _evFrom,
+                ToUtc = _evTo
+            });
+            _events = page.Items;
+            _evTotal = page.TotalCount;
+            _evPage = page.Page;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _evBusy = false;
+        }
+    }
+
+    private async Task OnEventPageChangedAsync(int page)
+    {
+        _evPage = page;
+        await LoadEventsAsync();
+    }
+
+    private async Task OpenEventAsync(TelefonchyEventDto ev)
+    {
+        if (ev.CallRowId is not { } rowId)
+        {
+            Toasts.Info("این رویداد هنوز به یک تماس وصل نشده است.");
+            return;
+        }
+
+        await OpenCallRowAsync(rowId);
+    }
+
+    private async Task LoadSmartCallsAsync()
+    {
+        _smartBusy = true;
+        _error = null;
+        try
+        {
+            _smart = await Phone.RecentSmartCallsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _smartBusy = false;
+        }
+    }
+
+    private async Task RefreshSmartAsync(TelefonchySmartCallDto smart)
+    {
+        _smartRefreshingId = smart.Id;
+        try
+        {
+            var fresh = await Phone.RefreshSmartCallAsync(smart.Id);
+            _smart = (_smart ?? []).Select(s => s.Id == fresh.Id ? fresh : s).ToList();
+            Toasts.Success($"وضعیت: {fresh.CallStatus}");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _smartRefreshingId = null;
+        }
+    }
+
+    private async Task OpenSmartCallAsync(TelefonchySmartCallDto smart)
+    {
+        var match = (_calls ?? []).FirstOrDefault(c => c.Cuid == smart.Cuid);
+        if (match is not null)
+        {
+            await OpenCallAsync(match);
+            return;
+        }
+
+        try
+        {
+            var page = await Phone.ListCallsAsync(new TelefonchyCallFilters { Q = smart.Cuid, Page = 1, PageSize = 1 });
+            var found = page.Items.FirstOrDefault();
+            if (found is null)
+            {
+                Toasts.Info("این تماس هنوز در فهرست گزارش‌ها نیست؛ «همگام‌سازی تماس‌ها» را بزنید.");
+                return;
+            }
+
+            await OpenCallAsync(found);
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task LoadVoicemailsAsync()
+    {
+        _vmBusy = true;
+        _error = null;
+        try
+        {
+            _voicemails = await Phone.ListVoicemailsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _vmBusy = false;
+        }
+    }
+
+    private async Task FetchVoicemailByIdAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_vmFileId)) return;
+
+        _vmFetching = true;
+        _error = null;
+        try
+        {
+            var vm = await Phone.FetchVoicemailAsync(_vmFileId.Trim());
+            _voicemails = await Phone.ListVoicemailsAsync();
+            _vmFileId = null;
+            Toasts.Success($"پیام صوتی دریافت شد ({OrbitFormat.Number(vm.SizeBytes / 1024)} کیلوبایت).");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _vmFetching = false;
+        }
+    }
+
+    private async Task PlayVoicemailAsync(TelefonchyVoicemailDto vm)
+    {
+        _vmLoadingId = vm.Id;
+        try
+        {
+            var bytes = await ReadVoicemailAsync(vm.Id, MaxInlineAudioBytes);
+            if (bytes is null) return;
+
+            var ok = await JS.InvokeAsync<bool>("orbitUi.media.load", VmAudioId(vm),
+                Convert.ToBase64String(bytes), SanitizeMime(vm.ContentType), true);
+            if (!ok) Toasts.Warning("پخش‌کنندهٔ صوت در این صفحه آماده نیست.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _vmLoadingId = null;
+        }
+    }
+
+    private async Task DownloadVoicemailAsync(TelefonchyVoicemailDto vm)
+    {
+        _vmLoadingId = vm.Id;
+        try
+        {
+            var bytes = await ReadVoicemailAsync(vm.Id, null);
+            if (bytes is null) return;
+
+            await JS.InvokeVoidAsync("orbitUi.download", $"voicemail-{vm.FileId}.mp3",
+                SanitizeMime(vm.ContentType), Convert.ToBase64String(bytes));
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _vmLoadingId = null;
+        }
+    }
+
+    /// <summary>Returns null and warns when the file is too large to hand over as base64.</summary>
+    private async Task<byte[]?> ReadVoicemailAsync(Guid id, long? limit)
+    {
+        var (meta, content) = await Phone.OpenVoicemailAsync(id);
+        await using (content)
+        {
+            if (limit is { } cap && meta.SizeBytes > cap)
+            {
+                Toasts.Warning("حجم فایل برای پخش درون صفحه زیاد است؛ آن را دانلود کنید.");
+                return null;
+            }
+
+            using var buffer = new MemoryStream();
+            await content.CopyToAsync(buffer);
+            return buffer.ToArray();
+        }
+    }
+
+    private async Task MarkHeardAsync(TelefonchyVoicemailDto vm)
+    {
+        try
+        {
+            var fresh = await Phone.MarkVoicemailHeardAsync(vm.Id);
+            _voicemails = (_voicemails ?? []).Select(v => v.Id == fresh.Id ? fresh : v).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task OpenCallAsync(TelefonchyCallDto row) => await OpenCallRowAsync(row.Id);
+
+    private async Task OpenCallRowAsync(Guid id)
+    {
+        _detailOpen = true;
+        _detail = null;
+        _detailError = null;
+        _linkError = null;
+        _detailBusy = true;
+        try
+        {
+            _detail = await Phone.GetCallAsync(id);
+            var call = _detail.Call;
+            _linkLead = call.LeadId is { } leadId ? new PickOption(leadId, call.LeadName ?? "سرنخ", "lead", "سرنخ") : null;
+            _linkAccount = call.AccountId is { } accountId
+                ? new PickOption(accountId, call.AccountName ?? "مشتری", "account", "مشتری")
+                : null;
+            _linkContact = call.ContactId is { } contactId
+                ? new PickOption(contactId, call.ContactName ?? "مخاطب", "contact", "مخاطب")
+                : null;
+            _linkDeal = call.OpportunityId is { } dealId
+                ? new PickOption(dealId, call.OpportunityTitle ?? "فرصت فروش", "deal", "فرصت فروش")
+                : null;
+            _linkOwner = _members.FirstOrDefault(m => m.Id == call.OwnerId);
+            _linkKeepMatching = call.MatchState != TelefonchyMatchState.Ignored;
+        }
+        catch (Exception ex)
+        {
+            _detailError = ex.Message;
+        }
+        finally
+        {
+            _detailBusy = false;
+        }
+    }
+
+    private async Task CloseDetail()
+    {
+        if (_detailBusy) return;
+
+        _detailOpen = false;
+        _detail = null;
+        await StopAudio();
+    }
+
+    private async Task StopAudio()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("orbitUi.media.stop", RecordingPlayerId);
+        }
+        catch (Exception)
+        {
+            // The circuit can already be gone when the page closes; there is nothing left to stop.
+        }
+    }
+
+    private async Task PlayRecordingAsync(TelefonchyCallDto call)
+    {
+        _audioLoading = call.Id;
+        try
+        {
+            var (fileName, contentType, content) = await Phone.OpenRecordingAsync(call.Id);
+            await using (content)
+            {
+                using var buffer = new MemoryStream();
+                await content.CopyToAsync(buffer);
+                if (buffer.Length > MaxInlineAudioBytes)
+                {
+                    Toasts.Warning("حجم ضبط برای پخش درون صفحه زیاد است؛ آن را دانلود کنید.");
+                    return;
+                }
+
+                var ok = await JS.InvokeAsync<bool>("orbitUi.media.load", RecordingPlayerId,
+                    Convert.ToBase64String(buffer.ToArray()), SanitizeMime(contentType), true);
+                if (!ok) Toasts.Warning("پخش‌کنندهٔ صوت در این صفحه آماده نیست.");
+                else if (fileName is { Length: > 0 }) Toasts.Info(fileName);
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _audioLoading = null;
+        }
+    }
+
+    private async Task DownloadRecordingAsync(TelefonchyCallDto call)
+    {
+        _audioLoading = call.Id;
+        try
+        {
+            var (fileName, contentType, content) = await Phone.OpenRecordingAsync(call.Id);
+            await using (content)
+            {
+                using var buffer = new MemoryStream();
+                await content.CopyToAsync(buffer);
+                await JS.InvokeVoidAsync("orbitUi.download",
+                    fileName is { Length: > 0 } name ? name : $"call-{call.Cuid}.mp3",
+                    SanitizeMime(contentType), Convert.ToBase64String(buffer.ToArray()));
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _audioLoading = null;
+        }
+    }
+
+    private static string SanitizeMime(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.All(c => char.IsLetterOrDigit(c) || "+-./;=,".Contains(c))
+            ? value
+            : "audio/mpeg";
+
+    private async Task FetchRecordingAsync(TelefonchyCallDto call)
+    {
+        _fetching = call.Id;
+        try
+        {
+            _detail = await Phone.FetchRecordingAsync(call.Id);
+            Toasts.Success(_detail.Call.RecordingState == TelefonchyRecordingState.Stored
+                ? "ضبط مکالمه دریافت شد."
+                : "تلفنچی فایلی برای این تماس ندارد.");
+            await LoadCallsAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _fetching = null;
+        }
+    }
+
+    private async Task RequestAnalysisAsync(TelefonchyCallDto call)
+    {
+        _requesting = call.Id;
+        try
+        {
+            _detail = await Phone.RequestAnalysisAsync(call.Id);
+            Toasts.Success("درخواست تحلیل ثبت شد؛ نتیجه با به‌روزرسانی همان تماس می‌آید.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _requesting = null;
+        }
+    }
+
+    private async Task RefreshAnalysisAsync(TelefonchyCallDto call)
+    {
+        _refreshing = call.Id;
+        try
+        {
+            _detail = await Phone.RefreshAnalysisAsync(call.Id);
+            Toasts.Success($"وضعیت تحلیل: {OrbitLabels.TelefonchyAnalysisLabel(_detail.Call.AnalysisState)}");
+            await LoadCallsAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _refreshing = null;
+        }
+    }
+
+    private void OpenLinkPicker(string slot)
+    {
+        _linkSlot = slot;
+        _picker = new Picker { Kind = slot };
+        _linkPickerOpen = true;
+    }
+
+    private void ClosePicker() => _linkPickerOpen = false;
+
+    private void OnPickerKindChanged(string? kind)
+    {
+        _picker.Kind = string.IsNullOrEmpty(kind) ? "lead" : kind;
+        _picker.Results = [];
+        _picker.Searched = false;
+        _picker.Error = null;
+    }
+
+    private async Task OnPickerKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or "NumpadEnter") await SearchAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        _picker.Busy = true;
+        _picker.Error = null;
+        try
+        {
+            var q = string.IsNullOrWhiteSpace(_picker.Q) ? null : _picker.Q.Trim();
+            _picker.Results = _picker.Kind switch
+            {
+                "lead" => (await LeadApi.ListAsync(new LeadFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(l => new PickOption(l.Id, l.FullName, "lead", "سرنخ", l.CompanyName)).ToList(),
+                "account" => (await AccountApi.ListAsync(new AccountFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(a => new PickOption(a.Id, a.Name, "account", "مشتری", a.Industry)).ToList(),
+                "contact" => (await ContactApi.ListAsync(new ContactFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(c => new PickOption(c.Id, c.FullName, "contact", "مخاطب", c.CompanyLabel)).ToList(),
+                _ => (await DealApi.ListAsync(new OpportunityFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(o => new PickOption(o.Id, o.Title, "deal", "فرصت فروش", o.StageName)).ToList()
+            };
+            _picker.Searched = true;
+        }
+        catch (Exception ex)
+        {
+            _picker.Error = ex.Message;
+            _picker.Results = [];
+        }
+        finally
+        {
+            _picker.Busy = false;
+        }
+    }
+
+    private void Choose(PickOption option)
+    {
+        switch (_linkSlot)
+        {
+            case "lead": _linkLead = option; break;
+            case "account": _linkAccount = option; break;
+            case "contact": _linkContact = option; break;
+            default: _linkDeal = option; break;
+        }
+
+        _linkPickerOpen = false;
+    }
+
+    private void ClearLink(string slot)
+    {
+        switch (slot)
+        {
+            case "lead": _linkLead = null; break;
+            case "account": _linkAccount = null; break;
+            case "contact": _linkContact = null; break;
+            default: _linkDeal = null; break;
+        }
+    }
+
+    private async Task SaveLinkAsync()
+    {
+        if (_detail is not { } detail) return;
+
+        _linkSaving = true;
+        _linkError = null;
+        try
+        {
+            _detail = await Phone.LinkAsync(detail.Call.Id, new LinkTelefonchyCallRequest
+            {
+                LeadId = _linkLead?.Id,
+                AccountId = _linkAccount?.Id,
+                ContactId = _linkContact?.Id,
+                OpportunityId = _linkDeal?.Id,
+                OwnerId = _linkOwner?.Id,
+                KeepMatching = _linkKeepMatching
+            });
+            Toasts.Success("ارتباط تماس ذخیره شد.");
+            await LoadCallsAsync();
+        }
+        catch (Exception ex)
+        {
+            _linkError = ex.Message;
+        }
+        finally
+        {
+            _linkSaving = false;
+        }
+    }
+
+    private TeamMemberDto? OwnerOf(TelefonchyExtensionDto exten) =>
+        _extenDraft.TryGetValue(exten.Number, out var draft)
+            ? draft
+            : _members.FirstOrDefault(m => m.Id == exten.UserId);
+
+    private void SetExtensionOwner(TelefonchyExtensionDto exten, TeamMemberDto? user) =>
+        _extenDraft[exten.Number] = user;
+
+    private async Task AssignAsync(TelefonchyExtensionDto exten)
+    {
+        var picked = OwnerOf(exten);
+        _assigning = exten.Number;
+        try
+        {
+            await Phone.AssignExtensionAsync(exten.Number, picked?.Id);
+            _overview = await Phone.OverviewAsync();
+            _status = _overview.Status;
+            _extenDraft.Remove(exten.Number);
+            Toasts.Success(picked is null
+                ? $"کاربر داخلی {OrbitFormat.Digits(exten.Number)} برداشته شد."
+                : $"داخلی {OrbitFormat.Digits(exten.Number)} به {picked.DisplayName} وصل شد.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _assigning = null;
+        }
+    }
+
+    private void OpenDial()
+    {
+        _dialError = null;
+        _dialResult = null;
+        _dialOpen = true;
+    }
+
+    private void CloseDial()
+    {
+        if (_dialBusy) return;
+
+        _dialOpen = false;
+    }
+
+    private async Task DialAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_dialTo)) return;
+
+        _dialBusy = true;
+        _dialError = null;
+        try
+        {
+            _dialResult = await Phone.ClickToCallAsync(new TelefonchyClickToCallRequest
+            {
+                Exten = string.IsNullOrWhiteSpace(_dialExten) ? null : _dialExten.Trim(),
+                To = _dialTo.Trim()
+            });
+            _smart = await Phone.RecentSmartCallsAsync();
+            Toasts.Success("درخواست تماس به سرویس فرستاده شد.");
+        }
+        catch (Exception ex)
+        {
+            _dialError = ex.Message;
+        }
+        finally
+        {
+            _dialBusy = false;
+        }
+    }
+
+    private async Task SyncCallsNowAsync()
+    {
+        _syncing = true;
+        _error = null;
+        try
+        {
+            var result = await Phone.SyncCallsAsync();
+            Toasts.Success(SyncText(result));
+            _overview = await Phone.OverviewAsync();
+            _status = _overview.Status;
+            await LoadCallsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private static string SyncText(TelefonchySyncResultDto result) =>
+        $"{OrbitFormat.Number(result.Fetched)} تماس خوانده شد · {OrbitFormat.Number(result.Created)} تازه، "
+        + $"{OrbitFormat.Number(result.Updated)} به‌روز، {OrbitFormat.Number(result.Matched)} وصل‌شده، "
+        + $"{OrbitFormat.Number(result.Logged)} ثبت در CRM"
+        + (result.Recordings > 0 ? $" · {OrbitFormat.Number(result.Recordings)} ضبط" : "")
+        + (result.Backfilled > 0
+            ? $" · {OrbitFormat.Number(result.Backfilled)} تماس به کارت مشتریان رسید"
+            : "")
+        + (result.Error is { Length: > 0 } error ? $" · {error}" : "");
+
+    private async Task SyncDirectoryNowAsync()
+    {
+        _syncingDir = true;
+        _settingsError = null;
+        _settingsOk = null;
+        try
+        {
+            var result = await Phone.SyncDirectoryAsync();
+            _overview = await Phone.OverviewAsync();
+            _status = _overview.Status;
+            _settingsOk = $"دفترچه همگام شد: {OrbitFormat.Number(result.Fetched)} رکورد از سرویس خوانده شد.";
+        }
+        catch (Exception ex)
+        {
+            _settingsError = ex.Message;
+        }
+        finally
+        {
+            _syncingDir = false;
+        }
+    }
+
+    private void FillSettings()
+    {
+        if (_status is not { } st) return;
+
+        _sEnabled = st.Enabled;
+        _sBaseUrl = st.BaseUrl;
+        _sToken = null;
+        _sServiceId = st.ServiceId ?? "";
+        _sTimeZone = st.TimeZoneId;
+        _sAutoLog = st.AutoLogCalls;
+        _sAutoMatch = st.AutoMatchByPhone;
+        _sAutoAnalysis = st.AutoAnalysis;
+        _sFetch = st.FetchRecordings;
+        _sRotate = false;
+        _sDefaultOwner = _members.FirstOrDefault(m => m.Id == st.DefaultOwnerId);
+        _sSyncInterval = st.SyncIntervalMinutes;
+        _settingsOk = null;
+        _settingsError = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _settingsError = null;
+        _settingsOk = null;
+        try
+        {
+            _status = await Phone.UpdateAsync(new UpdateTelefonchySettingsRequest
+            {
+                Enabled = _sEnabled,
+                BaseUrl = _sBaseUrl.Trim(),
+                Token = string.IsNullOrWhiteSpace(_sToken) ? null : _sToken.Trim(),
+                ServiceId = string.IsNullOrWhiteSpace(_sServiceId) ? null : _sServiceId.Trim(),
+                TimeZoneId = _sTimeZone,
+                AutoLogCalls = _sAutoLog,
+                AutoMatchByPhone = _sAutoMatch,
+                AutoAnalysis = _sAutoAnalysis,
+                FetchRecordings = _sFetch,
+                DefaultOwnerId = _sDefaultOwner?.Id,
+                SyncIntervalMinutes = (int)_sSyncInterval,
+                RotateWebhookSecret = _sRotate
+            });
+            _overview = await Phone.OverviewAsync();
+            _status = _overview.Status;
+            _rotateWarned = _sRotate;
+            _sRotate = false;
+            _sToken = null;
+            _settingsOk = _status.EventHookUrl is { Length: > 0 }
+                ? "تنظیمات ذخیره شد؛ نشانهٔ وب‌هوک‌ها را در پنل تلفنچی به‌روز کنید."
+                : "تنظیمات ذخیره شد. برای دیدن نشانهٔ وب‌هوک، یک توکن معتبر ذخیره کنید.";
+            Toasts.Success("تنظیمات تلفنچی ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _settingsError = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _testBusy = true;
+        _settingsError = null;
+        _settingsOk = null;
+        try
+        {
+            _test = await Phone.TestConnectionAsync();
+            _overview = await Phone.OverviewAsync();
+            _status = _overview.Status;
+        }
+        catch (Exception ex)
+        {
+            _settingsError = ex.Message;
+            _test = null;
+        }
+        finally
+        {
+            _testBusy = false;
+        }
+    }
+
+    private async Task CopyAsync(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        bool ok;
+        try
+        {
+            ok = await JS.InvokeAsync<bool>("orbitUi.copy", text);
+        }
+        catch (Exception)
+        {
+            ok = false;
+        }
+
+        if (ok) Toasts.Success("آدرس کپی شد.");
+        else Toasts.Warning("کپی نشد؛ آدرس را خودتان انتخاب کنید.");
+    }
+
+    private async Task LoadCitiesAsync()
+    {
+        _citiesBusy = true;
+        try
+        {
+            _cities = await Phone.CitiesAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _citiesBusy = false;
+        }
+    }
+
+    private void OnCityFilter(ChangeEventArgs e) => _cityQ = e.Value?.ToString();
+
+    private async Task LoadServerTimeAsync()
+    {
+        _serverTimeBusy = true;
+        try
+        {
+            _serverTime = await Phone.ServerTimeAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _serverTimeBusy = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync() => await StopAudio();
+
+    private sealed record PickOption(Guid Id, string Label, string Kind, string KindLabel, string? Sub = null);
+
+    private sealed class Picker
+    {
+        public string Kind = "lead";
+        public string? Q;
+        public IReadOnlyList<PickOption> Results = [];
+        public bool Busy;
+        public bool Searched;
+        public string? Error;
+    }
+}

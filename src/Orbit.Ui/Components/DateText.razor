@@ -1,0 +1,31 @@
+@namespace Orbit.Ui.Components
+@inject OrbitSession Session
+
+<span class="@Css" title="@Absolute">@Text</span>
+
+@code {
+    /// <summary>Stored value — always UTC.</summary>
+    [Parameter] public DateTime? Utc { get; set; }
+
+    [Parameter] public bool ShowTime { get; set; }
+
+    /// <summary> Renders «۳ روز پیش» instead of a date, with the absolute value as the tooltip.</summary>
+    [Parameter] public bool Relative { get; set; }
+
+    /// <summary>Empty value placeholder; Persian dash keeps RTL alignment intact.</summary>
+    [Parameter] public string Empty { get; set; } = "—";
+
+    [Parameter] public string Css { get; set; } = "";
+
+    private string Absolute => Utc is null
+        ? Empty
+        : ShowTime
+            ? OrbitFormat.JalaliDateTime(Utc.Value, Session.TimeZoneId)
+            : OrbitFormat.JalaliDate(Utc.Value, Session.TimeZoneId);
+
+    private string Text => Utc is null
+        ? Empty
+        : Relative
+            ? OrbitFormat.Relative(Utc.Value, Session.TimeZoneId)
+            : Absolute;
+}

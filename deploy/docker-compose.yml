@@ -1,0 +1,105 @@
+# Orbit CRM — API + Blazor host on the existing server. Run from this folder:
+#   cp compose.env.example .env    # fill the secrets with the database the panel already created
+#   docker compose up -d --build
+#   curl -fsS http://127.0.0.1:"${ORBIT_API_PORT:-1323}"/health
+#
+# There is no database service: MySQL/MariaDB is the one already running on this host, and both
+# containers use network_mode: host so 127.0.0.1:3306 really is the server's own socket listener.
+#
+# network_mode: host is Linux-only. On Docker Desktop for Windows or macOS the container keeps its own
+# namespace, 127.0.0.1 is the VM's, and neither the database nor these ports behave as written here.
+name: orbit-crm
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        PROJECT: src/Orbit.Api/Orbit.Api.csproj
+        APP_DLL: Orbit.Api.dll
+    image: orbit-crm-api:local
+    network_mode: host
+    environment:
+      # Bound to loopback on purpose: nginx proxies to it and nothing reaches it from the network.
+      ASPNETCORE_URLS: http://127.0.0.1:${ORBIT_API_PORT:-1323}
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ConnectionStrings__Orbit: "server=${ORBIT_DB_HOST:-127.0.0.1};port=${ORBIT_DB_PORT:-3306};database=${ORBIT_DB_NAME:-orbit_crm};uid=${ORBIT_DB_USER:-orbit_crm};pwd=${ORBIT_DB_PASSWORD:?set ORBIT_DB_PASSWORD in deploy/.env};charset=utf8mb4;"
+      Orbit__Auth__SigningKey: ${ORBIT_SIGNING_KEY:?set ORBIT_SIGNING_KEY in deploy/.env}
+      # Seeding only runs when migrating, so MigrateOnStartup stays true for the first boot to seed.
+      Orbit__Database__MigrateOnStartup: "true"
+      Orbit__Database__SeedOnStartup: "true"
+      Orbit__Database__SeedDemoData: "false"
+      Orbit__Cors__Origins__0: ${ORBIT_PUBLIC_BASE_URL:-http://localhost:1322}
+      # Inside the content root (/app) the next image build would wipe these folders.
+      Orbit__Storage__Attachments: /var/lib/orbit/attachments
+      Orbit__Storage__Telefonchy: /var/lib/orbit/telefonchy
+      # The telefonchy provider posts webhooks to this address, so it has to be the public one.
+      Orbit__Integrations__PublicBaseUrl: ${ORBIT_PUBLIC_BASE_URL:-http://localhost:1322}
+      # Requests per 60-second window, counted per user, per API key and per client IP. Over budget the API
+      # answers 429 with Retry-After. Set in .env only to raise or lower them; the defaults never throttle the app.
+      Orbit__RateLimit__PermitPerMinute: ${ORBIT_RATE_LIMIT_PERMIT_PER_MINUTE:-600}
+      Orbit__RateLimit__ApiKeyPermitPerMinute: ${ORBIT_RATE_LIMIT_API_KEY_PERMIT_PER_MINUTE:-120}
+      # Outbound webhooks, managed on Settings → وب‌هوک‌ها. "false" pauses the delivery worker while events keep
+      # queueing in the outbox. AllowInsecure is what lets a hook point at http:// or at this same machine.
+      Orbit__Integrations__Webhooks__Enabled: ${ORBIT_WEBHOOKS_ENABLED:-true}
+      Orbit__Integrations__Webhooks__AllowInsecure: ${ORBIT_WEBHOOKS_ALLOW_INSECURE:-false}
+      # The machine-readable twin of those events for a synchroniser on this host: one complete JSON object per
+      # change, kept in the orbit-events volume below because a rebuild would wipe anything inside /app. The
+      # journal sink stays on and simply falls back to the file when the container has no /dev/log.
+      Orbit__Integrations__EventLog__Enabled: ${ORBIT_EVENTLOG_ENABLED:-true}
+      Orbit__Integrations__EventLog__Directory: /var/lib/orbit/events
+      Orbit__Integrations__EventLog__RetainDays: ${ORBIT_EVENTLOG_RETAIN_DAYS:-14}
+      Orbit__Integrations__EventLog__Journal: ${ORBIT_EVENTLOG_JOURNAL:-true}
+      # Live rates: the feed and the schedule are per-workspace settings on Settings → ارز و پول, so this is the
+      # global switch that lets the timer run at all. The container needs outbound 443 to whatever feed is named.
+      Orbit__Integrations__Fx__Enabled: ${ORBIT_FX_ENABLED:-true}
+      Orbit__Integrations__Fx__RefreshMinutes: ${ORBIT_FX_REFRESH_MINUTES:-60}
+      # Only the healthcheck below reads it; compose leaves $$ alone so the container shell expands it.
+      ORBIT_HEALTH_PORT: ${ORBIT_API_PORT:-1323}
+    volumes:
+      - orbit-attachments:/var/lib/orbit/attachments
+      - orbit-telefonchy:/var/lib/orbit/telefonchy
+      - orbit-events:/var/lib/orbit/events
+    # Program.cs migrates and seeds before Kestrel binds, so a bound port already proves the schema came
+    # up. There is no service to depend on: if MySQL is still warming up, DbBootstrap retries 5 times and
+    # restart: unless-stopped boots the process again.
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": >/dev/tcp/127.0.0.1/$${ORBIT_HEALTH_PORT}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        PROJECT: src/Orbit.Web/Orbit.Web.csproj
+        APP_DLL: Orbit.Web.dll
+    image: orbit-crm-web:local
+    network_mode: host
+    environment:
+      ASPNETCORE_URLS: http://127.0.0.1:${ORBIT_WEB_PORT:-1322}
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      # Loopback on the shared host namespace: this is the API's own port, not a compose service name.
+      Orbit__ApiClient__BaseUrl: http://127.0.0.1:${ORBIT_API_PORT:-1323}
+      Orbit__ApiClient__ClientName: web
+      ORBIT_HEALTH_PORT: ${ORBIT_WEB_PORT:-1322}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": >/dev/tcp/127.0.0.1/$${ORBIT_HEALTH_PORT}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+
+volumes:
+  orbit-attachments: {}
+  orbit-telefonchy: {}
+  orbit-events: {}

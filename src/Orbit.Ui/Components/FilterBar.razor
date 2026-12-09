@@ -1,0 +1,95 @@
+@namespace Orbit.Ui.Components
+@implements IDisposable
+
+<div class="filterbar">
+    <div class="input-affix grow">
+        <span class="input-icon" aria-hidden="true">⌕</span>
+        <input class="input-affix-field" type="search" value="@Q" placeholder="@Placeholder"
+               aria-label="@Placeholder" @oninput="OnInput" @onkeydown="OnKeyDown" />
+        @if (!string.IsNullOrEmpty(Q))
+        {
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" aria-label="پاک کردن جستجو"
+                    @onclick="Clear">✕</button>
+        }
+    </div>
+
+    @if (Fields is not null)
+    {
+        <div class="filterbar-fields">
+            @Fields
+        </div>
+    }
+
+    @if (Actions is not null)
+    {
+        <div class="filterbar-actions">
+            @Actions
+        </div>
+    }
+
+    @if (Busy)
+    {
+        <span class="spinner" aria-label="در حال به‌روزرسانی فهرست"></span>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Q { get; set; }
+    [Parameter] public EventCallback<string?> QChanged { get; set; }
+
+    [Parameter] public string Placeholder { get; set; } = "جستجو…";
+    [Parameter] public RenderFragment? Fields { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Raised after typing stops, on Enter, or when the caller reloads explicitly.</summary>
+    [Parameter] public EventCallback OnSearch { get; set; }
+
+    /// <summary>Raised instead of the debounced search when the field is emptied.</summary>
+    [Parameter] public EventCallback OnClear { get; set; }
+
+    [Parameter] public int DebounceMs { get; set; } = 350;
+
+    private CancellationTokenSource? _debounce;
+
+    public void Dispose() => _debounce?.Cancel();
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        Q = e.Value?.ToString();
+        await QChanged.InvokeAsync(Q);
+
+        _debounce?.Cancel();
+        _debounce = new CancellationTokenSource();
+        var token = _debounce.Token;
+
+        try
+        {
+            await Task.Delay(DebounceMs, token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        if (token.IsCancellationRequested) return;
+        await OnSearch.InvokeAsync();
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or "NumpadEnter")
+        {
+            _debounce?.Cancel();
+            await OnSearch.InvokeAsync();
+        }
+    }
+
+    private async Task Clear()
+    {
+        _debounce?.Cancel();
+        Q = null;
+        await QChanged.InvokeAsync(null);
+        await OnClear.InvokeAsync();
+    }
+}

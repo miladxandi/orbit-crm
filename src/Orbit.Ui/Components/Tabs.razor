@@ -1,0 +1,32 @@
+@namespace Orbit.Ui.Components
+
+<nav class="tabs" role="tablist">
+    @foreach (var item in Items)
+    {
+        <button type="button" role="tab" class="tab @(Equals(item.Key, Active) ? "active" : "")"
+                aria-selected="@(Equals(item.Key, Active))" @onclick="() => Pick(item.Key)">
+            @item.Label
+            @if (item.Count is { } count)
+            {
+                <span class="badge">@OrbitFormat.Digits(count.ToString())</span>
+            }
+        </button>
+    }
+</nav>
+
+@code {
+    public record TabItem(string Key, string Label, int? Count = null);
+
+    [Parameter] public IReadOnlyList<TabItem> Items { get; set; } = [];
+
+    [Parameter] public string Active { get; set; } = "";
+
+    [Parameter] public EventCallback<string> ActiveChanged { get; set; }
+
+    private async Task Pick(string key)
+    {
+        if (Equals(key, Active)) return;
+        Active = key;
+        if (ActiveChanged.HasDelegate) await ActiveChanged.InvokeAsync(key);
+    }
+}

@@ -1,0 +1,34 @@
+## Build output
+bin/
+obj/
+*.user
+.vs/
+.vscode/
+.idea/
+
+## Local secrets and developer settings
+src/Orbit.Api/appsettings.Development.json
+src/Orbit.Web/appsettings.Development.json
+**/*.Developer.json
+.env
+.env.local
+
+## Logs and scratch
+*.log
+web.log
+api.log
+.buildlock/
+design/*.tmp
+
+## MAUI
+**/Resources/Raw/**/bin/
+**/*.Maui/**/AppPackages/
+**/*.Maui/**/TestResults/
+
+## Test output
+TestResults/
+*.trx
+coverage*.json
+coverage*.xml
+
+builds/

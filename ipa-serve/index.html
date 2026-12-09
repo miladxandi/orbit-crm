@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171233">
+  <meta name="description" content="اوربیت — سامانه مدیریت ارتباط با مشتری. نصب نسخهٔ iOS روی آیفون.">
+  <title>اوربیت · نصب روی iPhone</title>
+  <!--
+    صفحهٔ نصب OTA برای نسخهٔ iOS. کنارِ manifest.plist و Orbit.ipa در یک پوشه‌ی
+    HTTPS (پیش‌فرض: https://orbit.admetrix.ir/ios/) قرار می‌گیرد.
+    سه مقدار data-base و data-version و data-build در CI بازنویسی می‌شوند؛ اگر دستی
+    فایل را آپلود می‌کنید و چیزی عوض نشده، همین سه مقدار را ویرایش کنید.
+  -->
+  <link rel="icon" type="image/svg+xml" href="orbit-logo.svg">
+  <style>
+    @font-face{
+      font-family:"Vazirmatn"; font-style:normal; font-weight:100 900; font-display:swap;
+      src:url("fonts/vazirmatn-var.woff2") format("woff2");
+    }
+    :root{
+      --ink-0:#0e0b1c; --ink-1:#171233; --ink-2:#1d1740;
+      --brand:#5546de; --brand-2:#7b6cf6; --brand-d:#272155;
+      --ok:#3ddc97; --fg:#f4f2ff; --fg-2:#b9b2e0; --fg-3:#8c85b8;
+      --line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.16);
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; color:var(--fg); background:var(--ink-0); min-height:100vh;
+      font-family:"Vazirmatn",system-ui,"Segoe UI",Tahoma,"Noto Sans Arabic",sans-serif;
+      font-size:16px; line-height:1.75;
+      -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+      display:grid; place-items:center; padding:clamp(18px,5vw,48px);
+    }
+    body::before{
+      content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+      background:
+        radial-gradient(90% 60% at 85% -10%, rgba(85,70,222,.34), transparent 60%),
+        radial-gradient(80% 60% at 5% 108%, rgba(123,108,246,.16), transparent 55%),
+        linear-gradient(180deg,var(--ink-1),var(--ink-0) 42%);
+    }
+    .card{
+      width:100%; max-width:460px; background:var(--ink-2);
+      border:1px solid var(--line); border-radius:26px;
+      padding:clamp(22px,6vw,34px); box-shadow:0 30px 70px -30px rgba(0,0,0,.85);
+    }
+    .mark{display:block; width:76px; height:86px; object-fit:contain}
+    h1{margin:14px 0 2px; font-size:23px; font-weight:800; letter-spacing:-.01em}
+    .sub{margin:0; color:var(--fg-2); font-size:14.5px}
+    .ver{
+      display:inline-flex; align-items:center; gap:7px; margin-top:14px;
+      padding:5px 12px; border-radius:999px; border:1px solid var(--line-2);
+      color:var(--brand-2); font-size:12.5px; font-weight:700;
+    }
+    .ver::before{content:""; width:7px; height:7px; border-radius:50%; background:var(--ok)}
+    .btn{
+      display:block; margin-top:22px; padding:16px 18px; text-align:center;
+      border-radius:16px; text-decoration:none; font-weight:800; font-size:17px;
+      color:#fff; background:linear-gradient(150deg,var(--brand-2),var(--brand-d));
+      box-shadow:0 16px 34px -18px rgba(85,70,222,.95);
+      transition:transform .12s ease, filter .12s ease;
+    }
+    .btn:active{transform:translateY(1px) scale(.995); filter:brightness(.96)}
+    .note{
+      margin-top:16px; padding:13px 15px; border-radius:14px;
+      background:rgba(123,108,246,.10); border:1px solid rgba(123,108,246,.28);
+      color:#ded8ff; font-size:13.5px; line-height:1.9;
+    }
+    .note b{color:var(--brand-2)}
+    ul{margin:14px 0 0; padding:0; list-style:none}
+    li{
+      display:flex; gap:9px; align-items:flex-start; font-size:13.5px;
+      color:var(--fg-2); padding:7px 0; border-top:1px solid var(--line);
+    }
+    li:first-child{border-top:0}
+    li span{color:var(--ok); font-weight:800; flex:none}
+    details{margin-top:18px; border-top:1px solid var(--line); padding-top:14px}
+    summary{cursor:pointer; color:var(--fg-3); font-size:12.5px; font-weight:700; list-style:none}
+    summary::before{content:"ⓘ "; color:var(--fg-3)}
+    code{
+      display:block; margin-top:9px; padding:11px 13px; border-radius:12px;
+      background:#0c0a18; border:1px solid var(--line); color:#b8ffdd;
+      font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px;
+      direction:ltr; text-align:left; white-space:pre-wrap; word-break:break-all; line-height:1.85;
+    }
+    .qr{margin-top:20px; text-align:center}
+    .qr img{width:150px; height:150px; border-radius:14px; background:#fff; padding:8px}
+    .cap{margin-top:9px; color:var(--fg-3); font-size:12px}
+  </style>
+</head>
+<body>
+  <main class="card" id="app" data-base="https://orbit.admetrix.ir/ios" data-version="1.0" data-build="13">
+    <img class="mark" src="orbit-logo.svg" alt="اوربیت" width="76" height="86"
+         onerror="this.style.display='none'">
+    <h1>اوربیت</h1>
+    <p class="sub">سامانه مدیریت ارتباط با مشتری</p>
+    <div class="ver">نسخهٔ <span id="vtxt">۱.۰</span> · build <span id="btxt">13</span> · Ad-Hoc</div>
+
+    <a class="btn" id="install" href="#">نصب روی iPhone</a>
+
+    <p class="note">
+      این صفحه را حتماً در <b>Safari</b> باز کنید. اگر از داخل تلگرام/ایتا باز کرده‌اید،
+      از منوی بالا «Open in Safari» را بزنید — مرورگرهای داخلی، لینک نصب را باز نمی‌کنند.
+    </p>
+
+    <ul>
+      <li><span>✓</span> مخصوص آیفون‌هایی است که UDID آن‌ها در پروفایل Ad-Hoc ثبت شده باشد.</li>
+      <li><span>✓</span> اینترنت لازم است؛ پس از نصب، آیکون برنامه روی صفحه ظاهر می‌شود.</li>
+      <li><span>✓</span> برای نسخه‌های جدیدتر کافی است همین صفحه را دوباره باز کنید.</li>
+      <li><span>✓</span> بعد از نصب، نشانی سرور را در صفحهٔ «تنظیمات اتصال» وارد کنید.</li>
+    </ul>
+
+    <div class="qr">
+      <img id="qrimg" alt="کیوآر بازکردن همین صفحه" width="150" height="150">
+      <p class="cap">کیوآر را با دوربین آیفون اسکن کنید، سپس روی لینک بزنید</p>
+    </div>
+
+    <details>
+      <summary>نصب روی سرور (برای مدیر سیستم)</summary>
+      <code id="srv"></code>
+    </details>
+  </main>
+
+  <script>
+    (function () {
+      var el = document.getElementById('app');
+      // بدون اسلش انتهایی؛ ویرایشِ CI هم روی همین قالب است.
+      var base = (el.dataset.base || '').replace(/\/+$/, '');
+      var version = el.dataset.version || '';
+      var build = el.dataset.build || '';
+      var manifest = base + '/manifest.plist';
+      var page = window.location.href.split('#')[0];
+
+      function fa(n) { return String(n).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'[d]; }); }
+      document.getElementById('vtxt').textContent = fa(version);
+      document.getElementById('btxt').textContent = fa(build);
+
+      // لینک itms-services: پارامتر url باید percent-encode شود.
+      document.getElementById('install').href =
+        'itms-services://?action=download-manifest&url=' + encodeURIComponent(manifest);
+
+      var img = document.getElementById('qrimg');
+      img.onerror = function () { img.parentNode.style.display = 'none'; };
+      img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=0&data=' + encodeURIComponent(page);
+
+      document.getElementById('srv').textContent =
+        '# پوشه‌ی ios/ را در ریشه‌ی همان سایت HTTPS قرار دهید\n' +
+        'location /ios/ {\n' +
+        '  types { application/octet-stream .ipa; text/xml .plist; }\n' +
+        '  client_max_body_size 200m;\n' +
+        '}\n\n' +
+        '# فایل‌های لازم:\n' +
+        manifest + '\n' + base + '/Orbit.ipa\n' + page;
+    })();
+  </script>
+</body>
+</html>

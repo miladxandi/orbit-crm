@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "orbit-crm": {
+      "type": "streamableHttp",
+      "url": "​https://orbit.admetrix.ir/api/mcp",
+      "headers": {
+        "X-Orbit-Key": "orbit_hnEQC0Ow88Jc76acoVwTxjoJ9GzXg1vKGhnB99OMxR8"
+      }
+    }
+  }
+}

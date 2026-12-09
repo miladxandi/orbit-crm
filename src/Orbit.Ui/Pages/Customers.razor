@@ -1,0 +1,730 @@
+@page "/customers"
+@namespace Orbit.Ui.Pages
+@inject IAccountService Accounts
+@inject ITeamService Team
+@inject ISettingsService Settings
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+
+<PageTitle>مشتریان</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">مشتریان</h1>
+        <p class="orbit-page-sub">
+            @if (_error is null && _result is not null)
+            {
+                <text>@OrbitFormat.Number(_result.TotalCount) مشتری</text>
+            }
+        </p>
+    </div>
+    @if (Session.Can(Permissions.AccountsCreate))
+    {
+        <Btn Variant="primary" OnClick="OpenCreate">مشتری جدید</Btn>
+    }
+</div>
+
+@if (!Session.Can(Permissions.AccountsView))
+{
+    <StatePanel Title="دسترسی ندارید" Body="برای دیدن مشتریان به مجوز مشاهده مشتریان نیاز دارید." />
+}
+else if (_error is not null)
+{
+    <StatePanel Icon="!" Title="فهرست مشتریان بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="LoadAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <Tabs Items="TabItems()" Active="ActiveTab" ActiveChanged="SetTabAsync" />
+
+    <div style="margin-top:var(--sp-4)">
+        <FilterBar Q="_q" QChanged="OnQChanged" Placeholder="جستجوی نام، ایمیل، شهر، کد ملی…"
+                   Busy="_loading" OnSearch="ReloadAsync" OnClear="ReloadAsync">
+            <Fields>
+                <SelectField TValue="AccountStatus?" Label="وضعیت" Items="_filterStatuses" Placeholder="همه وضعیت‌ها"
+                             TextField="@(s => s is { } v ? OrbitLabels.AccountStatusLabel(v) : "")"
+                             Value="@_statusFilter" ValueChanged="OnStatusFilterChangedAsync" />
+                <SelectField TValue="AccountType?" Label="نوع" Items="_filterTypes" Placeholder="همه انواع"
+                             TextField="@(t => t is { } v ? OrbitLabels.AccountTypeLabel(v) : "")"
+                             Value="@_typeFilter" ValueChanged="OnTypeFilterChangedAsync" />
+                @if (_members.Count > 0)
+                {
+                    <SelectField TValue="TeamMemberDto" Label="مسئول" Items="_members" Placeholder="همه کارشناسان"
+                                 KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                                 Value="@_ownerFilter" ValueChanged="OnOwnerFilterChangedAsync" />
+                }
+                @if (_sources is { Count: > 0 })
+                {
+                    <SelectField TValue="LeadSourceDto" Label="منبع" Items="_sources" Placeholder="همه منابع"
+                                 KeyField="@(s => s.Id.ToString())" TextField="@(s => s.Name)"
+                                 Value="@_sourceFilter" ValueChanged="OnSourceFilterChangedAsync" />
+                }
+            </Fields>
+            <Actions>
+                <Btn Variant="@(_onlyMine ? "primary" : "outline")" Size="sm" OnClick="ToggleMineAsync">مشتریان من</Btn>
+            </Actions>
+        </FilterBar>
+    </div>
+
+    <div style="margin-top:var(--sp-4)">
+        <DataGrid Items="_result?.Items ?? []" Columns="_columns" Loading="_loading"
+                  Sort="@_sort" SortChanged="OnSortChangedAsync" Dir="@_dir" DirChanged="OnDirChangedAsync"
+                  Page="_page" PageChanged="OnPageChangedAsync" PageSize="_pageSize"
+                  TotalCount="_result?.TotalCount ?? 0" RowHref="@(row => $"/customers/{row.Id}")"
+                  EmptyTitle="مشتری‌ای یافت نشد"
+                  EmptyBody="با ثبت مشتری جدید یا تغییر فیلترها، فهرست پر می‌شود.">
+            <EmptyActions>
+                @if (Session.Can(Permissions.AccountsCreate))
+                {
+                    <Btn Variant="primary" Size="sm" OnClick="OpenCreate">مشتری جدید</Btn>
+                }
+            </EmptyActions>
+        </DataGrid>
+    </div>
+}
+
+<Modal IsOpen="_formOpen" Title="@(_editingId is null ? "مشتری جدید" : "ویرایش مشتری")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseFormAsync">
+    <ChildContent>
+        <div class="grid-2">
+            <TextField Label="نام مشتری" Required="true" MaxLength="200" Placeholder="نام شرکت یا شخص"
+                       Value="@_form.Name" ValueChanged="OnNameChangedAsync"
+                       Error="@FieldError(nameof(CreateAccountRequest.Name))" />
+            <SelectField TValue="AccountType" Label="نوع" Items="_accountTypesAll" TextField="@(t => OrbitLabels.AccountTypeLabel(t))"
+                         Value="@_form.Type"
+                         ValueChanged="@(v => { if (v is { } t) { _form.Type = t; } })" />
+            <SelectField TValue="AccountStatus" Label="وضعیت" Items="_statusesAll" TextField="@(s => OrbitLabels.AccountStatusLabel(s))"
+                         Value="@_form.Status"
+                         ValueChanged="@(v => { if (v is { } s) { _form.Status = s; } })" />
+            <TextField Label="ایمیل" HtmlType="email" MaxLength="160" Placeholder="نشانی ایمیل"
+                       Value="@_form.Email" ValueChanged="OnEmailChangedAsync"
+                       Error="@FieldError(nameof(CreateAccountRequest.Email))" />
+            <TextField Label="تلفن" HtmlType="tel" MaxLength="40" Placeholder="مثلاً ۰۹۱۲۱۲۳۴۵۶۷"
+                       Value="@_form.Phone" ValueChanged="@(v => { _form.Phone = v; })" />
+            <TextField Label="وب‌سایت" HtmlType="url" MaxLength="120" Placeholder="نشانی کامل وب‌سایت"
+                       Value="@_form.Website" ValueChanged="@(v => { _form.Website = v; })" />
+            <TextField Label="شناسه ملی / کد ملی" MaxLength="32" Placeholder="مثلاً ۰۰۱۲۳۴۵۶۷۸"
+                       Value="@_form.NationalId" ValueChanged="OnNationalIdChangedAsync" />
+            <TextField Label="شناسه ثبت" MaxLength="40" Placeholder="مثلاً ۱۲۳۴۵۶"
+                       Value="@_form.TaxId" ValueChanged="@(v => { _form.TaxId = v; })" />
+            <TextField Label="صنعت" MaxLength="120" Placeholder="مثلاً بازرگانی"
+                       Value="@_form.Industry" ValueChanged="@(v => { _form.Industry = v; })" />
+            <TextField Label="شهر" MaxLength="120" Placeholder="مثلاً تهران"
+                       Value="@_form.City" ValueChanged="@(v => { _form.City = v; })" />
+            <TextField Label="اندازه سازمان" MaxLength="40" Hint="مثلاً ۵۰ تا ۲۰۰ نفر"
+                       Value="@_form.EmployeeRange" ValueChanged="@(v => { _form.EmployeeRange = v; })" />
+            @if (_sources is { Count: > 0 })
+            {
+                <SelectField TValue="LeadSourceDto" Label="منبع جذب" Items="_sources" Placeholder="بدون منبع"
+                             KeyField="@(s => s.Id.ToString())" TextField="@(s => s.Name)"
+                             Value="@_formSource" ValueChanged="@(v => { _formSource = v; })" />
+            }
+            @if (_members.Count > 0)
+            {
+                <SelectField TValue="TeamMemberDto" Label="کارشناس مسئول" Items="_members" Placeholder="خودم"
+                             KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                             @bind-Value="@_formOwner" />
+            }
+        </div>
+        <div style="margin-top:var(--sp-3)">
+            <TextAreaField Label="آدرس" Rows="2" MaxLength="300"
+                           Value="@_form.Address" ValueChanged="@(v => { _form.Address = v; })" />
+        </div>
+        <div style="margin-top:var(--sp-3)">
+            <TextAreaField Label="یادداشت" Rows="3" MaxLength="2000"
+                           Value="@_form.Notes" ValueChanged="@(v => { _form.Notes = v; })" />
+        </div>
+
+        @if (_dupPending)
+        {
+            <div class="alert alert--warning" role="alert">
+                <div class="strong">مشتری مشابه قبلاً ثبت شده است</div>
+                <div class="record-list" style="margin-top:var(--sp-2)">
+                    @foreach (var match in _similar)
+                    {
+                        <a class="record-card" href="/customers/@match.Id" target="_blank">
+                            <div class="record-card-head">
+                                <span class="record-card-title truncate">@match.Name</span>
+                                <StatusBadge Value="@match.Status" />
+                            </div>
+                            <div class="record-card-meta">
+                                <Badge Tone="Tone.Neutral" Label="@OrbitLabels.AccountTypeLabel(match.Type)" />
+                                <span>@match.OwnerName</span>
+                                @if (!string.IsNullOrWhiteSpace(match.Email))
+                                {
+                                    <span class="truncate">@match.Email</span>
+                                }
+                            </div>
+                        </a>
+                    }
+                </div>
+                <p class="small" style="margin:var(--sp-2) 0 0">
+                    اگر مطمئنید این رکورد تکراری نیست، دوباره دکمه ثبت را بزنید؛ در غیر این صورت همان مشتری موجود را ویرایش کنید.
+                </p>
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseFormAsync" Disabled="_saving">انصراف</Btn>
+            <Btn Variant="@(_dupPending ? "danger" : "primary")" Busy="_saving" OnClick="SaveAccountAsync">
+                @(_dupPending ? "ثبت با وجود شباهت" : "ذخیره مشتری")
+            </Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@(_assignRow is not null)" Title="تخصیص مشتری به کارشناس" Dismissable="@(!_saving)"
+       OnClose="CloseAssignAsync">
+    <ChildContent>
+        <p class="small muted">مشتری «@(_assignRow?.Name)» به چه کسی واگذار شود؟</p>
+        @if (_members.Count > 0)
+        {
+            <SelectField TValue="TeamMemberDto" Label="کارشناس مسئول" Items="_members" Placeholder="انتخاب کنید"
+                         KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                         @bind-Value="@_assignOwner" />
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" OnClick="CloseAssignAsync" Disabled="_saving">انصراف</Btn>
+            <Btn Variant="primary" Busy="_saving" Disabled="_assignOwner is null" OnClick="AssignOwnerAsync">تخصیص</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    private sealed class AccountForm
+    {
+        public string Name { get; set; } = string.Empty;
+        public AccountType Type { get; set; } = AccountType.Corporate;
+        public AccountStatus Status { get; set; } = AccountStatus.Prospect;
+        public string? Industry { get; set; }
+        public string? Website { get; set; }
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public string? City { get; set; }
+        public string? Address { get; set; }
+        public string? NationalId { get; set; }
+        public string? EmployeeRange { get; set; }
+        public string? TaxId { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    private static readonly AccountType[] _accountTypesAll = [AccountType.Corporate, AccountType.Individual];
+    private static readonly AccountStatus[] _statusesAll =
+        [AccountStatus.Prospect, AccountStatus.Active, AccountStatus.Inactive, AccountStatus.Churned];
+    private static readonly AccountType?[] _filterTypes = [AccountType.Corporate, AccountType.Individual];
+    private static readonly AccountStatus?[] _filterStatuses =
+        [AccountStatus.Prospect, AccountStatus.Active, AccountStatus.Inactive, AccountStatus.Churned];
+
+    private List<GridColumn<AccountListItemDto>> _columns = [];
+    private IReadOnlyList<TeamMemberDto> _members = [];
+    private IReadOnlyList<LeadSourceDto>? _sources;
+
+    private PagedResult<AccountListItemDto>? _result;
+    private AccountTabCounts? _counts;
+    private string? _error;
+    private bool _loading;
+    private string _ccy = "IRR";
+
+    private string? _q;
+    private AccountType? _typeFilter;
+    private AccountStatus? _statusFilter;
+    private TeamMemberDto? _ownerFilter;
+    private LeadSourceDto? _sourceFilter;
+    private bool _onlyMine;
+    private string _sort = "";
+    private string _dir = "desc";
+    private int _page = 1;
+    private const int _pageSize = 25;
+
+    private bool _formOpen;
+    private bool _saving;
+    private Guid? _editingId;
+    private AccountForm _form = new();
+    private TeamMemberDto? _formOwner;
+    private LeadSourceDto? _formSource;
+    private bool _dupChecked;
+    private bool _dupPending;
+    private IReadOnlyList<AccountListItemDto> _similar = [];
+    private string? _formError;
+
+    private TeamMemberDto? _assignOwner;
+    private AccountListItemDto? _assignRow;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.Can(Permissions.AccountsView)) return;
+
+        _columns =
+        [
+            GridColumn<AccountListItemDto>.Templated("نام", "name",
+                row => @<a class="strong" href="/customers/@row.Id">@row.Name</a>,
+                row => row.Name, primary: true),
+            GridColumn<AccountListItemDto>.Templated("نوع", "type",
+                row => @<Badge Tone="Tone.Neutral" Label="@OrbitLabels.AccountTypeLabel(row.Type)" />,
+                row => OrbitLabels.AccountTypeLabel(row.Type)),
+            GridColumn<AccountListItemDto>.Templated("وضعیت", "status",
+                row => @<StatusBadge Value="@row.Status" />,
+                row => OrbitLabels.AccountStatusLabel(row.Status)),
+            GridColumn<AccountListItemDto>.Plain("کارشناس", null, row => row.OwnerName, hideOnMobile: true),
+            GridColumn<AccountListItemDto>.Plain("مخاطبان", null,
+                row => OrbitFormat.Number(row.LinkedPeople), align: "end", hideOnMobile: true),
+            GridColumn<AccountListItemDto>.Templated("خط فروش باز", null,
+                row => @<MoneyText Amount="@row.OpenPipeline" CurrencyCode="@_ccy" />,
+                row => OrbitFormat.Money(row.OpenPipeline, _ccy, compact: true),
+                align: "end"),
+            GridColumn<AccountListItemDto>.Templated("آخرین فعالیت", null,
+                row => @<DateText Utc="@row.LastInteractionUtc" Relative="true" />,
+                row => row.LastInteractionUtc is null ? "—" : OrbitFormat.Relative(row.LastInteractionUtc.Value, Session.TimeZoneId),
+                hideOnMobile: true),
+            GridColumn<AccountListItemDto>.Templated("عملیات", null,
+                row => @<div class="row" style="gap:var(--sp-1)">
+                    @if (Session.Can(Permissions.AccountsEdit))
+                    {
+                        <Btn Size="sm" Variant="ghost" OnClick="() => OpenEditAsync(row)">ویرایش</Btn>
+                        <Btn Size="sm" Variant="ghost" OnClick="() => OpenAssign(row)">تخصیص</Btn>
+                    }
+                    @if (Session.Can(Permissions.AccountsDelete))
+                    {
+                        <Btn Size="sm" Variant="ghost" OnClick="() => DeleteAsync(row)">حذف</Btn>
+                    }
+                </div>,
+                align: "end", hideOnMobile: true)
+        ];
+
+        await LoadRefsAsync();
+        await LoadAsync();
+    }
+
+    private IReadOnlyList<Tabs.TabItem> TabItems() =>
+    [
+        new("all", "همه", _counts?.All),
+        new("corporate", OrbitLabels.AccountTypeLabel(AccountType.Corporate), _counts?.Corporate),
+        new("individual", OrbitLabels.AccountTypeLabel(AccountType.Individual), _counts?.Individual),
+        new("active", OrbitLabels.AccountStatusLabel(AccountStatus.Active), _counts?.Active)
+    ];
+
+    private string ActiveTab => _typeFilter switch
+    {
+        AccountType.Corporate => "corporate",
+        AccountType.Individual => "individual",
+        _ => _statusFilter == AccountStatus.Active ? "active" : "all"
+    };
+
+    private AccountFilters BuildFilters() => new()
+    {
+        Page = _page,
+        PageSize = _pageSize,
+        Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+        Sort = string.IsNullOrEmpty(_sort) ? null : _sort,
+        Dir = _dir,
+        Type = _typeFilter,
+        Status = _statusFilter,
+        OwnerId = _ownerFilter?.Id,
+        LeadSourceId = _sourceFilter?.Id,
+        OnlyMine = _onlyMine
+    };
+
+    private string? FieldError(string field) =>
+        _formError is not null && _similar.Count == 0 && field == nameof(CreateAccountRequest.Name)
+            ? _formError
+            : null;
+
+    private async Task LoadRefsAsync()
+    {
+        try
+        {
+            _members = await Team.ListAsync();
+        }
+        catch (Exception)
+        {
+            // بدون فهرست تیم، فیلتر مسئول و انتخاب مالک ساده‌تر از کار می‌افتد؛ فهرست مشتری باید باز شود.
+        }
+
+        if (Session.Can(Permissions.LeadsView))
+        {
+            try
+            {
+                _sources = await Settings.ListSourcesAsync();
+            }
+            catch (Exception)
+            {
+                _sources = null;
+            }
+        }
+
+        try
+        {
+            _ccy = (await Settings.GetMoneyContextAsync()).DefaultCurrencyCode;
+        }
+        catch (Exception)
+        {
+            // بدون بافت ارز، مبالغ با برچسب ریال نمایش داده می‌شوند؛ فهرست نباید به خاطر این خراب شود.
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!Session.Can(Permissions.AccountsView)) return;
+
+        _loading = _result is null;
+        _error = null;
+        StateHasChanged();
+
+        try
+        {
+            var filters = BuildFilters();
+            _result = await Accounts.ListAsync(filters);
+            _counts = await Accounts.CountsAsync(filters);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _result = null;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _page = 1;
+        _loading = true;
+        StateHasChanged();
+        await LoadAsync();
+    }
+
+    private Task OnQChanged(string? q)
+    {
+        _q = q;
+        return Task.CompletedTask;
+    }
+
+    private Task OnTypeFilterChangedAsync(AccountType? value)
+    {
+        _typeFilter = value;
+        return ReloadAsync();
+    }
+
+    private Task OnStatusFilterChangedAsync(AccountStatus? value)
+    {
+        _statusFilter = value;
+        return ReloadAsync();
+    }
+
+    private Task OnOwnerFilterChangedAsync(TeamMemberDto? value)
+    {
+        _ownerFilter = value;
+        return ReloadAsync();
+    }
+
+    private Task OnSourceFilterChangedAsync(LeadSourceDto? value)
+    {
+        _sourceFilter = value;
+        return ReloadAsync();
+    }
+
+    private async Task ToggleMineAsync()
+    {
+        _onlyMine = !_onlyMine;
+        await ReloadAsync();
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        switch (key)
+        {
+            case "corporate":
+                _typeFilter = AccountType.Corporate;
+                _statusFilter = null;
+                break;
+            case "individual":
+                _typeFilter = AccountType.Individual;
+                _statusFilter = null;
+                break;
+            case "active":
+                _typeFilter = null;
+                _statusFilter = AccountStatus.Active;
+                break;
+            default:
+                _typeFilter = null;
+                _statusFilter = null;
+                break;
+        }
+
+        await ReloadAsync();
+    }
+
+    private async Task OnSortChangedAsync(string sort)
+    {
+        _sort = sort;
+        await ReloadAsync();
+    }
+
+    private async Task OnDirChangedAsync(string dir)
+    {
+        _dir = dir;
+        await ReloadAsync();
+    }
+
+    private async Task OnPageChangedAsync(int page)
+    {
+        _page = page;
+        await LoadAsync();
+    }
+
+    private void OpenCreate()
+    {
+        _editingId = null;
+        _form = new AccountForm();
+        _formOwner = _members.FirstOrDefault(m => m.Id == Session.CurrentUser.UserId);
+        _formSource = null;
+        _dupChecked = false;
+        _dupPending = false;
+        _similar = [];
+        _formError = null;
+        _formOpen = true;
+    }
+
+    private async Task OpenEditAsync(AccountListItemDto row)
+    {
+        _editingId = row.Id;
+        _dupChecked = true;
+        _dupPending = false;
+        _similar = [];
+        _formError = null;
+        _formOpen = true;
+        _saving = true;
+        StateHasChanged();
+
+        try
+        {
+            var account = await Accounts.GetAsync(row.Id);
+            _form = new AccountForm
+            {
+                Name = account.Name,
+                Type = account.Type,
+                Status = account.Status,
+                Industry = account.Industry,
+                Website = account.Website,
+                Phone = account.Phone,
+                Email = account.Email,
+                City = account.City,
+                Address = account.Address,
+                NationalId = account.NationalId,
+                EmployeeRange = account.EmployeeRange,
+                TaxId = account.TaxId,
+                Notes = account.Notes
+            };
+            _formOwner = _members.FirstOrDefault(m => m.Id == account.OwnerId);
+            _formSource = _sources?.FirstOrDefault(s => s.Id == account.LeadSourceId);
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+            _formOpen = false;
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private void InvalidateDupCheck()
+    {
+        if (_editingId is null)
+        {
+            _dupChecked = false;
+            _dupPending = false;
+            _similar = [];
+        }
+    }
+
+    private Task OnNameChangedAsync(string? value)
+    {
+        _form.Name = value ?? string.Empty;
+        InvalidateDupCheck();
+        return Task.CompletedTask;
+    }
+
+    private Task OnEmailChangedAsync(string? value)
+    {
+        _form.Email = value;
+        InvalidateDupCheck();
+        return Task.CompletedTask;
+    }
+
+    private Task OnNationalIdChangedAsync(string? value)
+    {
+        _form.NationalId = value;
+        InvalidateDupCheck();
+        return Task.CompletedTask;
+    }
+
+    private Task CloseFormAsync()
+    {
+        if (_saving) return Task.CompletedTask;
+        _formOpen = false;
+        _dupPending = false;
+        _similar = [];
+        return Task.CompletedTask;
+    }
+
+    private void FillRequest(CreateAccountRequest request)
+    {
+        request.Name = _form.Name.Trim();
+        request.Type = _form.Type;
+        request.Status = _form.Status;
+        request.Industry = _form.Industry;
+        request.Website = _form.Website;
+        request.Phone = _form.Phone;
+        request.Email = _form.Email;
+        request.City = _form.City;
+        request.Address = _form.Address;
+        request.NationalId = _form.NationalId;
+        request.EmployeeRange = _form.EmployeeRange;
+        request.TaxId = _form.TaxId;
+        request.LeadSourceId = _formSource?.Id;
+        request.OwnerId = _formOwner?.Id;
+        request.Notes = _form.Notes;
+    }
+
+    private async Task SaveAccountAsync()
+    {
+        if (_saving) return;
+
+        if (string.IsNullOrWhiteSpace(_form.Name))
+        {
+            _formError = "نام مشتری را وارد کنید.";
+            StateHasChanged();
+            return;
+        }
+
+        _formError = null;
+
+        if (_editingId is null && !_dupChecked)
+        {
+            _dupChecked = true;
+            _saving = true;
+            StateHasChanged();
+            try
+            {
+                _similar = await Accounts.FindSimilarAsync(_form.Name, _form.Email, _form.NationalId);
+                _dupPending = _similar.Count > 0;
+                if (_dupPending)
+                {
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                Toasts.Error(ex.Message);
+                return;
+            }
+            finally
+            {
+                _saving = false;
+                StateHasChanged();
+            }
+        }
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            if (_editingId is { } id)
+            {
+                var update = new UpdateAccountRequest();
+                FillRequest(update);
+                await Accounts.UpdateAsync(id, update);
+                Toasts.Success("تغییرات مشتری ذخیره شد.");
+            }
+            else
+            {
+                var create = new CreateAccountRequest();
+                FillRequest(create);
+                await Accounts.CreateAsync(create);
+                Toasts.Success("مشتری ثبت شد.");
+            }
+
+            _formOpen = false;
+            _dupPending = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenAssign(AccountListItemDto row)
+    {
+        _assignRow = row;
+        _assignOwner = _members.FirstOrDefault(m => m.Id == row.OwnerId);
+    }
+
+    private Task CloseAssignAsync()
+    {
+        if (_saving) return Task.CompletedTask;
+        _assignRow = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task AssignOwnerAsync()
+    {
+        if (_assignRow is null || _assignOwner is null || _saving) return;
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            await Accounts.AssignAsync(_assignRow.Id, _assignOwner.Id);
+            Toasts.Success($"«{_assignRow.Name}» به {_assignOwner.DisplayName} واگذار شد.");
+            _assignRow = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task DeleteAsync(AccountListItemDto row)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف مشتری",
+            $"مشتری «{row.Name}» و تمام ارتباطات آن حذف شود؟ این عمل قابل بازگشت نیست.",
+            "حذف", "انصراف", destructive: true);
+        if (!ok) return;
+
+        try
+        {
+            await Accounts.DeleteAsync(row.Id);
+            Toasts.Success("مشتری حذف شد.");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+}

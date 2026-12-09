@@ -1,0 +1,1955 @@
+
+===== PAGE 1 =====
+ORBIT / DESIGN SYSTEM
+Built for better relationships.
+Inter · 4px spacing rhythm · 8px controls · 12px surfaces · 44px touch targets
+Qualified
+Follow-up due
+New
+Add lead
+More actions
+Search records…
+ink
+muted
+line
+#1D2538
+#657087
+#E5E8EF
+Responsive rules
+Desktop 1440: 216px sidebar + fluid workspace. Tablet 834: compact navigation. Mobile 390: cards replace tables; 44px actions and bottom 
+navigation.
+Interaction states
+Default
+Hover
+Disabled
+Add lead
+Add lead
+Add lead
+Default
+Focus
+Error
+Work email
+Enter a valid email
+lena@novusanalytics.com
+bg
+#F6F7FB
+purple
+#5546DE
+Pressed
+Add lead
+pale
+#EEECFC
+green
+#147D61
+white
+#FFFFFF
+Sarah Chen
+Qualified
+Northstar Labs
+$48,000
+High priority
+Follow-up
+Today, 09:30
+
+===== PAGE 2 =====
+Advanced filters
+Close
+Match all of the following conditions.
+Owner
+All owners  ⌄
+Priority
+High  ⌄
+Stage
+Any stage  ⌄
+Lead source
+Any source  ⌄
+Follow-up date
+Any date  ⌄
+Clear filters
+Show 3 leads
+
+===== PAGE 3 =====
+Search workspace
+Close
+Northstar
+RESULTS ACROSS YOUR WORKSPACE
+COMPANY
+Northstar Labs
+Corporate customer · 3 linked people
+PERSON
+Sarah Chen
+Northstar Labs · Head of Operations
+OPPORTUNITY
+Enterprise rollout
+$48,000 · Proposal · Northstar Labs
+
+===== PAGE 4 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Good morning, Alex
+Here’s what’s happening across your sales workspace.
+Total revenue
+Open pipeline
+$284,500
+$842,000
+↗ 18.6% vs last month
+↗ 12.4% vs last month
+Revenue performance
+Monthly revenue against your target
+$100k
+$75k
+$50k
+$25k
+$0
+Jul
+December performance
+Search leads, people, companies…
+⌘ K
+Help
+Aug
+Sep
+Oct
+Nov
+Dec
+$94,800  /  $100,000 target
+● Revenue   ◌ Target
+Active leads
+128
+↗ 24 new this month
+Pipeline snapshot
+42 open deals · $842,000 total
+Qualified
+Discovery
+Proposal
+Negotiation
+Win rate
+65.2%
+↗ 4.2 pts vs last month
+Dec 1 – 31, 2026  ⌄
+＋ Add lead
+$168k
+$214k
+$286k
+$174k
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Today’s follow-ups
+09:30
+Sarah Chen
+Northstar Labs · Proposal review
+11:00
+Daniel Okafor
+Vertex Group · Discovery call
+14:00
+Maya Patel
+Brightside · Budget follow-up
+View all
+Priority opportunities
+Enterprise rollout
+Northstar Labs
+Platform expansion
+Vertex Group
+Team onboarding
+Brightside
+Proposal
+$48,000
+Negotiation
+$72,000
+Discovery
+$24,000
+
+===== PAGE 5 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Leads
+Manage prospects, qualify interest, and keep every follow-up moving.
+All leads  128
+My leads  32
+Needs follow-up  12
+12 leads need a follow-up
+A timely conversation can make all the difference.
+View leads →
+Lead / company
+□
+Sarah Chen
+Northstar Labs
+□
+Daniel Okafor
+Vertex Group
+□
+Maya Patel
+Brightside
+□
+Oliver Reed
+Meridian Health
+□
+Sofia Alvarez
+Atlas Studio
+□
+Ethan Park
+Clearwater Tech
+□
+Amara Johnson
+Summit Energy
+□
+Lucas Martin
+Fieldwork Co.
+Search leads, people, companies…
+⌘ K
+Help
+Stage
+Qualified
+Contacted
+New
+Qualified
+Contacted
+New
+Qualified
+New
+Source
+Referral
+LinkedIn
+Website
+Event
+Referral
+Website
+Event
+LinkedIn
+Est. value
+$48,000
+$72,000
+$24,000
+$36,000
+$18,000
+$42,000
+$64,000
+$15,000
+Owner
+Next follow-up
+Alex Morgan
+Today, 09:30
+Jamie Rivera
+Today, 11:00
+Alex Morgan
+Today, 14:00
+Taylor Brooks
+Dec 7, 10:00
+Sam Wilson
+Dec 7, 15:00
+Jamie Rivera
+Dec 8, 09:00
+Alex Morgan
+Dec 8, 13:00
+Sam Wilson
+Not scheduled
+Search leads…
+Filters  ⌄
+Priority
+High
+High
+Medium
+Medium
+Low
+Medium
+High
+Low
+Import
+＋ Add lead
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Showing 8 records
+Previous
+1
+Next
+
+===== PAGE 6 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Customers
+One place for companies, individuals, and the relationships between them.
+All customers  248
+Corporate  86
+Individual  162
+Active customers
+218
+Customer
+□
+Northstar Labs
+northstarlabs.com
+□
+Vertex Group
+vertexgroup.io
+□
+Brightside
+brightside.co
+□
+Sarah Chen
+sarah@northstarlabs.com
+□
+James Whitmore
+james@northstarlabs.com
+□
+Maya Patel
+maya@brightside.co
+Search leads, people, companies…
+⌘ K
+Help
+Type
+Corporate
+Corporate
+Corporate
+Individual
+Individual
+Individual
+Corporate accounts
+86
+Relationships
+3 linked individuals
+4 linked individuals
+2 linked individuals
+Northstar Labs + 1
+Northstar Labs
+Brightside
+Individuals
+162
+Owner
+Alex Morgan
+Jamie Rivera
+Alex Morgan
+Alex Morgan
+Alex Morgan
+Alex Morgan
+Lifetime value
+$128,000
+$216,000
+$54,000
+$18,000
+$0
+$12,000
+Search customers…
+Filters  ⌄
+Revenue this month
+$94,800
+Import
+＋ Add customer
+Status
+Active
+Active
+Active
+Active
+Active
+Active
+Showing 6 records
+Previous
+1
+Next
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+
+===== PAGE 7 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Contacts
+Know the people behind every customer and every opportunity.
+All contacts  186
+Key contacts  28
+Recently added  14
+People, not duplicate records.
+A person can hold a different role at each linked company.
+Person
+□
+Sarah Chen
+Primary contact
+□
+James Whitmore
+Decision-maker
+□
+Priya Shah
+Technical evaluator
+□
+Daniel Okafor
+Primary contact
+□
+Maya Patel
+Primary contact
+□
+Oliver Reed
+Decision-maker
+Search leads, people, companies…
+⌘ K
+Help
+Company / role
+Northstar Labs · Head of Operations
+Atlas Studio · Advisor
+Northstar Labs
+CEO
+Northstar Labs
+VP of Engineering
+Vertex Group
+Procurement Director
+Brightside
+Co-founder
+Meridian Health
+Managing Director
+Email
+sarah@northstarlabs.com
+james@northstarlabs.com
+priya@northstarlabs.com
+daniel@vertexgroup.io
+maya@brightside.co
+oliver@meridian.health
+Phone
++1 (415) 555-0128
++1 (415) 555-0184
++1 (415) 555-0162
++1 (212) 555-0173
++1 (512) 555-0148
++1 (617) 555-0136
+Search people…
+Filters  ⌄
+Owner
+Alex Morgan
+Alex Morgan
+Alex Morgan
+Jamie Rivera
+Alex Morgan
+Taylor Brooks
+Import
+＋ Add contact
+Showing 6 records
+Previous
+1
+Next
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+
+===== PAGE 8 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Sales opportunities
+Track value, confidence, and the next step toward closing.
+Open  42
+Won  15
+Lost  8
+All deals  65
+Open pipeline
+$842,000
+Deal / company
+□
+Enterprise rollout
+Northstar Labs
+□
+Platform expansion
+Vertex Group
+□
+Team onboarding
+Brightside
+□
+Operations suite
+Meridian Health
+□
+Studio collaboration
+Atlas Studio
+□
+Enterprise license
+Summit Energy
+Search leads, people, companies…
+⌘ K
+Help
+Stage
+Proposal
+Negotiation
+Discovery
+Qualified
+Discovery
+Proposal
+Weighted forecast
+$408,600
+Value
+$48,000
+$72,000
+$24,000
+$36,000
+$18,000
+$64,000
+Probability
+60%
+80%
+30%
+20%
+30%
+60%
+Closing this month
+18 deals
+Close date
+Dec 20, 2026
+Dec 18, 2026
+Jan 8, 2027
+Jan 14, 2027
+Jan 12, 2027
+Dec 28, 2026
+Search deals…
+Filters  ⌄
+Owner
+Alex Morgan
+Jamie Rivera
+Alex Morgan
+Taylor Brooks
+Sam Wilson
+Alex Morgan
+Import
+＋ Add deal
+Showing 6 records
+Previous
+1
+Next
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+
+===== PAGE 9 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Sales pipeline
+Every opportunity. A clear next step.
+Sales pipeline  ⌄
+All owners  ⌄
+Closing this quarter  ⌄
+Filters
+Qualified
+9
+$168,000
+Operations suite
+Meridian Health
+$36,000
+Probability
+20%
+Close date
+Jan 14
+Taylor Brooks
+Next activity scheduled
+Annual license
+Clearwater Tech
+$42,000
+Probability
+20%
+Close date
+Jan 22
+Jamie Rivera
+Next activity scheduled
+Customer platform
+Fieldwork Co.
+$15,000
+Probability
+20%
+Close date
+Jan 28
+Sam Wilson
+Next activity scheduled
+＋ Add opportunity
+···
+Discovery
+12
+$214,000
+Team onboarding
+Brightside
+$24,000
+Probability
+30%
+Close date
+Jan 8
+Alex Morgan
+Next activity scheduled
+Studio collaboration
+Atlas Studio
+$18,000
+Probability
+30%
+Close date
+Jan 12
+Sam Wilson
+Next activity scheduled
+Regional expansion
+Westhaven
+$32,000
+Probability
+30%
+Close date
+Jan 18
+Taylor Brooks
+Next activity scheduled
+＋ Add opportunity
+···
+Proposal
+14
+$286,000
+Enterprise rollout
+Northstar Labs
+$48,000
+Probability
+60%
+Close date
+Dec 20
+Alex Morgan
+Call today · 09:30
+Enterprise license
+Summit Energy
+$64,000
+Probability
+60%
+Close date
+Dec 28
+Alex Morgan
+Next activity scheduled
+Team workspace
+Lumen Design
+$28,000
+Probability
+60%
+Close date
+Dec 22
+Alex Morgan
+Next activity scheduled
+＋ Add opportunity
+···
+Negotiation
+7
+$174,000
+Platform expansion
+Vertex Group
+$72,000
+Probability
+80%
+Close date
+Dec 18
+Jamie Rivera
+Next activity scheduled
+Service agreement
+Evergreen
+$38,000
+Probability
+80%
+Close date
+Dec 16
+Jamie Rivera
+Next activity scheduled
+Growth package
+Coastal Works
+$26,000
+Probability
+80%
+Close date
+Dec 21
+Jamie Rivera
+Next activity scheduled
+＋ Add opportunity
+···
+42 open deals
+$842,000 pipeline
+$408,600 weighted forecast
+View closed deals →
+Search leads, people, companies…
+⌘ K
+Help
+＋ Add deal
+
+===== PAGE 10 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Calls & tasks
+Stay one conversation ahead. Follow up with confidence.
+Due today
+Overdue
+Completed this week
+Upcoming
+6
+2
+24
+18
+My activities
+All activities
+List view  ⌄
+Today, Dec 6  ⌄
+Scheduled · Today
+Proposal review
+09:30
+Call
+Enterprise rollout · $48,000
+Sarah Chen · Northstar Labs
+Discovery conversation
+Daniel Okafor · Vertex Group
+Budget follow-up
+14:00
+Maya Patel · Brightside
+Send revised pricing
+16:00
+Priya Shah · Northstar Labs
+6 activities
+Log call
+11:00
+Search leads, people, companies…
+⌘ K
+Help
+Enterprise rollout · $48,000
+Platform expansion · $72,000
+Team onboarding · $24,000
+Task
+Complete
+Call
+Log call
+Call
+Log call
+＋ Schedule activity
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Recently completed
+Follow-up conversation
+Sarah Chen · Dec 4, 15:00 · 18 min
+Introduction call
+Oliver Reed · Dec 4, 10:30 · 4 min
+Connected
+No answer
+
+===== PAGE 11 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Activities
+Your team’s customer conversations, decisions, and progress.
+All activity
+Calls
+Emails
+Notes
+Deal updates
+All owners  ⌄
+This week  ⌄
+TODAY · DECEMBER 6
+DEAL
+Enterprise rollout moved to Proposal
+Alex Morgan · Northstar Labs
+Proposal sent for 120 seats with a phased January rollout.
+NOTE
+Procurement requirements confirmed
+Alex Morgan · Sarah Chen
+Sarah is our primary contact. James Whitmore will approve the budget.
+TASK
+Pricing follow-up scheduled
+Jamie Rivera · Vertex Group
+Call Daniel on December 7 at 11:00. Reminder set for 15 minutes before.
+CALL
+Proposal review · Connected
+Alex Morgan · Sarah Chen · 18 minutes
+Discussed implementation timing. Next step: confirm security review with Priya.
+EMAIL
+Enterprise proposal sent
+Alex Morgan · Northstar Labs
+Enterprise rollout · $48,000 annually · 60% probability.
+08:45
+08:30
+08:15
+Dec 4
+Dec 3
+Search leads, people, companies…
+⌘ K
+Help
+This week
+Calls completed
+Emails sent
+Notes added
+Deals advanced
+A complete customer story
+Every interaction stays linked to the person, 
+company, and opportunity it belongs to.
+24
+42
+18
+9
+＋ Add note
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+
+===== PAGE 12 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Reports & insights
+Turn your team’s activity into better sales decisions.
+Revenue won
+Average deal size
+$284,500
+$18,967
+18.6% above last month
+15 closed-won deals
+Lead sources & conversion
+Website
+Referral
+LinkedIn
+Events
+Referral leads have the strongest lead-to-win rate.
+Search leads, people, companies…
+⌘ K
+Help
+34 leads  ·  20.6% won
+20 leads  ·  10.0% won
+46 leads  ·  8.7% won
+28 leads  ·  7.1% won
+Conversion funnel
+December cohort · 128 leads
+New leads
+Qualified
+Proposal sent
+Negotiation
+Won
+Sales cycle
+24 days
+3 days faster
+15
+23
+Calls connected
+186
+68% connection rate
+42
+This month  ⌄
+Export report
+78
+128
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Team performance
+Owner
+Alex Morgan
+Jamie Rivera
+Taylor Brooks
+Sam Wilson
+Revenue
+$94,800
+$81,200
+$63,500
+$45,000
+Deals won
+5
+4
+3
+3
+Win rate
+71.4%
+66.7%
+60.0%
+60.0%
+Calls made
+84
+76
+62
+51
+
+===== PAGE 13 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Settings
+Configure your workspace to match how your team sells.
+General
+Team & permissions
+Pipeline stages
+Lead sources
+Notifications
+Integrations
+Workspace preferences
+Workspace name
+Acme workspace
+Time zone
+America / Los Angeles (UTC−08:00)  ⌄
+Default currency
+USD · US Dollar  ⌄
+Week starts on
+Monday  ⌄
+Team & access
+Keep customer information visible to the right people.
+Search leads, people, companies…
+⌘ K
+Help
+Invite member
+Save changes
+Alex Morgan
+alex@acme.co
+Jamie Rivera
+jamie@acme.co
+Taylor Brooks
+taylor@acme.co
+Sam Wilson
+sam@acme.co
+Admin  ⌄
+Manager  ⌄
+Sales rep  ⌄
+Sales rep  ⌄
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Follow-up reminders
+Notify owners 15 minutes before calls and at 09:00 for overdue tasks.
+Enabled
+
+===== PAGE 14 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Customers  /  Corporate  /  Northstar Labs
+Northstar Labs
+Corporate customer · Software & technology · San Francisco, CA
+Overview
+People  3
+Deals  1
+Activities
+Files
+People & relationships
+＋ Link person
+Sarah Chen
+Head of Operations
+James Whitmore
+Chief Executive Officer
+Priya Shah
+VP of Engineering
+The right person for every conversation
+Sarah is our daily point of contact. James is the CEO and final budget approver. Each relationship has its own role.
+Open opportunity
+Enterprise rollout
+Proposal · Close date Dec 20, 2026
+Recent interactions
+View all →
+Proposal moved forward
+Today, 08:45 · Alex Morgan
+Enterprise rollout moved to Proposal. $48,000 · 60% confidence.
+Requirements confirmed
+Today, 08:30 · Alex Morgan
+Sarah coordinates procurement. James approves budget; Priya reviews security.
+Call completed · Connected
+Dec 4, 15:00 · 18 min · Alex Morgan
+Targeting a January rollout. Follow-up scheduled for Dec 6 at 09:30.
+Search leads, people, companies…
+⌘ K
+Help
+Technical evaluator
+→
+Primary contact
+→
+Decision-maker
+→
+$48,000
+Account details
+Status
+Active customer
+Owner
+Alex Morgan
+Website
+northstarlabs.com
+Industry
+Software & technology
+Employees
+120–200
+Lead source
+Referral
+Customer since
+Mar 12, 2025
+Customer value
+Lifetime revenue
+$128,000
+Open pipeline
+$48,000
+Last interaction
+Today, 08:45
+Today · 09:30
+Proposal review with Sarah
+Enterprise rollout · 30 minutes
+Reminder: 15 minutes before
+Log call
+Edit details
+Log activity
+
+===== PAGE 15 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Contacts  /  Sarah Chen
+Sarah Chen
+Head of Operations · Primary contact at Northstar Labs
+Overview
+Companies  2
+Deals  1
+Activities
+Notes
+Company relationships
+＋ Link company
+Northstar Labs
+Head of Operations
+Atlas Studio
+Independent advisor
+One person. Multiple relationships.
+Sarah’s role and contact preference are stored separately for each company. Her personal details stay in one record.
+Recent interactions
+View all →
+Proposal moved forward
+Today, 08:45 · Alex Morgan
+Enterprise rollout moved to Proposal. $48,000 · 60% confidence.
+Requirements confirmed
+Today, 08:30 · Alex Morgan
+Sarah coordinates procurement. James approves budget; Priya reviews security.
+Call completed · Connected
+Dec 4, 15:00 · 18 min · Alex Morgan
+Targeting a January rollout. Follow-up scheduled for Dec 6 at 09:30.
+Search leads, people, companies…
+⌘ K
+Help
+Primary contact
+→
+Advisor
+→
+Contact details
+Email
+sarah@northstarlabs.com
+Phone
++1 (415) 555-0128
+Preferred channel
+Email, then phone
+Local time zone
+Pacific Time (UTC−08:00)
+Record owner
+Alex Morgan
+Lead source
+Referral
+Today · 09:30
+Proposal review
+Northstar Labs · Enterprise rollout
+Log call
+Relationship notes
+Prefers concise agendas before calls. Coordinates 
+procurement but does not approve the final budget.
+Edit details
+Log activity
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Related opportunity
+Enterprise rollout
+$48,000 · Proposal
+
+===== PAGE 16 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Deals  /  Northstar Labs  /  Enterprise rollout
+Enterprise rollout
+Northstar Labs · Enterprise software · Annual contract
+✓ Qualified
+✓ Discovery
+Deal value
+$48,000
+About this opportunity
+120-seat enterprise deployment for the operations and engineering teams. Phased onboarding in January, subject 
+to procurement and security approval.
+Buying committee
+Sarah Chen
+Primary contact · Procurement coordinator
+James Whitmore
+Decision-maker · Final budget approval
+Priya Shah
+Technical evaluator · Security review
+Recent interactions
+View all →
+Proposal moved forward
+Today, 08:45 · Alex Morgan
+Enterprise rollout moved to Proposal. $48,000 · 60% confidence.
+Requirements confirmed
+Today, 08:30 · Alex Morgan
+Sarah coordinates procurement. James approves budget; Priya reviews security.
+Call completed · Connected
+Dec 4, 15:00 · 18 min · Alex Morgan
+Targeting a January rollout. Follow-up scheduled for Dec 6 at 09:30.
+Search leads, people, companies…
+⌘ K
+Help
+Probability
+60%
+● Proposal
+Weighted value
+$28,800
+Negotiation
+Mark as won
+Mark as lost
+Opportunity details
+Customer
+Northstar Labs
+Owner
+Alex Morgan
+Expected close
+Dec 20, 2026
+Priority
+High
+Source lead
+Sarah Chen · Referral
+Created
+Nov 18, 2026
+Next step
+Confirm security review
+Sarah to introduce Priya for a technical evaluation before 
+Dec 10.
+Today · 09:30
+Log call
+Won / Lost
+Edit details
+Log activity
+
+===== PAGE 17 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Leads  /  New lead
+Create a new lead
+Start with a person, connect their company, and plan the next step.
+01  Person & company
+Full name *
+Lena Fischer
+Work email *
+lena@novusanalytics.com
+Company
+Novus Analytics  ⌄
+Select an existing company or create a new one.
+Job title
+Operations Director
+Phone
++1 (628) 555-0195
+Relationship role
+Primary contact  ⌄
+A role applies to this company relationship only.
+02  Qualification
+Lead source *
+Website  ⌄
+Estimated value
+$  32,000
+Lead owner *
+Alex Morgan  ⌄
+Priority
+High  ⌄
+Search leads, people, companies…
+⌘ K
+Help
+A connected customer record
+Link this person to a company without duplicating 
+their profile. You can add more companies and 
+roles later.
+Keep people separate
+Your primary contact does not need to be the 
+CEO or final decision-maker. Add each person 
+and their role independently.
+New leads start in New
+* Required field
+03  Follow-up & notes
+Follow-up date
+Time
+Dec 8, 2026
+10:00 AM  ⌄
+Notes
+Interested in a 60-seat annual plan. Requested an introduction call.
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Cancel
+Create lead
+
+===== PAGE 18 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Calls & tasks  /  Log call
+Log a call
+Capture the outcome now, so your next conversation starts in context.
+Proposal review
+Contact *
+Company *
+Sarah Chen  ⌄
+Northstar Labs  ⌄
+Related opportunity
+Call owner
+Enterprise rollout · $48,000  ⌄
+Alex Morgan  ⌄
+Call date *
+Time / duration
+Dec 6, 2026
+09:30 AM  ·  24 minutes
+Outcome *
+✓ Connected
+No answer
+Voicemail
+Rescheduled
+Call notes *
+Sarah confirmed procurement can proceed. Priya will review security requirements by Dec 10. James will 
+approve the final budget.
+Search leads, people, companies…
+⌘ K
+Help
+Linked records
+PERSON
+Sarah Chen
+COMPANY
+Northstar Labs
+OPPORTUNITY
+Enterprise rollout
+VALUE / STAGE
+$48,000 · Proposal
+Context travels with the call
+This interaction will appear on Sarah’s profile, 
+the Northstar Labs account, and the Enterprise 
+rollout timeline.
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Next follow-up
+Date
+Time
+Dec 8, 2026
+10:00 AM  ⌄
+Reminder
+15 minutes before  ⌄
+Save call & follow-up
+Cancel
+
+===== PAGE 19 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Leads
+Manage prospects, qualify interest, and keep every follow-up moving.
+All leads  128
+My leads  32
+Needs follow-up  12
+High priority · 3 matching leads
+Priority is High · All owners · Any source
+Clear filters ×
+Lead / company
+□
+Sarah Chen
+Northstar Labs
+□
+Daniel Okafor
+Vertex Group
+□
+Amara Johnson
+Summit Energy
+Showing 3 of 128 records
+Previous
+1
+Next
+Search leads, people, companies…
+⌘ K
+Help
+Stage
+Qualified
+Contacted
+Qualified
+Source
+Referral
+LinkedIn
+Event
+Est. value
+$48,000
+$72,000
+$64,000
+Owner
+Alex Morgan
+Jamie Rivera
+Alex Morgan
+Next follow-up
+Today, 09:30
+Today, 11:00
+Dec 8, 13:00
+Search leads…
+Filters  ⌄
+Priority
+High
+High
+High
+Import
+＋ Add lead
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+
+===== PAGE 20 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+129
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Leads
+Manage prospects, qualify interest, and keep every follow-up moving.
+All leads  129
+My leads  32
+Needs follow-up  12
+Lead created successfully
+Lena Fischer is linked to Novus Analytics. Follow-up: Dec 8 at 10:00.
+View lead →
+Lead / company
+□
+Lena Fischer
+Novus Analytics
+□
+Sarah Chen
+Northstar Labs
+□
+Daniel Okafor
+Vertex Group
+□
+Maya Patel
+Brightside
+□
+Oliver Reed
+Meridian Health
+□
+Sofia Alvarez
+Atlas Studio
+□
+Ethan Park
+Clearwater Tech
+□
+Amara Johnson
+Summit Energy
+□
+Lucas Martin
+Fieldwork Co.
+Search leads, people, companies…
+⌘ K
+Help
+Stage
+New
+Qualified
+Contacted
+New
+Qualified
+Contacted
+New
+Qualified
+New
+Source
+Website
+Referral
+LinkedIn
+Website
+Event
+Referral
+Website
+Event
+LinkedIn
+Est. value
+$32,000
+$48,000
+$72,000
+$24,000
+$36,000
+$18,000
+$42,000
+$64,000
+$15,000
+Owner
+Next follow-up
+Alex Morgan
+Dec 8, 10:00
+Alex Morgan
+Today, 09:30
+Jamie Rivera
+Today, 11:00
+Alex Morgan
+Today, 14:00
+Taylor Brooks
+Dec 7, 10:00
+Sam Wilson
+Dec 7, 15:00
+Jamie Rivera
+Dec 8, 09:00
+Alex Morgan
+Dec 8, 13:00
+Sam Wilson
+Not scheduled
+Search leads…
+Filters  ⌄
+Priority
+High
+High
+High
+Medium
+Medium
+Low
+Medium
+High
+Low
+Import
+＋ Add lead
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Showing 9 of 129 records
+Previous
+1
+Next
+
+===== PAGE 21 =====
+◈orbit
+Acme workspace
+⌄
+WORKSPACE
+Dashboard
+Leads
+128
+Customers
+Contacts
+Deals
+Pipeline
+Calls & tasks
+6
+Activities
+Reports
+Settings
+Calls & tasks
+Call saved. Sarah’s next follow-up is Dec 8 at 10:00.
+Due today
+Overdue
+Completed this week
+Upcoming
+5
+2
+25
+18
+My activities
+All activities
+List view  ⌄
+Today, Dec 6  ⌄
+Scheduled · Today
+Discovery conversation
+11:00
+Call
+Platform expansion · $72,000
+Daniel Okafor · Vertex Group
+Budget follow-up
+14:00
+Maya Patel · Brightside
+Send revised pricing
+16:00
+Priya Shah · Northstar Labs
+5 activities
+Log call
+Search leads, people, companies…
+⌘ K
+Help
+Enterprise rollout · $48,000
+Team onboarding · $24,000
+Task
+Complete
+Call
+Log call
+＋ Schedule activity
+PRO WORKSPACE
+Alex Morgan
+Sales manager  ·  Account ⌄
+Recently completed
+Proposal review
+Sarah Chen · Today, 09:30 · 24 min
+Follow-up conversation
+Sarah Chen · Dec 4, 15:00 · 18 min
+Introduction call
+Oliver Reed · Dec 4, 10:30 · 4 min
+Next: Sarah Chen · Dec 8, 10:00 · Reminder 15 min before
+Connected
+Connected
+No answer
+
+===== PAGE 22 =====
+9:41
+▮▮▮  Wi-Fi  ▰
+◈ orbit
+Acme  ⌄
+Good morning, Alex
+Your sales workspace at a glance.
+Revenue
+Open pipeline
+$284,500
+$842,000
+↗ 18.6%
+↗ 12.4%
+Active leads
+Win rate
+128
+65.2%
+24 new
+↗ 4.2 pts
+Revenue performance
+6 months
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+Up next
+Sarah Chen · Northstar Labs
+Proposal review · $48,000 opportunity
+View calls →
+09:30 today
+◈
+Home
+≡
+Leads
+▤
+Customers
+◷
+Calls
+
+===== PAGE 23 =====
+9:41
+▮▮▮  Wi-Fi  ▰
+◈ orbit
+Acme  ⌄
+Leads
+128 prospects. Every next step in reach.
+Search leads…
+＋
+All leads  ⌄
+Filters
+Sarah Chen
+Qualified
+Northstar Labs
+$48,000
+High priority
+Follow-up
+Today, 09:30
+Daniel Okafor
+Contacted
+Vertex Group
+$72,000
+High priority
+Follow-up
+Today, 11:00
+Maya Patel
+Brightside
+$24,000
+Follow-up
+New
+Medium priority
+Today, 14:00
+◈
+Home
+≡
+Leads
+▤
+Customers
+◷
+Calls
+
+===== PAGE 24 =====
+9:41
+▮▮▮  Wi-Fi  ▰
+◈ orbit
+Acme  ⌄
+Northstar Labs
+Corporate customer · San Francisco
+Active
+Log activity
+People & relationships
+3
+Sarah Chen
+Head of Operations
+Primary contact
+James Whitmore
+Chief Executive Officer
+Decision-maker
+Priya Shah
+VP of Engineering
+Technical evaluator
+Primary contact ≠ decision-maker
+Each person has their own role and history.
+Enterprise rollout
+$48,000
+60% probability · Closes Dec 20
+Proposal
+Account details
+Owner
+Alex Morgan
+Lead source
+Referral
+Lifetime revenue
+$128,000
+◈
+Home
+≡
+Leads
+▤
+Customers
+◷
+Calls
+
+===== PAGE 25 =====
+9:41
+▮▮▮  Wi-Fi  ▰
+◈ orbit
+Acme  ⌄
+Calls & tasks
+Your next conversation starts here.
+Today, Dec 6
+6 due
+09:30 today
+30 min
+Proposal review
+Sarah Chen · Northstar Labs
+Log call
+30 min
+11:00 today
+Discovery conversation
+Daniel Okafor · Vertex Group
+Log call
+Recently completed
+Sarah Chen · Dec 4
+Follow-up conversation · 18 min
+Connected
+◈
+Home
+≡
+Leads
+▤
+Customers
+◷
+Calls
+
+===== PAGE 26 =====
+◈ orbit
+Dashboard
+Leads
+Customers
+Deals
+Calls & tasks
+More ⌄
+Good morning, Alex
+Your sales workspace at a glance.
+Total revenue
+$284,500
+↗ 18.6%
+Acme workspace  ⌄
+Open pipeline
+$842,000
+↗ 12.4%
+Active leads
+128
+24 new this month
+Win rate
+65.2%
+↗ 4.2 pts
+Revenue performance
+6 months
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+Up next
+Sarah Chen · Northstar Labs
+Proposal review · $48,000 opportunity
+View calls →
+09:30 today
+Pipeline snapshot
+Qualified
+Discovery
+Proposal
+Negotiation
+$168k
+$214k
+$286k
+$174k
+
+===== PAGE 27 =====
+‹ Cancel
+Log call
+Proposal review
+Sarah Chen · Northstar Labs
+Enterprise rollout · $48,000
+Outcome *
+✓ Connected
+Call date and duration
+Dec 6, 09:30 · 24 minutes
+Notes *
+Procurement can proceed. Priya will review 
+security by Dec 10; James approves the budget.
+Plan the next conversation
+Follow-up date
+Dec 8, 2026
+Time
+10:00 AM
+Reminder
+15 minutes before
+Save call & follow-up
+
+===== PAGE 28 =====
+9:41
+▮▮▮  Wi-Fi  ▰
+◈ orbit
+Acme  ⌄
+Calls & tasks
+Call saved. Follow-up set for Dec 8.
+Today, Dec 6
+5 due
+11:00 today
+30 min
+Discovery conversation
+Daniel Okafor · Vertex Group
+Log call
+Recently completed
+Sarah Chen · Today, 09:30
+Proposal review · 24 min
+Connected
+Next follow-up: Dec 8, 10:00
+◈
+Home
+≡
+Leads
+▤
+Customers
+◷
+Calls

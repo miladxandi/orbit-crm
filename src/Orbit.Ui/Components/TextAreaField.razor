@@ -1,0 +1,37 @@
+@namespace Orbit.Ui.Components
+
+<Field Label="@Label" Hint="@Hint" Error="@Error" Required="@Required" FieldId="@_id">
+    <textarea id="@_id" class="@($"textarea {(Error is not null ? "invalid" : "")}")" rows="@Rows"
+              placeholder="@Placeholder" maxlength="@MaxLength" disabled="@Disabled"
+              @oninput="OnInput">@Value</textarea>
+</Field>
+
+@code {
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool Required { get; set; }
+
+    [Parameter] public string? Value { get; set; }
+
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter] public int Rows { get; set; } = 4;
+
+    [Parameter] public string? Placeholder { get; set; }
+
+    [Parameter] public int MaxLength { get; set; } = 4000;
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private readonly string _id = $"t{Guid.NewGuid():N}";
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        Value = e.Value?.ToString();
+        if (ValueChanged.HasDelegate) await ValueChanged.InvokeAsync(Value);
+    }
+}

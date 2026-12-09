@@ -1,0 +1,18 @@
+/* Only what the BlazorWebView shell needs; the CRM design system lives in Orbit.Ui. */
+
+#blazor-error-ui {
+    display: none;
+    position: fixed;
+    bottom: 0;
+    inset-inline: 0;
+    z-index: 1000;
+    padding: 0.75rem 1.25rem calc(0.75rem + var(--orbit-safe-bottom, 0px));
+    background: var(--danger-pale);
+    color: var(--danger);
+    font-size: 0.875rem;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    margin-inline-start: 0.75rem;
+}

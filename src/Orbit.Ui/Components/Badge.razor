@@ -1,0 +1,37 @@
+@namespace Orbit.Ui.Components
+
+<span class="@Css" title="@Title">
+    @if (Dot)
+    {
+        <span class="badge-dot"></span>
+    }
+    @ChildContent
+    @Label
+</span>
+
+@code {
+    /// <summary>Colour tone from the design tokens; the only way a badge is coloured.</summary>
+    [Parameter] public Tone Tone { get; set; } = Tone.Neutral;
+
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public bool Dot { get; set; }
+
+    [Parameter] public bool Outline { get; set; }
+
+    [Parameter] public string? Title { get; set; }
+
+    private string Css => Outline
+        ? "badge badge-outline"
+        : Tone switch
+        {
+            Tone.Brand => "badge badge-brand",
+            Tone.Success => "badge badge-success",
+            Tone.Warning => "badge badge-warning",
+            Tone.Danger => "badge badge-danger",
+            Tone.Info => "badge badge-info",
+            _ => "badge"
+        };
+}

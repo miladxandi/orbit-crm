@@ -1,0 +1,36 @@
+@namespace Orbit.Ui.Components
+
+<label class="switch @DisabledClass" title="@Hint">
+    <input type="checkbox" role="switch" checked="@Value" disabled="@Disabled"
+           aria-label="@AriaLabel" @onchange="OnChange" />
+    <span class="switch-track" aria-hidden="true"></span>
+    @if (!string.IsNullOrEmpty(Label))
+    {
+        <span class="switch-label">
+            @Label
+            @if (!string.IsNullOrEmpty(Hint))
+            {
+                <span class="field-hint">@Hint</span>
+            }
+        </span>
+    }
+</label>
+
+@code {
+    [Parameter] public bool Value { get; set; }
+    [Parameter] public EventCallback<bool> ValueChanged { get; set; }
+
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private string DisabledClass => Disabled ? "disabled" : "";
+
+    private async Task OnChange(ChangeEventArgs e)
+    {
+        if (Disabled) return;
+        Value = e.Value is true;
+        await ValueChanged.InvokeAsync(Value);
+    }
+}

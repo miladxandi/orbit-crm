@@ -1,0 +1,1234 @@
+@page "/calls"
+@namespace Orbit.Ui.Pages
+@inject ICallService CallApi
+@inject ITaskService TaskApi
+@inject ITeamService TeamApi
+@inject ILeadService LeadApi
+@inject IAccountService AccountApi
+@inject IContactService ContactApi
+@inject IOpportunityService DealApi
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+
+<PageTitle>تماس‌ها و پیگیری‌ها</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">تماس‌ها و پیگیری‌ها</h1>
+        <p class="orbit-page-sub">
+            @OrbitFormat.PersianDate(DateTime.UtcNow, Session.TimeZoneId)
+            @if (_counts is { } c)
+            {
+                <text>· @OrbitFormat.Number(c.DueToday) تماس امروز، @OrbitFormat.Number(c.Overdue) عقب‌افتاده</text>
+            }
+        </p>
+    </div>
+    <div class="row">
+        @if (Can)
+        {
+            <Btn Variant="outline" Icon="calendar" OnClick="ToggleAgendaAsync">@(_agendaOpen ? "بستن برنامه روز" : "برنامه روز")</Btn>
+            <Btn Variant="primary" Icon="plus" OnClick="OpenNew">تماس جدید</Btn>
+        }
+    </div>
+</div>
+
+@if (!CanView)
+{
+    <StatePanel Icon="calls" Title="دسترسی به تماس‌ها ندارید"
+                Body="برای دیدن برنامه تماس‌ها و پیگیری‌ها به مجوز مشاهده تماس‌ها نیاز دارید.">
+        <Actions>
+            <a class="btn btn-outline btn-sm" href="/">بازگشت به داشبورد</a>
+        </Actions>
+    </StatePanel>
+}
+else if (_error is not null)
+{
+    <StatePanel Icon="alert" Title="فهرست تماس‌ها بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="RefreshAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <Tabs Items="TabItems" Active="@_tab" ActiveChanged="SetTabAsync" />
+
+    <div style="margin-top:var(--sp-4)">
+        <FilterBar @bind-Q="_q" OnSearch="ReloadPageAsync" OnClear="ReloadPageAsync" Busy="@_busy"
+                   Placeholder="جستجو در موضوع، یادداشت یا نام مشتری…">
+            <Fields>
+                <SelectField TValue="CallDirection" Items="_directions" Value="@_fDirection.GetValueOrDefault()"
+                             ValueChanged="@(async v => { _fDirection = v == default ? null : v; await ReloadPageAsync(); })"
+                             TextField="@(d => OrbitLabels.CallDirectionLabel(d))" Placeholder="جهت تماس" />
+                <SelectField TValue="CallStatus" Items="_statuses" Value="@_fStatus.GetValueOrDefault()"
+                             ValueChanged="@(async v => { _fStatus = v == default ? null : v; await ReloadPageAsync(); })"
+                             TextField="@(s => OrbitLabels.CallStatusLabel(s))" Placeholder="وضعیت" />
+                <SelectField TValue="CallOutcome" Items="_outcomes" Value="@_fOutcome.GetValueOrDefault()"
+                             ValueChanged="@(async v => { _fOutcome = v == default ? null : v; await ReloadPageAsync(); })"
+                             TextField="@(o => OrbitLabels.CallOutcomeLabel(o))" Placeholder="نتیجه" />
+                <SelectField TValue="TeamMemberDto" Items="_members" KeyField="@(m => m.Id.ToString())"
+                             TextField="@(m => m.DisplayName)" Value="@_fOwner"
+                             ValueChanged="@(async v => { _fOwner = v; await ReloadPageAsync(); })"
+                             Placeholder="مسئول" />
+                <JalaliDateField Label="از تاریخ" Value="@_fFrom" Disabled="@_busy"
+                                 ValueChanged="@(async v => { _fFrom = v; await ReloadPageAsync(); })" />
+                <JalaliDateField Label="تا تاریخ" Value="@_fTo" Disabled="@_busy"
+                                 ValueChanged="@(async v => { _fTo = v; await ReloadPageAsync(); })" />
+            </Fields>
+            <Actions>
+                <Btn Variant="outline" Size="sm" Icon="link" OnClick="OpenRelPicker">رکورد مرتبط</Btn>
+                @if (HasActiveFilters)
+                {
+                    <Btn Variant="ghost" Size="sm" OnClick="ClearFiltersAsync">پاک کردن فیلترها</Btn>
+                }
+            </Actions>
+        </FilterBar>
+    </div>
+
+    @if (HasActiveFilters)
+    {
+        <div class="chip-row" style="margin-top:var(--sp-2)">
+            @if (_fOwner is { } owner)
+            {
+                <span class="chip">مسئول: @owner.DisplayName
+                    <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف فیلتر مسئول"
+                            @onclick="ClearOwnerAsync">✕</button>
+                </span>
+            }
+            @if (_fFrom is not null || _fTo is not null)
+            {
+                <span class="chip">بازه: @RangeText()
+                    <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف بازه تاریخ"
+                            @onclick="ClearRangeAsync">✕</button>
+                </span>
+            }
+            @if (_fRel is { } rel)
+            {
+                <span class="chip">مرتبط: @rel.KindLabel · @rel.Label
+                    <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف فیلتر رکورد مرتبط"
+                            @onclick="ClearRelatedAsync">✕</button>
+                </span>
+            }
+        </div>
+    }
+
+    @if (_agendaOpen)
+    {
+        <div style="margin-top:var(--sp-4)">
+            <Card Title="برنامه روز" Subtitle="گزارش کامل یک روز: تماس‌ها و کارهای باز">
+                <ChildContent>
+                    <div class="row" style="flex-wrap:wrap">
+                        <div style="min-width:220px">
+                            <JalaliDateField Label="روز" Value="@_agendaDayUtc" Disabled="@_agendaBusy"
+                                             ValueChanged="OnAgendaDayChanged" />
+                        </div>
+                        <Btn Variant="outline" Size="sm" Icon="refresh" Busy="@_agendaBusy"
+                             OnClick="LoadAgendaAsync">به‌روزرسانی</Btn>
+                    </div>
+                    @if (_agendaBusy)
+                    {
+                        <div style="margin-top:var(--sp-3)"><Loading Rows="3" /></div>
+                    }
+                    else if (_agendaError is not null)
+                    {
+                        <div class="alert alert--danger" style="margin-top:var(--sp-3)">@_agendaError</div>
+                    }
+                    else if (_agenda is { } ag)
+                    {
+                        <div class="grid-2" style="margin-top:var(--sp-4)">
+                            <Card Title="تماس‌های این روز" Subtitle="@($"""{OrbitFormat.Number(ag.ScheduledToday.Count)} مورد""")">
+                                <ChildContent>@AgendaCalls(ag.ScheduledToday, "امروز تماسی برنامه‌ریزی نشده")</ChildContent>
+                            </Card>
+                            <Card Title="عقب‌افتاده" Subtitle="@($"""{OrbitFormat.Number(ag.Overdue.Count)} مورد""")">
+                                <ChildContent>@AgendaCalls(ag.Overdue, "چیزی عقب نیفتاده است")</ChildContent>
+                            </Card>
+                            <Card Title="پیش‌رو" Subtitle="چهارده روز آینده">
+                                <ChildContent>@AgendaCalls(ag.Upcoming.Take(8).ToList(), "تماس آتی‌ای ثبت نشده")</ChildContent>
+                            </Card>
+                            <Card Title="انجام‌شده این هفته">
+                                <ChildContent>@AgendaCalls(ag.RecentlyCompleted.Take(8).ToList(), "تماس انجام‌شده‌ای در این هفته نیست")</ChildContent>
+                            </Card>
+                        </div>
+                        <div class="grid-2" style="margin-top:var(--sp-4)">
+                            <Card Title="کارهای عقب‌افتاده" Subtitle="@($"""{OrbitFormat.Number(ag.OverdueTasks.Count)} کار""")">
+                                <ChildContent>@AgendaTasks(ag.OverdueTasks.Take(8).ToList(), "کاری عقب نیفتاده است")</ChildContent>
+                                <Actions><a class="btn btn-ghost btn-sm" href="/tasks">همه کارها</a></Actions>
+                            </Card>
+                            <Card Title="کارهای باز">
+                                <ChildContent>@AgendaTasks(ag.OpenTasks.Take(8).ToList(), "کار بازی وجود ندارد")</ChildContent>
+                            </Card>
+                        </div>
+                    }
+                </ChildContent>
+            </Card>
+        </div>
+    }
+
+    <div style="margin-top:var(--sp-4)">
+        @if (_items is null)
+        {
+            <div class="record-list" aria-busy="true">
+                @for (var i = 0; i < 5; i++)
+                {
+                    <div class="card kpi"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
+                }
+            </div>
+        }
+        else
+        {
+            <DataGrid TItem="CallListItemDto" Items="@(_items ?? [])" Columns="Cols" Loading="_busy"
+                      Sort="@_sort" SortChanged="OnSortChangedAsync" Dir="@_dir" DirChanged="OnDirChangedAsync"
+                      Page="@_page" PageChanged="OnPageChangedAsync" PageSize="@_pageSize" TotalCount="@_total"
+                      RowHref="@(c => $"/calls/{c.Id}")"
+                      EmptyTitle="تماسی در این نمای شما نیست"
+                      EmptyBody="با یک تماس برنامه‌ریزی‌شده شروع کنید؛ پیگیری‌ها از همان‌جا ساخته می‌شوند."
+                      EmptyActions="@NewCallFragment" />
+        }
+    </div>
+}
+
+<Modal IsOpen="@_scheduleOpen" Title="@(_editingId is null ? "تماس جدید" : "ویرایش تماس")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseSchedule">
+    <ChildContent>
+        @if (_modalError is not null)
+        {
+            <div class="alert alert--danger">@_modalError</div>
+        }
+        <div class="grid-2">
+            <TextField Label="موضوع تماس" Required="true" MaxLength="200" Value="@_sPurpose"
+                       ValueChanged="@(v => _sPurpose = v ?? "")" Placeholder="مثلاً: پیگیری پیشنهاد قیمت" />
+            <SelectField TValue="CallDirection" Items="_directions" Label="جهت تماس"
+                         TextField="@(d => OrbitLabels.CallDirectionLabel(d))" Value="@_sDirection"
+                         ValueChanged="@(v => _sDirection = v == default ? CallDirection.Outbound : v)" />
+        </div>
+        <div class="grid-2" style="margin-top:var(--sp-3)">
+            <JalaliDateField Label="زمان تماس" ShowTime="true" Required="true" @bind-Value="@_sScheduled"
+                             Hint="ساعت تهران انتخاب می‌شود و به وقت UTC تبدیل می‌گردد" />
+            <SelectField TValue="TeamMemberDto" Items="_members" Label="مسئول" Placeholder="خودم"
+                         KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                         Value="@_sOwner" ValueChanged="@(v => _sOwner = v)" />
+        </div>
+        <div style="margin-top:var(--sp-3)">
+            <SelectField TValue="int" Items="_reminderOptions" Label="یادآوری" Hint="چند دقیقه پیش از تماس"
+                         TextField="ReminderLabel" Value="@_sReminder"
+                         ValueChanged="@(v => _sReminder = v)" />
+        </div>
+
+        <div class="card card-pad" style="margin-top:var(--sp-4)">
+            <div class="card-title small strong" style="margin-bottom:var(--sp-2)">رکورد مرتبط</div>
+            @PickerBody(_schPicker, null, PickForScheduleAsync)
+            @if (_slots.Count > 0)
+            {
+                <div class="chip-row" style="margin-top:var(--sp-2)">
+                    @foreach (var slot in _slots.Values)
+                    {
+                        <span class="chip">@slot.KindLabel: @slot.Label
+                            <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف ارتباط"
+                                    @onclick="() => _slots.Remove(slot.Kind)">✕</button>
+                        </span>
+                    }
+                </div>
+            }
+        </div>
+
+        <div style="margin-top:var(--sp-3)">
+            <TextAreaField Label="یادداشت" Rows="3" MaxLength="4000" @bind-Value="@_sNotes"
+                           Placeholder="زمینه، شماره تماس، نکات آماده‌سازی…" />
+        </div>
+        <div style="margin-top:var(--sp-2)">
+            <CheckboxField Label="برای این تماس یک کار پیگیری هم بساز"
+                           Hint="کار با همین زمان و همان مسئول، متصل به تماس"
+                           @bind-Value="@_sMakeTask" />
+        </div>
+    </ChildContent>
+    <Footer>
+        <div class="row" style="justify-content:flex-end;width:100%">
+            <Btn Variant="ghost" OnClick="CloseSchedule" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveScheduleAsync">
+                @(_editingId is null ? "برنامه‌ریزی تماس" : "ذخیره تغییرات")
+            </Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@(_completeTarget is not null)" Title="ثبت نتیجه تماس" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseComplete">
+    <ChildContent>
+        @if (_completeTarget is { } done)
+        {
+            <div class="row-between" style="margin-bottom:var(--sp-3)">
+                <span class="strong">@done.Purpose</span>
+                <span class="tiny muted orbit-num">
+                    @OrbitFormat.JalaliDayName(done.ScheduledAtUtc, Session.TimeZoneId) ·
+                    @OrbitFormat.JalaliDateTime(done.ScheduledAtUtc, Session.TimeZoneId)
+                </span>
+            </div>
+            @if (_modalError is not null)
+            {
+                <div class="alert alert--danger">@_modalError</div>
+            }
+            <div class="grid-2">
+                <SelectField TValue="CallOutcome" Items="_outcomes" Label="نتیجه تماس" Required="true"
+                             Placeholder="نتیجه را انتخاب کنید" Value="@_cOutcome.GetValueOrDefault()"
+                             ValueChanged="@(v => _cOutcome = v == default ? null : v)"
+                             TextField="@(o => OrbitLabels.CallOutcomeLabel(o))" />
+                <NumberField Label="مدت مکالمه" Suffix="دقیقه" @bind-Value="@_cDuration" />
+            </div>
+            <div style="margin-top:var(--sp-3)">
+                <TextAreaField Label="یادداشت نتیجه" Required="true" Rows="4" MaxLength="4000"
+                               @bind-Value="@_cNotes" Placeholder="چه توافق شد، مرحله بعد چیست…" />
+            </div>
+
+            <div class="card card-pad" style="margin-top:var(--sp-4)">
+                <div class="card-title small strong" style="margin-bottom:var(--sp-2)">پیگیری بعدی</div>
+                <div class="grid-2">
+                    <JalaliDateField Label="زمان پیگیری" ShowTime="true" @bind-Value="@_cFollowUpAt"
+                                     Hint="اگر پر نکنید، پیگیری جدیدی ساخته نمی‌شود" />
+                    <SelectField TValue="int" Items="_reminderOptions" Label="یادآوری پیگیری"
+                                 TextField="ReminderLabel" Value="@_cFollowReminder"
+                                 ValueChanged="@(v => _cFollowReminder = v)" />
+                </div>
+                <div style="margin-top:var(--sp-3)">
+                    <TextField Label="یادداشت پیگیری" MaxLength="1000" @bind-Value="@_cFollowNote"
+                               Placeholder="مثلاً: ارسال پیش‌فاکتور نهایی" />
+                </div>
+                <div style="margin-top:var(--sp-2)">
+                    <CheckboxField Label="پیگیری به‌جای تماس، به‌صورت کار ثبت شود" @bind-Value="@_cAsTask" />
+                </div>
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row" style="justify-content:flex-end;width:100%">
+            <Btn Variant="ghost" OnClick="CloseComplete" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="success" Icon="check" Busy="@_saving" OnClick="SaveCompleteAsync">ثبت نتیجه</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@(_cancelTarget is not null)" Title="لغو تماس"
+       Dismissable="@(!_saving)" OnClose="CloseCancel">
+    <ChildContent>
+        @if (_cancelTarget is { } cancel)
+        {
+            <p class="small muted">«@cancel.Purpose» — @OrbitFormat.JalaliDateTime(cancel.ScheduledAtUtc, Session.TimeZoneId)</p>
+            <TextAreaField Label="دلیل لغو" Rows="3" MaxLength="500" @bind-Value="@_cancelReason"
+                           Placeholder="مثلاً: مشتری جلسه را به تاریخ دیگر موکول کرد" />
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row" style="justify-content:flex-end;width:100%">
+            <Btn Variant="ghost" OnClick="CloseCancel" Disabled="@_saving">برگشت</Btn>
+            <Btn Variant="danger" Busy="@_saving" OnClick="SaveCancelAsync">لغو تماس</Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_relOpen" Title="فیلتر بر پایه رکورد مرتبط" OnClose="() => _relOpen = false">
+    <ChildContent>@PickerBody(_relPicker, _fRel, PickForFilterAsync)</ChildContent>
+</Modal>
+
+@code {
+    private static readonly CallDirection[] _directions = [CallDirection.Outbound, CallDirection.Inbound];
+    private static readonly CallStatus[] _statuses =
+        [CallStatus.Planned, CallStatus.Completed, CallStatus.Missed, CallStatus.Cancelled];
+    private static readonly CallOutcome[] _outcomes =
+    [
+        CallOutcome.Connected, CallOutcome.NoAnswer, CallOutcome.Voicemail,
+        CallOutcome.Rescheduled, CallOutcome.WrongPerson, CallOutcome.CallbackRequested
+    ];
+    private static readonly int[] _reminderOptions = [0, 5, 10, 15, 30, 60, 120, 240, 1440];
+    private static readonly string[] _kinds = ["lead", "account", "contact", "deal"];
+
+    private bool _loading;
+    private bool _busy;
+    private string? _error;
+    private string _tab = "today";
+    private CallBucketCounts? _counts;
+    private int _allTotal;
+
+    private IReadOnlyList<CallListItemDto>? _items;
+    private int _page = 1;
+    private int _total;
+    private int _pageSize = 15;
+    private string _sort = "scheduled";
+    private string _dir = "asc";
+
+    private string? _q;
+    private CallDirection? _fDirection;
+    private CallStatus? _fStatus;
+    private CallOutcome? _fOutcome;
+    private TeamMemberDto? _fOwner;
+    private DateTime? _fFrom;
+    private DateTime? _fTo;
+    private PickOption? _fRel;
+
+    private List<TeamMemberDto> _members = [];
+
+    private bool _agendaOpen;
+    private bool _agendaBusy;
+    private string? _agendaError;
+    private DateTime? _agendaDayUtc;
+    private ActivityAgendaDto? _agenda;
+
+    private bool _scheduleOpen;
+    private bool _saving;
+    private string? _modalError;
+    private Guid? _editingId;
+    private string _sPurpose = "";
+    private CallDirection _sDirection = CallDirection.Outbound;
+    private DateTime? _sScheduled;
+    private TeamMemberDto? _sOwner;
+    private int _sReminder = 15;
+    private string? _sNotes;
+    private bool _sMakeTask;
+    private Picker _schPicker = new();
+    private Dictionary<string, PickOption> _slots = [];
+
+    private CallListItemDto? _completeTarget;
+    private CallOutcome? _cOutcome;
+    private decimal _cDuration = 10m;
+    private string? _cNotes;
+    private DateTime? _cFollowUpAt;
+    private string? _cFollowNote;
+    private int _cFollowReminder = 15;
+    private bool _cAsTask;
+
+    private CallListItemDto? _cancelTarget;
+    private string? _cancelReason;
+
+    private bool _relOpen;
+    private Picker _relPicker = new();
+
+    private bool CanView => Session.Can(Permissions.CallsView);
+    private bool Can => Session.Can(Permissions.CallsManage);
+
+    private bool HasActiveFilters =>
+        _fDirection is not null || _fStatus is not null || _fOutcome is not null ||
+        _fOwner is not null || _fFrom is not null || _fTo is not null || _fRel is not null;
+
+    private Tabs.TabItem[] TabItems =>
+    [
+        new("today", "امروز", _counts?.DueToday),
+        new("upcoming", "آتی", _counts?.Upcoming),
+        new("overdue", "عقب‌افتاده", _counts?.Overdue),
+        new("completed", "انجام شده", _counts?.CompletedThisWeek),
+        new("all", "همه", _loading ? null : _allTotal)
+    ];
+
+    private static string ReminderLabel(int minutes) => minutes switch
+    {
+        0 => "بدون یادآوری",
+        60 => "یک ساعت قبل",
+        1440 => "یک روز قبل",
+        _ => $"{OrbitFormat.Number(minutes)} دقیقه قبل"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!CanView) return;
+
+        await Session.LoadAsync();
+        try
+        {
+            _members = (await TeamApi.ListAsync(false)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Warning(ex.Message);
+        }
+
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        _error = null;
+        _agendaDayUtc ??= DateTime.UtcNow;
+        try
+        {
+            _counts = await CallApi.CountsAsync();
+            var all = await CallApi.ListAsync(new CallFilters { Bucket = CallBucket.All, Page = 1, PageSize = 1 });
+            _allTotal = all.TotalCount;
+            _items = null;
+            await LoadPageAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private CallFilters BuildFilters()
+    {
+        var f = new CallFilters
+        {
+            Page = _page,
+            PageSize = _pageSize,
+            Sort = _sort,
+            Dir = _dir,
+            Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+            Status = _tab == "completed" ? _fStatus ?? CallStatus.Completed : _fStatus,
+            Direction = _fDirection,
+            Outcome = _fOutcome,
+            OwnerId = _fOwner?.Id,
+            FromUtc = _fFrom,
+            ToUtc = _fTo,
+            Bucket = _tab switch
+            {
+                "today" => CallBucket.Today,
+                "upcoming" => CallBucket.Upcoming,
+                "overdue" => CallBucket.Overdue,
+                "completed" => CallBucket.Completed,
+                _ => CallBucket.All
+            }
+        };
+
+        var rel = _fRel;
+        if (rel is not null)
+        {
+            switch (rel.Kind)
+            {
+                case "lead":
+                    f.LeadId = rel.Id;
+                    break;
+                case "account":
+                    f.AccountId = rel.Id;
+                    break;
+                case "contact":
+                    f.ContactId = rel.Id;
+                    break;
+                case "deal":
+                    f.OpportunityId = rel.Id;
+                    break;
+            }
+        }
+
+        return f;
+    }
+
+    private async Task LoadPageAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await CallApi.ListAsync(BuildFilters());
+            _items = res.Items;
+            _total = res.TotalCount;
+            _pageSize = res.PageSize;
+            _page = res.Page;
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        _busy = false;
+        StateHasChanged();
+    }
+
+    private async Task ReloadPageAsync()
+    {
+        _page = 1;
+        await LoadPageAsync();
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        await ReloadPageAsync();
+    }
+
+    private async Task OnSortChangedAsync(string sort)
+    {
+        _sort = sort;
+        await LoadPageAsync();
+    }
+
+    private async Task OnDirChangedAsync(string dir)
+    {
+        _dir = dir;
+        await LoadPageAsync();
+    }
+
+    private async Task OnPageChangedAsync(int page)
+    {
+        _page = page;
+        await LoadPageAsync();
+    }
+
+    private async Task ClearOwnerAsync()
+    {
+        _fOwner = null;
+        await ReloadPageAsync();
+    }
+
+    private async Task ClearRangeAsync()
+    {
+        _fFrom = null;
+        _fTo = null;
+        await ReloadPageAsync();
+    }
+
+    private async Task ClearRelatedAsync()
+    {
+        _fRel = null;
+        await ReloadPageAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _fDirection = null;
+        _fStatus = null;
+        _fOutcome = null;
+        _fOwner = null;
+        _fFrom = null;
+        _fTo = null;
+        _fRel = null;
+        _q = null;
+        await ReloadPageAsync();
+    }
+
+    private string RangeText()
+    {
+        string? Day(DateTime? v) => v is null ? null : OrbitFormat.JalaliDate(v.Value, Session.TimeZoneId);
+        return $"{Day(_fFrom) ?? "…"} تا {Day(_fTo) ?? "…"}";
+    }
+
+    private void OpenNew()
+    {
+        _editingId = null;
+        _modalError = null;
+        _sPurpose = "";
+        _sDirection = CallDirection.Outbound;
+        _sScheduled = DateTime.UtcNow.AddHours(1);
+        _sOwner = null;
+        _sReminder = 15;
+        _sNotes = null;
+        _sMakeTask = false;
+        _slots = [];
+        _schPicker = new Picker();
+        _scheduleOpen = true;
+    }
+
+    private void OpenEdit(CallListItemDto call)
+    {
+        _editingId = call.Id;
+        _modalError = null;
+        _sPurpose = call.Purpose;
+        _sDirection = call.Direction;
+        _sScheduled = call.ScheduledAtUtc;
+        _sOwner = _members.FirstOrDefault(m => m.Id == call.OwnerId);
+        _sReminder = call.ReminderMinutesBefore;
+        _sNotes = call.Notes;
+        _sMakeTask = false;
+        _slots = [];
+        AddSlot("lead", call.LeadId, call.LeadName);
+        AddSlot("account", call.AccountId, call.AccountName);
+        AddSlot("contact", call.ContactId, call.ContactName);
+        AddSlot("deal", call.OpportunityId, call.OpportunityTitle);
+        _schPicker = new Picker();
+        _scheduleOpen = true;
+    }
+
+    private void AddSlot(string kind, Guid? id, string? label)
+    {
+        if (id is null || string.IsNullOrEmpty(label)) return;
+        _slots[kind] = new PickOption(id.Value, label, kind, KindLabel(kind));
+    }
+
+    private void CloseSchedule()
+    {
+        if (_saving) return;
+        _scheduleOpen = false;
+    }
+
+    private async Task SaveScheduleAsync()
+    {
+        _modalError = null;
+        if (string.IsNullOrWhiteSpace(_sPurpose))
+        {
+            _modalError = "موضوع تماس را وارد کنید.";
+            return;
+        }
+
+        if (_sScheduled is null)
+        {
+            _modalError = "زمان تماس را انتخاب کنید.";
+            return;
+        }
+
+        var purpose = _sPurpose.Trim();
+        var scheduledAt = _sScheduled.Value;
+        var notes = string.IsNullOrWhiteSpace(_sNotes) ? null : _sNotes.Trim();
+        var ownerId = _sOwner?.Id;
+        var leadId = SlotId("lead");
+        var accountId = SlotId("account");
+        var contactId = SlotId("contact");
+        var dealId = SlotId("deal");
+
+        _saving = true;
+        try
+        {
+            Guid callId;
+            if (_editingId is { } id)
+            {
+                var dto = await CallApi.UpdateAsync(id, new UpdateCallRequest
+                {
+                    Purpose = purpose,
+                    ScheduledAtUtc = scheduledAt,
+                    Direction = _sDirection,
+                    Notes = notes,
+                    OwnerId = ownerId,
+                    ReminderMinutesBefore = _sReminder,
+                    LeadId = leadId,
+                    AccountId = accountId,
+                    ContactId = contactId,
+                    OpportunityId = dealId
+                });
+                callId = dto.Id;
+                Toasts.Success("تماس به‌روزرسانی شد");
+            }
+            else
+            {
+                var dto = await CallApi.ScheduleAsync(new ScheduleCallRequest
+                {
+                    Purpose = purpose,
+                    ScheduledAtUtc = scheduledAt,
+                    Direction = _sDirection,
+                    Notes = notes,
+                    OwnerId = ownerId,
+                    ReminderMinutesBefore = _sReminder,
+                    LeadId = leadId,
+                    AccountId = accountId,
+                    ContactId = contactId,
+                    OpportunityId = dealId
+                });
+                callId = dto.Id;
+                Toasts.Success("تماس برنامه‌ریزی شد");
+            }
+
+            if (_sMakeTask)
+            {
+                await TaskApi.CreateAsync(new CreateTaskRequest
+                {
+                    Title = $"پیگیری تماس: {purpose}",
+                    Description = notes,
+                    DueAtUtc = scheduledAt,
+                    OwnerId = ownerId,
+                    LeadId = leadId,
+                    AccountId = accountId,
+                    ContactId = contactId,
+                    OpportunityId = dealId,
+                    CallId = callId,
+                    ReminderMinutesBefore = _sReminder
+                });
+                Toasts.Success("کار پیگیری هم ساخته شد");
+            }
+
+            _scheduleOpen = false;
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _modalError = ex.Message;
+        }
+
+        _saving = false;
+    }
+
+    private Guid? SlotId(string kind) => _slots.TryGetValue(kind, out var slot) ? slot.Id : null;
+
+    private void OpenComplete(CallListItemDto call)
+    {
+        _modalError = null;
+        _completeTarget = call;
+        _cOutcome = null;
+        _cDuration = call.DurationMinutes ?? 10m;
+        _cNotes = null;
+        _cFollowUpAt = null;
+        _cFollowNote = null;
+        _cFollowReminder = 15;
+        _cAsTask = false;
+    }
+
+    private void CloseComplete()
+    {
+        if (_saving) return;
+        _completeTarget = null;
+    }
+
+    private async Task SaveCompleteAsync()
+    {
+        if (_completeTarget is not { } call) return;
+
+        _modalError = null;
+        if (_cOutcome is not { } outcome)
+        {
+            _modalError = "نتیجه تماس را انتخاب کنید.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_cNotes))
+        {
+            _modalError = "یادداشت نتیجه الزامی است.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await CallApi.CompleteAsync(call.Id, new CompleteCallRequest
+            {
+                Outcome = outcome,
+                DurationMinutes = Math.Clamp((int)_cDuration, 0, 1440),
+                Notes = _cNotes.Trim(),
+                FollowUpAtUtc = _cFollowUpAt,
+                FollowUpNote = string.IsNullOrWhiteSpace(_cFollowNote) ? null : _cFollowNote.Trim(),
+                FollowUpReminderMinutesBefore = _cFollowReminder,
+                FollowUpAsTask = _cAsTask
+            });
+            Toasts.Success(_cFollowUpAt is null
+                ? "نتیجه تماس ثبت شد"
+                : _cAsTask ? "تماس بسته شد و کار پیگیری ساخته شد" : "تماس بسته شد و پیگیری بعدی زمان‌بندی شد");
+            _completeTarget = null;
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _modalError = ex.Message;
+        }
+
+        _saving = false;
+    }
+
+    private async Task MarkMissedAsync(CallListItemDto call)
+    {
+        try
+        {
+            await CallApi.MarkMissedAsync(call.Id);
+            Toasts.Info($"«{call.Purpose}» بی‌پاسخ ثبت شد");
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenCancel(CallListItemDto call)
+    {
+        _modalError = null;
+        _cancelTarget = call;
+        _cancelReason = null;
+    }
+
+    private void CloseCancel()
+    {
+        if (_saving) return;
+        _cancelTarget = null;
+    }
+
+    private async Task SaveCancelAsync()
+    {
+        if (_cancelTarget is not { } call) return;
+
+        _saving = true;
+        try
+        {
+            await CallApi.CancelAsync(call.Id, new CancelCallRequest
+            {
+                Reason = string.IsNullOrWhiteSpace(_cancelReason) ? null : _cancelReason.Trim()
+            });
+            Toasts.Info("تماس لغو شد");
+            _cancelTarget = null;
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+
+        _saving = false;
+    }
+
+    private async Task DeleteAsync(CallListItemDto call)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف تماس",
+            $"""آیا «{call.Purpose}» برای همیشه حذف شود؟ این عمل قابل بازگشت نیست.""", "حذف");
+        if (!ok) return;
+
+        try
+        {
+            await CallApi.DeleteAsync(call.Id);
+            Toasts.Success("تماس حذف شد");
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task ToggleAgendaAsync()
+    {
+        _agendaOpen = !_agendaOpen;
+        if (_agendaOpen && _agenda is null) await LoadAgendaAsync();
+    }
+
+    private async Task LoadAgendaAsync()
+    {
+        _agendaBusy = true;
+        _agendaError = null;
+        try
+        {
+            DateOnly? day = _agendaDayUtc is { } utc
+                ? DateOnly.FromDateTime(OrbitFormat.ToUserTime(utc, Session.TimeZoneId))
+                : null;
+            _agenda = await CallApi.AgendaAsync(day);
+        }
+        catch (Exception ex)
+        {
+            _agendaError = ex.Message;
+        }
+
+        _agendaBusy = false;
+    }
+
+    private async Task OnAgendaDayChanged(DateTime? value)
+    {
+        _agendaDayUtc = value;
+        await LoadAgendaAsync();
+    }
+
+    private void OpenRelPicker()
+    {
+        _relPicker = new Picker();
+        _relOpen = true;
+    }
+
+    private async Task PickForFilterAsync(PickOption option)
+    {
+        _fRel = option;
+        _relOpen = false;
+        await ReloadPageAsync();
+    }
+
+    private Task PickForScheduleAsync(PickOption option)
+    {
+        _slots[option.Kind] = option;
+        return Task.CompletedTask;
+    }
+
+    private static string KindLabel(string kind) => kind switch
+    {
+        "lead" => "سرنخ",
+        "account" => "مشتری",
+        "contact" => "مخاطب",
+        _ => "فرصت فروش"
+    };
+
+    private async Task SearchAsync(Picker picker)
+    {
+        picker.Busy = true;
+        picker.Error = null;
+        try
+        {
+            var q = string.IsNullOrWhiteSpace(picker.Q) ? null : picker.Q.Trim();
+            picker.Results = picker.Kind switch
+            {
+                "lead" => (await LeadApi.ListAsync(new LeadFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(l => new PickOption(l.Id, l.FullName, "lead", "سرنخ", l.CompanyName)).ToList(),
+                "account" => (await AccountApi.ListAsync(new AccountFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(a => new PickOption(a.Id, a.Name, "account", "مشتری", a.Industry)).ToList(),
+                "contact" => (await ContactApi.ListAsync(new ContactFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(c => new PickOption(c.Id, c.FullName, "contact", "مخاطب", c.CompanyLabel)).ToList(),
+                _ => (await DealApi.ListAsync(new OpportunityFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(o => new PickOption(o.Id, o.Title, "deal", "فرصت فروش", o.StageName)).ToList()
+            };
+            picker.Searched = true;
+        }
+        catch (Exception ex)
+        {
+            picker.Error = ex.Message;
+            picker.Results = [];
+        }
+
+        picker.Busy = false;
+    }
+
+    private async Task OnPickerKeyAsync(KeyboardEventArgs e, Picker picker)
+    {
+        if (e.Key is "Enter" or "NumpadEnter") await SearchAsync(picker);
+    }
+
+    private RenderFragment NewCallFragment =>
+        @<text>
+            @if (Can)
+            {
+                <Btn Variant="primary" Icon="plus" OnClick="OpenNew">تماس جدید</Btn>
+            }
+        </text>;
+
+    private RenderFragment PickerBody(Picker picker, PickOption? picked, Func<PickOption, Task> onPick) =>
+        @<text>
+            <div class="grid-2">
+                <SelectField TValue="string" Items="_kinds" Label="نوع رکورد" TextField="KindLabel"
+                             Value="@picker.Kind" ValueChanged="@(v => picker.Kind = v ?? "lead")" />
+                <div class="field">
+                    <span class="field-label">&nbsp;</span>
+                    <div class="row">
+                        <div class="input-affix grow">
+                            <span class="input-icon" aria-hidden="true">⌕</span>
+                            <input class="input-affix-field" type="search" placeholder="نام را بنویسید…"
+                                   aria-label="جستجوی رکورد مرتبط" value="@picker.Q"
+                                   @oninput="e => picker.Q = e.Value?.ToString()"
+                                   @onkeydown="e => OnPickerKeyAsync(e, picker)" />
+                        </div>
+                        <Btn Variant="outline" Size="sm" Busy="@picker.Busy" OnClick="() => SearchAsync(picker)">جستجو</Btn>
+                    </div>
+                </div>
+            </div>
+            @if (!string.IsNullOrEmpty(picker.Error))
+            {
+                <div class="alert alert--danger">@picker.Error</div>
+            }
+            else if (picker.Busy)
+            {
+                <Loading Rows="2" />
+            }
+            else if (picker.Searched && picker.Results.Count == 0)
+            {
+                <p class="small muted">موردی پیدا نشد. نام کوتاه‌تری را امتحان کنید.</p>
+            }
+            @if (picked is not null)
+            {
+                <p class="small">انتخاب فعلی: <span class="strong">@picked.KindLabel · @picked.Label</span></p>
+            }
+            @if (picker.Results.Count > 0)
+            {
+                <div class="record-list" style="margin-top:var(--sp-2)">
+                    @foreach (var result in picker.Results)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title truncate">@result.Label</span>
+                                <Btn Variant="outline" Size="sm" OnClick="() => onPick(result)">انتخاب</Btn>
+                            </div>
+                            @if (result.Sub is { Length: > 0 } sub)
+                            {
+                                <div class="record-card-meta"><span>@sub</span></div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </text>;
+
+    private RenderFragment AgendaCalls(IReadOnlyList<CallListItemDto> calls, string emptyText) =>
+        @<text>
+            @if (calls.Count == 0)
+            {
+                <p class="small muted">@emptyText</p>
+            }
+            else
+            {
+                <div class="record-list">
+                    @foreach (var call in calls)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title truncate">@call.Purpose</span>
+                                <StatusBadge Value="@call.Status" />
+                            </div>
+                            <div class="record-card-meta">
+                                <span class="orbit-num">
+                                    @OrbitFormat.JalaliDayName(call.ScheduledAtUtc, Session.TimeZoneId) ·
+                                    @OrbitFormat.JalaliTime(call.ScheduledAtUtc, Session.TimeZoneId)
+                                </span>
+                                <StatusBadge Value="@call.Direction" />
+                                @if (call.IsOverdue)
+                                {
+                                    <Badge Tone="Tone.Warning" Label="عقب‌افتاده" />
+                                }
+                                <span class="truncate">@(RelatedText(call) ?? "بدون ارتباط")</span>
+                                <span>@call.OwnerName</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </text>;
+
+    private RenderFragment AgendaTasks(IReadOnlyList<TaskDto> tasks, string emptyText) =>
+        @<text>
+            @if (tasks.Count == 0)
+            {
+                <p class="small muted">@emptyText</p>
+            }
+            else
+            {
+                <div class="record-list">
+                    @foreach (var task in tasks)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title truncate">@task.Title</span>
+                                <StatusBadge Value="@task.Priority" />
+                            </div>
+                            <div class="record-card-meta">
+                                @if (task.IsOverdue)
+                                {
+                                    <Badge Tone="Tone.Danger"
+                                           Label="@($"عقب‌افتاده · {OrbitFormat.Relative(task.DueAtUtc, Session.TimeZoneId)}")" />
+                                }
+                                else
+                                {
+                                    <span>@OrbitFormat.RelativeFuture(task.DueAtUtc, Session.TimeZoneId)</span>
+                                }
+                                <span>@task.OwnerName</span>
+                                <a class="link" href="/tasks">کارها</a>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </text>;
+
+    private static string? RelatedText(CallListItemDto call) =>
+        call.OpportunityTitle ?? call.AccountName ?? call.ContactName ?? call.LeadName;
+
+    private List<GridColumn<CallListItemDto>>? _cols;
+
+    private List<GridColumn<CallListItemDto>> Cols => _cols ??=
+    [
+        GridColumn<CallListItemDto>.Templated("موضوع", "purpose", SubjectCell, c => c.Purpose, primary: true),
+        GridColumn<CallListItemDto>.Templated("زمان", "scheduled", WhenCell,
+            c => $"{OrbitFormat.JalaliDayName(c.ScheduledAtUtc, Session.TimeZoneId)} · {OrbitFormat.JalaliDateTime(c.ScheduledAtUtc, Session.TimeZoneId)}"),
+        GridColumn<CallListItemDto>.Templated("ارتباط", null, RelatedCell, RelatedText, hideOnMobile: true),
+        GridColumn<CallListItemDto>.Templated("وضعیت", "status", StatusCell, c => OrbitLabels.CallStatusLabel(c.Status)),
+        GridColumn<CallListItemDto>.Plain("مدت", null, c => OrbitFormat.Duration(c.DurationMinutes), align: "center", hideOnMobile: true),
+        GridColumn<CallListItemDto>.Templated("مسئول", null, OwnerCell, c => c.OwnerName, hideOnMobile: true),
+        GridColumn<CallListItemDto>.Templated("عملیات", null, ActionsCell, align: "end")
+    ];
+
+    private RenderFragment<CallListItemDto> SubjectCell => item =>
+        @<text>
+            <div class="record-card-title">@item.Purpose</div>
+            @if (item.Notes is { Length: > 0 } notes)
+            {
+                <div class="tiny muted truncate">@notes</div>
+            }
+            @if (item.FollowUpAtUtc is { } followUp)
+            {
+                <div class="tiny">
+                    <Badge Tone="Tone.Info" Outline="true"
+                           Label="@($"پیگیری · {OrbitFormat.RelativeFuture(followUp, Session.TimeZoneId)}")" />
+                </div>
+            }
+        </text>;
+
+    private RenderFragment<CallListItemDto> WhenCell => item =>
+        @<text>
+            <div class="strong orbit-num small">
+                @OrbitFormat.JalaliDayName(item.ScheduledAtUtc, Session.TimeZoneId)
+                <span class="muted">·</span>
+                @OrbitFormat.JalaliTime(item.ScheduledAtUtc, Session.TimeZoneId)
+            </div>
+            <div class="tiny muted orbit-num">@OrbitFormat.JalaliDate(item.ScheduledAtUtc, Session.TimeZoneId)</div>
+            @if (item.IsOverdue)
+            {
+                <Badge Tone="Tone.Danger" Label="عقب‌افتاده" Dot="true" />
+            }
+        </text>;
+
+    private RenderFragment<CallListItemDto> RelatedCell => item =>
+        @<text>
+            <div class="col">
+                @if (item.LeadId is { } leadId)
+                {
+                    <a class="link small truncate" href="@($"/leads/{leadId}")">@item.LeadName</a>
+                }
+                @if (item.AccountId is { } accountId)
+                {
+                    <a class="link small truncate" href="@($"/customers/{accountId}")">@item.AccountName</a>
+                }
+                @if (item.ContactId is { } contactId)
+                {
+                    <a class="link small truncate" href="@($"/contacts/{contactId}")">@item.ContactName</a>
+                }
+                @if (item.OpportunityId is { } dealId)
+                {
+                    <a class="link small truncate" href="@($"/deals/{dealId}")">@item.OpportunityTitle</a>
+                    @if (item.OpportunityAmount is { } amount)
+                    {
+                        <MoneyText Amount="@amount" CurrencyCode="@item.OpportunityCurrency" />
+                    }
+                }
+                @if (RelatedText(item) is null)
+                {
+                    <span class="tiny muted">بدون ارتباط</span>
+                }
+            </div>
+        </text>;
+
+    private RenderFragment<CallListItemDto> StatusCell => item =>
+        @<text>
+            <div class="chip-row">
+                <StatusBadge Value="@item.Status" />
+                <StatusBadge Value="@item.Direction" />
+                @if (item.Outcome is { } outcome)
+                {
+                    <StatusBadge Value="@outcome" />
+                }
+            </div>
+        </text>;
+
+    private RenderFragment<CallListItemDto> OwnerCell => item =>
+        @<text>
+            <div class="row">
+                <Avatar Name="@item.OwnerName" Small="true" />
+                <span class="small">@item.OwnerName</span>
+            </div>
+        </text>;
+
+    private RenderFragment<CallListItemDto> ActionsCell => item =>
+        @<text>
+            @if (Can)
+            {
+                <div class="chip-row" style="justify-content:flex-end">
+                    @if (item.Status == CallStatus.Planned)
+                    {
+                        <Btn Variant="success" Size="sm" OnClick="() => OpenComplete(item)">انجام شد</Btn>
+                        <Btn Variant="ghost" Size="sm" OnClick="() => MarkMissedAsync(item)">بی‌پاسخ</Btn>
+                        <Btn Variant="outline" Size="sm" Icon="edit" Title="ویرایش" OnClick="() => OpenEdit(item)">ویرایش</Btn>
+                        <Btn Variant="ghost" Size="sm" OnClick="() => OpenCancel(item)">لغو</Btn>
+                    }
+                    else if (item.Status == CallStatus.Missed)
+                    {
+                        <Btn Variant="success" Size="sm" OnClick="() => OpenComplete(item)">ثبت نتیجه</Btn>
+                        <Btn Variant="outline" Size="sm" Icon="edit" Title="ویرایش" OnClick="() => OpenEdit(item)">ویرایش</Btn>
+                    }
+                    <Btn Variant="danger" Size="sm" Icon="trash" Title="حذف" OnClick="() => DeleteAsync(item)"></Btn>
+                </div>
+            }
+        </text>;
+
+    private sealed record PickOption(Guid Id, string Label, string Kind, string KindLabel, string? Sub = null);
+
+    private sealed class Picker
+    {
+        public string Kind = "lead";
+        public string? Q;
+        public IReadOnlyList<PickOption> Results = [];
+        public bool Busy;
+        public bool Searched;
+        public string? Error;
+    }
+}

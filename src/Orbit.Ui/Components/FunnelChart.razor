@@ -1,0 +1,57 @@
+@namespace Orbit.Ui.Components
+
+<div class="funnel" role="img" aria-label="@AriaLabel">
+    @foreach (var row in Rows())
+    {
+        <div class="funnel-row">
+            <div class="funnel-head">
+                <span class="funnel-label">@OrbitFormat.Digits(row.Point.Label)</span>
+                <span class="funnel-value orbit-num">@Text(row.Point.Value)</span>
+            </div>
+            <div class="funnel-track">
+                <div class="funnel-fill" style="width:@(row.Share.ToString("0.##", CultureInfo.InvariantCulture))%"></div>
+            </div>
+            @if (row.ChangeFromPrevious is { } change)
+            {
+                <div class="funnel-step">
+                    <span class="@(change < 0 ? "funnel-drop" : "funnel-rise")">
+                        @(change < 0
+                            ? $"افت {OrbitFormat.Number(Math.Abs(change), 1)}٪"
+                            : $"افزایش {OrbitFormat.Number(change, 1)}٪")
+                    </span>
+                    <span class="muted orbit-num">@OrbitFormat.Number(row.Share, 1)٪ از مرحله اول</span>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<ChartPoint> Points { get; set; } = [];
+
+    /// <summary>Count by default; pass a money formatter when the funnel carries value.</summary>
+    [Parameter] public Func<decimal, string>? ValueText { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "قیف تبدیل";
+
+    private string Text(decimal value) => ValueText?.Invoke(value) ?? OrbitFormat.Number(value);
+
+    private record Row(ChartPoint Point, decimal Share, decimal? ChangeFromPrevious);
+
+    private List<Row> Rows()
+    {
+        var top = Points.Count == 0 ? 0 : Points.Max(p => p.Value);
+        var list = new List<Row>();
+        decimal? previous = null;
+
+        foreach (var point in Points)
+        {
+            var share = top <= 0 ? 0 : point.Value / top * 100m;
+            // A stage that fell to zero has no ratio to the next one: the row shows no change instead of throwing.
+            var change = previous is null or 0 ? (decimal?)null : (point.Value - previous.Value) / previous.Value * 100m;
+            list.Add(new Row(point, share, change));
+            previous = point.Value;
+        }
+
+        return list;
+    }
+}

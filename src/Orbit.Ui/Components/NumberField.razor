@@ -1,0 +1,73 @@
+@namespace Orbit.Ui.Components
+
+<Field Label="@Label" Hint="@Hint" Error="@Error" Required="@Required" FieldId="_id">
+    <div class="input-affix">
+        <input id="@_id" class="@($"input orbit-num {(Error is not null ? "invalid" : "")}")" type="text"
+               inputmode="decimal" value="@Text" disabled="@Disabled" placeholder="@Placeholder"
+               @onchange="OnChanged" />
+        @if (!string.IsNullOrEmpty(Suffix))
+        {
+            <span class="muted small">@Suffix</span>
+        }
+    </div>
+</Field>
+
+@code {
+    [Parameter] public decimal Value { get; set; }
+
+    [Parameter] public EventCallback<decimal> ValueChanged { get; set; }
+
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool Required { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public string? Placeholder { get; set; }
+
+    /// <summary>Currency unit shown beside the box, e.g. ریال.</summary>
+    [Parameter] public string? Suffix { get; set; }
+
+    /// <summary>Accepts Persian or Latin digits, spaces and separators.</summary>
+    [Parameter] public Func<string, decimal?>? Parser { get; set; }
+
+    private readonly string _id = $"n{Guid.NewGuid():N}";
+
+    private string Text => Value == 0m && _untouched ? "" : OrbitFormat.Number(Value);
+
+    private bool _untouched = true;
+
+    private async Task OnChanged(ChangeEventArgs e)
+    {
+        _untouched = false;
+        var raw = e.Value?.ToString();
+        var parsed = Parse(raw);
+        if (parsed is null)
+        {
+            // Leave the field showing what the user typed and let the server rule reject it.
+            Value = 0m;
+        }
+        else
+        {
+            Value = parsed.Value;
+        }
+
+        if (ValueChanged.HasDelegate) await ValueChanged.InvokeAsync(Value);
+    }
+
+    private decimal? Parse(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return 0m;
+        if (Parser is not null) return Parser(raw);
+
+        var latin = OrbitFormat.ToLatinDigits(raw);
+        var cleaned = latin.Replace(",", "").Replace("٬", "").Replace(" ", "").Replace("_", "");
+        return decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
+    }
+}

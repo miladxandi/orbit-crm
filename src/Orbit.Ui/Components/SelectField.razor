@@ -1,0 +1,89 @@
+@namespace Orbit.Ui.Components
+@typeparam TValue
+
+<Field Label="@Label" Hint="@Hint" Error="@Error" Required="@Required" FieldId="@_id">
+    <select id="@_id" class="@($"select {(Error is not null ? "invalid" : "")}")" disabled="@Disabled"
+            style="--orbit-field: --@(_id)" value="@SelectedKey" @onchange="OnChange">
+        @if (!string.IsNullOrEmpty(Placeholder))
+        {
+            <option value="">@Placeholder</option>
+        }
+        @foreach (var item in Items)
+        {
+            <option value="@Key(item)" selected="@Equals(item, Value)">@Text(item)</option>
+        }
+        @ChildContent
+    </select>
+</Field>
+
+@code {
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool Required { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public IReadOnlyList<TValue> Items { get; set; } = [];
+
+    [Parameter] public TValue? Value { get; set; }
+
+    [Parameter] public EventCallback<TValue?> ValueChanged { get; set; }
+
+    /// <summary>Empty option label, e.g. «همه منابع». Null hides it.</summary>
+    [Parameter] public string? Placeholder { get; set; }
+
+    /// <summary>
+    /// Option label. The fallback only names the types that carry a label themselves — a string, an enum, a
+    /// value type — and refuses the rest: a record's <c>ToString()</c> is the entire object, which is how
+    /// «Id = …, UserName = …, Email = …» ended up inside a dropdown on /team. A DTO has to say how it is named.
+    /// </summary>
+    [Parameter] public Func<TValue, string> TextField { get; set; } = DefaultText;
+
+    /// <summary>Option identity. Defaults to the value's string form, or to its position for a record.</summary>
+    [Parameter] public Func<TValue, string>? KeyField { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private readonly string _id = $"s{Guid.NewGuid():N}";
+
+    private static string DefaultText(TValue item) => item switch
+    {
+        null => "",
+        string or ValueType => item.ToString() ?? "",
+        _ => "(بدون برچسب)"
+    };
+
+    private string SelectedKey => Value is null ? "" : Key(Value);
+
+    private string Key(TValue item) => KeyField is not null ? KeyField(item) : item switch
+    {
+        null => "",
+        string or ValueType => item.ToString() ?? "",
+        // Same reasoning as the label: never put a serialized record into a DOM attribute.
+        _ => IndexOf(item).ToString(CultureInfo.InvariantCulture)
+    };
+
+    private int IndexOf(TValue item)
+    {
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (Equals(Items[i], item)) return i;
+        }
+
+        return -1;
+    }
+
+    private string Text(TValue item) => TextField(item);
+
+    private async Task OnChange(ChangeEventArgs e)
+    {
+        var key = e.Value?.ToString();
+        var match = Items.FirstOrDefault(i => Key(i) == key);
+        Value = Items.Any(i => Key(i) == key) ? match : default;
+        if (ValueChanged.HasDelegate) await ValueChanged.InvokeAsync(Value);
+    }
+}

@@ -1,0 +1,896 @@
+@page "/tasks"
+@namespace Orbit.Ui.Pages
+@inject ITaskService TaskApi
+@inject ICallService CallApi
+@inject ITeamService TeamApi
+@inject ILeadService LeadApi
+@inject IAccountService AccountApi
+@inject IContactService ContactApi
+@inject IOpportunityService DealApi
+@inject OrbitSession Session
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+
+<PageTitle>کارها</PageTitle>
+
+<div class="orbit-page-head">
+    <div>
+        <h1 class="orbit-page-title">کارها</h1>
+        <p class="orbit-page-sub">
+            @OrbitFormat.PersianDate(DateTime.UtcNow, Session.TimeZoneId)
+            @if (_tabCounts.TryGetValue("overdue", out var late) && late > 0)
+            {
+                <text>· @OrbitFormat.Number(late) کار عقب‌افتاده</text>
+            }
+        </p>
+    </div>
+    @if (Can)
+    {
+        <Btn Variant="primary" Icon="plus" OnClick="OpenNew">کار جدید</Btn>
+    }
+</div>
+
+@if (!CanView)
+{
+    <StatePanel Icon="tasks" Title="دسترسی به کارها ندارید"
+                Body="برای دیدن فهرست کارها به مجوز مشاهده کارها نیاز دارید.">
+        <Actions>
+            <a class="btn btn-outline btn-sm" href="/">بازگشت به داشبورد</a>
+        </Actions>
+    </StatePanel>
+}
+else if (_error is not null && _tasks is null)
+{
+    <StatePanel Icon="alert" Title="فهرست کارها بارگذاری نشد" Body="@_error">
+        <Actions>
+            <Btn Variant="primary" Icon="refresh" OnClick="RefreshAsync">تلاش دوباره</Btn>
+        </Actions>
+    </StatePanel>
+}
+else
+{
+    <Tabs Items="TabItems" Active="@_tab" ActiveChanged="SetTabAsync" />
+
+    <div style="margin-top:var(--sp-4)">
+        <FilterBar @bind-Q="_q" OnSearch="ReloadPageAsync" OnClear="ReloadPageAsync" Busy="@_busy"
+                   Placeholder="جستجو در عنوان یا توضیح کار…">
+            <Fields>
+                <SelectField TValue="Priority" Items="_priorities" Value="@_fPriority.GetValueOrDefault()"
+                             ValueChanged="@(async v => { _fPriority = v == default ? null : v; await ReloadPageAsync(); })"
+                             TextField="@(p => OrbitLabels.PriorityLabel(p))" Placeholder="اولویت" />
+                <SelectField TValue="TeamMemberDto" Items="_members" KeyField="@(m => m.Id.ToString())"
+                             TextField="@(m => m.DisplayName)" Value="@_fOwner"
+                             ValueChanged="@(async v => { _fOwner = v; await ReloadPageAsync(); })"
+                             Placeholder="مسئول" />
+                <JalaliDateField Label="سررسید از" Value="@_fFrom" Disabled="@_busy"
+                                 ValueChanged="@(async v => { _fFrom = v; await ReloadPageAsync(); })" />
+                <JalaliDateField Label="سررسید تا" Value="@_fTo" Disabled="@_busy"
+                                 ValueChanged="@(async v => { _fTo = v; await ReloadPageAsync(); })" />
+            </Fields>
+            <Actions>
+                <SwitchField Value="@_fOnlyMine" Label="فقط کارهای من"
+                             ValueChanged="@(async v => { _fOnlyMine = v; await ReloadPageAsync(); })" />
+                <Btn Variant="outline" Size="sm" Icon="link" OnClick="OpenRelPicker">رکورد مرتبط</Btn>
+                @if (HasActiveFilters)
+                {
+                    <Btn Variant="ghost" Size="sm" OnClick="ClearFiltersAsync">پاک کردن فیلترها</Btn>
+                }
+            </Actions>
+        </FilterBar>
+    </div>
+
+    @if (HasActiveFilters)
+    {
+        <div class="chip-row" style="margin-top:var(--sp-2)">
+            @if (_fOwner is { } owner)
+            {
+                <span class="chip">مسئول: @owner.DisplayName
+                    <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف فیلتر مسئول"
+                            @onclick="ClearOwnerAsync">✕</button>
+                </span>
+            }
+            @if (_fFrom is not null || _fTo is not null)
+            {
+                <span class="chip">سررسید: @RangeText()
+                    <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف بازه تاریخ"
+                            @onclick="ClearRangeAsync">✕</button>
+                </span>
+            }
+            @if (_fRel is { } rel)
+            {
+                <span class="chip">مرتبط: @rel.KindLabel · @rel.Label
+                    <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف فیلتر رکورد مرتبط"
+                            @onclick="ClearRelatedAsync">✕</button>
+                </span>
+            }
+        </div>
+    }
+
+    <div style="margin-top:var(--sp-4)">
+        @if (_tasks is null)
+        {
+            <div class="record-list" aria-busy="true">
+                @for (var i = 0; i < 4; i++)
+                {
+                    <div class="card kpi"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
+                }
+            </div>
+        }
+        else
+        {
+            <DataGrid TItem="TaskDto" Items="_tasks" Columns="Cols" Loading="_busy"
+                      Sort="@_sort" SortChanged="OnSortChangedAsync" Dir="@_dir" DirChanged="OnDirChangedAsync"
+                      Page="@_page" PageChanged="OnPageChangedAsync" PageSize="@_pageSize" TotalCount="@_total"
+                      RowHref="@(t => $"/tasks/{t.Id}")"
+                      EmptyTitle="کاری در این نمای شما نیست"
+                      EmptyBody="یک کار تعریف کنید تا پیگیری تماس‌ها و فرصت‌ها گم نشود."
+                      EmptyActions="@NewTaskFragment" />
+        }
+    </div>
+}
+
+<Modal IsOpen="@_modalOpen" Title="@(_editingId is null ? "کار جدید" : "ویرایش کار")" Wide="true"
+       Dismissable="@(!_saving)" OnClose="CloseModal">
+    <ChildContent>
+        @if (_modalError is not null)
+        {
+            <div class="alert alert--danger">@_modalError</div>
+        }
+        <TextField Label="عنوان کار" Required="true" MaxLength="200" Value="@_mTitle"
+                   ValueChanged="@(v => _mTitle = v ?? "")" Placeholder="مثلاً: ارسال قرارداد امضاشده" />
+        <div style="margin-top:var(--sp-3)">
+            <TextAreaField Label="توضیح" Rows="3" MaxLength="4000" @bind-Value="@_mDescription" />
+        </div>
+        <div class="grid-2" style="margin-top:var(--sp-3)">
+            <JalaliDateField Label="سررسید" ShowTime="true" Required="true" @bind-Value="@_mDueAt"
+                             Hint="ساعت تهران انتخاب می‌شود و به وقت UTC تبدیل می‌گردد" />
+            <SelectField TValue="Priority" Items="_priorities" Label="اولویت"
+                         TextField="@(p => OrbitLabels.PriorityLabel(p))" Value="@_mPriority"
+                         ValueChanged="@(v => _mPriority = v == default ? Priority.Medium : v)" />
+        </div>
+        <div class="grid-2" style="margin-top:var(--sp-3)">
+            <SelectField TValue="TeamMemberDto" Items="_members" Label="مسئول" Placeholder="خودم"
+                         KeyField="@(m => m.Id.ToString())" TextField="@(m => m.DisplayName)"
+                         Value="@_mOwner" ValueChanged="@(v => _mOwner = v)" />
+            @if (_editingId is null)
+            {
+                <SelectField TValue="int" Items="_reminderOptions" Label="یادآوری" Hint="چند دقیقه پیش از سررسید"
+                             TextField="ReminderLabel" Value="@_mReminder"
+                             ValueChanged="@(v => _mReminder = v)" />
+            }
+            else
+            {
+                <SelectField TValue="TaskItemStatus" Items="_statuses" Label="وضعیت"
+                             TextField="@(s => OrbitLabels.TaskStatusLabel(s))" Value="@_mStatus"
+                             ValueChanged="@(v => _mStatus = v == default ? TaskItemStatus.Open : v)" />
+            }
+        </div>
+        @if (_editingId is not null)
+        {
+            <div style="margin-top:var(--sp-3)">
+                <SelectField TValue="int" Items="_reminderOptions" Label="یادآوری" Hint="چند دقیقه پیش از سررسید"
+                             TextField="ReminderLabel" Value="@_mReminder"
+                             ValueChanged="@(v => _mReminder = v)" />
+            </div>
+        }
+
+        <div class="card card-pad" style="margin-top:var(--sp-4)">
+            <div class="card-title small strong" style="margin-bottom:var(--sp-2)">رکورد مرتبط</div>
+            @PickerBody(_picker, null, PickAsync)
+            @if (_slots.Count > 0)
+            {
+                <div class="chip-row" style="margin-top:var(--sp-2)">
+                    @foreach (var slot in _slots.Values)
+                    {
+                        <span class="chip">@slot.KindLabel: @slot.Label
+                            <button type="button" class="btn btn-ghost btn-sm" aria-label="حذف ارتباط"
+                                    @onclick="() => _slots.Remove(slot.Kind)">✕</button>
+                        </span>
+                    }
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <Footer>
+        <div class="row" style="justify-content:flex-end;width:100%">
+            <Btn Variant="ghost" OnClick="CloseModal" Disabled="@_saving">انصراف</Btn>
+            <Btn Variant="primary" Icon="check" Busy="@_saving" OnClick="SaveAsync">
+                @(_editingId is null ? "ایجاد کار" : "ذخیره تغییرات")
+            </Btn>
+        </div>
+    </Footer>
+</Modal>
+
+<Modal IsOpen="@_relOpen" Title="فیلتر بر پایه رکورد مرتبط" OnClose="() => _relOpen = false">
+    <ChildContent>@PickerBody(_relPicker, _fRel, PickForFilterAsync)</ChildContent>
+</Modal>
+
+@code {
+    private static readonly Priority[] _priorities = [Priority.Low, Priority.Medium, Priority.High];
+    private static readonly TaskItemStatus[] _statuses =
+        [TaskItemStatus.Open, TaskItemStatus.InProgress, TaskItemStatus.Completed, TaskItemStatus.Cancelled];
+    private static readonly int[] _reminderOptions = [0, 5, 10, 15, 30, 60, 120, 240, 1440];
+    private static readonly string[] _kinds = ["lead", "account", "contact", "deal", "call"];
+
+    private bool _loading;
+    private bool _busy;
+    private string? _error;
+    private string _tab = "open";
+    private Dictionary<string, int> _tabCounts = [];
+
+    private IReadOnlyList<TaskDto>? _tasks;
+    private int _page = 1;
+    private int _total;
+    private int _pageSize = 15;
+    private string _sort = "due";
+    private string _dir = "asc";
+
+    private string? _q;
+    private Priority? _fPriority;
+    private TeamMemberDto? _fOwner;
+    private DateTime? _fFrom;
+    private DateTime? _fTo;
+    private bool _fOnlyMine;
+    private PickOption? _fRel;
+
+    private List<TeamMemberDto> _members = [];
+
+    private bool _modalOpen;
+    private bool _saving;
+    private string? _modalError;
+    private Guid? _editingId;
+    private string _mTitle = "";
+    private string? _mDescription;
+    private DateTime? _mDueAt;
+    private Priority _mPriority = Priority.Medium;
+    private TaskItemStatus _mStatus = TaskItemStatus.Open;
+    private TeamMemberDto? _mOwner;
+    private int _mReminder = 15;
+    private Guid? _mCallId;
+    private Picker _picker = new();
+    private Dictionary<string, PickOption> _slots = [];
+
+    private bool _relOpen;
+    private Picker _relPicker = new();
+
+    private bool CanView => Session.Can(Permissions.TasksView);
+    private bool Can => Session.Can(Permissions.TasksManage);
+
+    private bool HasActiveFilters =>
+        _fPriority is not null || _fOwner is not null || _fFrom is not null ||
+        _fTo is not null || _fOnlyMine || _fRel is not null;
+
+    private Tabs.TabItem[] TabItems =>
+    [
+        new("open", "باز", CountOf("open")),
+        new("progress", "در حال انجام", CountOf("progress")),
+        new("overdue", "عقب‌افتاده", CountOf("overdue")),
+        new("done", "انجام شده", CountOf("done")),
+        new("all", "همه", CountOf("all"))
+    ];
+
+    private int? CountOf(string key) => _loading ? null : _tabCounts.GetValueOrDefault(key);
+
+    private static string ReminderLabel(int minutes) => minutes switch
+    {
+        0 => "بدون یادآوری",
+        60 => "یک ساعت قبل",
+        1440 => "یک روز قبل",
+        _ => $"{OrbitFormat.Number(minutes)} دقیقه قبل"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!CanView) return;
+
+        await Session.LoadAsync();
+        try
+        {
+            _members = (await TeamApi.ListAsync(false)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Warning(ex.Message);
+        }
+
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _tasks = null;
+            await LoadPageAsync();
+            await LoadCountsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private TaskFilters BuildFilters(string? tab = null)
+    {
+        var key = tab ?? _tab;
+        var f = new TaskFilters
+        {
+            Page = _page,
+            PageSize = _pageSize,
+            Sort = _sort,
+            Dir = _dir,
+            Q = string.IsNullOrWhiteSpace(_q) ? null : _q.Trim(),
+            Priority = _fPriority,
+            OwnerId = _fOwner?.Id,
+            OnlyMine = _fOnlyMine,
+            DueFromUtc = _fFrom,
+            DueToUtc = _fTo
+        };
+
+        switch (key)
+        {
+            case "open": f.Status = TaskItemStatus.Open; break;
+            case "progress": f.Status = TaskItemStatus.InProgress; break;
+            case "overdue": f.OnlyOverdue = true; break;
+            case "done": f.Status = TaskItemStatus.Completed; break;
+        }
+
+        var rel = _fRel;
+        if (rel is not null)
+        {
+            switch (rel.Kind)
+            {
+                case "lead":
+                    f.LeadId = rel.Id;
+                    break;
+                case "account":
+                    f.AccountId = rel.Id;
+                    break;
+                case "contact":
+                    f.ContactId = rel.Id;
+                    break;
+                case "deal":
+                    f.OpportunityId = rel.Id;
+                    break;
+            }
+        }
+
+        return f;
+    }
+
+    private async Task LoadCountsAsync()
+    {
+        var counts = new Dictionary<string, int>();
+        foreach (var key in new[] { "open", "progress", "overdue", "done", "all" })
+        {
+            var probe = BuildFilters(key);
+            probe.Page = 1;
+            probe.PageSize = 1;
+            counts[key] = (await TaskApi.ListAsync(probe)).TotalCount;
+        }
+
+        _tabCounts = counts;
+    }
+
+    private async Task LoadPageAsync()
+    {
+        _busy = true;
+        try
+        {
+            var res = await TaskApi.ListAsync(BuildFilters());
+            _tasks = res.Items;
+            _total = res.TotalCount;
+            _pageSize = res.PageSize;
+            _page = res.Page;
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+
+        _busy = false;
+        StateHasChanged();
+    }
+
+    private async Task ReloadPageAsync()
+    {
+        _page = 1;
+        await LoadPageAsync();
+    }
+
+    private async Task SetTabAsync(string key)
+    {
+        _tab = key;
+        await ReloadPageAsync();
+    }
+
+    private async Task OnSortChangedAsync(string sort)
+    {
+        _sort = sort;
+        await LoadPageAsync();
+    }
+
+    private async Task OnDirChangedAsync(string dir)
+    {
+        _dir = dir;
+        await LoadPageAsync();
+    }
+
+    private async Task OnPageChangedAsync(int page)
+    {
+        _page = page;
+        await LoadPageAsync();
+    }
+
+    private async Task ClearOwnerAsync()
+    {
+        _fOwner = null;
+        await ReloadPageAsync();
+    }
+
+    private async Task ClearRangeAsync()
+    {
+        _fFrom = null;
+        _fTo = null;
+        await ReloadPageAsync();
+    }
+
+    private async Task ClearRelatedAsync()
+    {
+        _fRel = null;
+        await ReloadPageAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _fPriority = null;
+        _fOwner = null;
+        _fFrom = null;
+        _fTo = null;
+        _fOnlyMine = false;
+        _fRel = null;
+        _q = null;
+        await ReloadPageAsync();
+    }
+
+    private string RangeText()
+    {
+        string? Day(DateTime? v) => v is null ? null : OrbitFormat.JalaliDate(v.Value, Session.TimeZoneId);
+        return $"{Day(_fFrom) ?? "…"} تا {Day(_fTo) ?? "…"}";
+    }
+
+    private void OpenNew()
+    {
+        _editingId = null;
+        _modalError = null;
+        _mTitle = "";
+        _mDescription = null;
+        _mDueAt = DateTime.UtcNow.AddDays(1);
+        _mPriority = Priority.Medium;
+        _mStatus = TaskItemStatus.Open;
+        _mOwner = null;
+        _mReminder = 15;
+        _mCallId = null;
+        _slots = [];
+        _picker = new Picker();
+        _modalOpen = true;
+    }
+
+    private void OpenEdit(TaskDto task)
+    {
+        _editingId = task.Id;
+        _modalError = null;
+        _mTitle = task.Title;
+        _mDescription = task.Description;
+        _mDueAt = task.DueAtUtc;
+        _mPriority = task.Priority;
+        _mStatus = task.Status;
+        _mOwner = _members.FirstOrDefault(m => m.Id == task.OwnerId);
+        _mReminder = 15;
+        _mCallId = task.CallId;
+        _slots = [];
+        AddSlot("lead", task.LeadId, task.LeadName);
+        AddSlot("account", task.AccountId, task.AccountName);
+        AddSlot("contact", task.ContactId, task.ContactName);
+        AddSlot("deal", task.OpportunityId, task.OpportunityTitle);
+        _picker = new Picker();
+        _modalOpen = true;
+    }
+
+    private void AddSlot(string kind, Guid? id, string? label)
+    {
+        if (id is null || string.IsNullOrEmpty(label)) return;
+        _slots[kind] = new PickOption(id.Value, label, kind, KindLabel(kind));
+    }
+
+    private void CloseModal()
+    {
+        if (_saving) return;
+        _modalOpen = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        _modalError = null;
+        if (string.IsNullOrWhiteSpace(_mTitle))
+        {
+            _modalError = "عنوان کار را وارد کنید.";
+            return;
+        }
+
+        if (_mDueAt is null)
+        {
+            _modalError = "سررسید کار را انتخاب کنید.";
+            return;
+        }
+
+        var title = _mTitle.Trim();
+        var description = string.IsNullOrWhiteSpace(_mDescription) ? null : _mDescription.Trim();
+        var dueAt = _mDueAt.Value;
+        var ownerId = _mOwner?.Id;
+        var leadId = SlotId("lead");
+        var accountId = SlotId("account");
+        var contactId = SlotId("contact");
+        var dealId = SlotId("deal");
+
+        _saving = true;
+        try
+        {
+            if (_editingId is { } id)
+            {
+                await TaskApi.UpdateAsync(id, new UpdateTaskRequest
+                {
+                    Title = title,
+                    Description = description,
+                    DueAtUtc = dueAt,
+                    Priority = _mPriority,
+                    Status = _mStatus,
+                    OwnerId = ownerId,
+                    LeadId = leadId,
+                    AccountId = accountId,
+                    ContactId = contactId,
+                    OpportunityId = dealId,
+                    CallId = _mCallId,
+                    ReminderMinutesBefore = _mReminder
+                });
+                Toasts.Success("کار به‌روزرسانی شد");
+            }
+            else
+            {
+                await TaskApi.CreateAsync(new CreateTaskRequest
+                {
+                    Title = title,
+                    Description = description,
+                    DueAtUtc = dueAt,
+                    Priority = _mPriority,
+                    OwnerId = ownerId,
+                    LeadId = leadId,
+                    AccountId = accountId,
+                    ContactId = contactId,
+                    OpportunityId = dealId,
+                    CallId = _mCallId,
+                    ReminderMinutesBefore = _mReminder
+                });
+                Toasts.Success("کار ساخته شد");
+            }
+
+            _modalOpen = false;
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _modalError = ex.Message;
+        }
+
+        _saving = false;
+    }
+
+    private Guid? SlotId(string kind) => _slots.TryGetValue(kind, out var slot) ? slot.Id : null;
+
+    private async Task ToggleDoneAsync(TaskDto task, bool done)
+    {
+        if (!Can || (task.Status == TaskItemStatus.Completed) == done) return;
+
+        try
+        {
+            if (done)
+            {
+                await TaskApi.CompleteAsync(task.Id);
+                Toasts.Success($"«{task.Title}» انجام شد");
+            }
+            else
+            {
+                await TaskApi.ReopenAsync(task.Id);
+                Toasts.Info($"«{task.Title}» دوباره باز شد");
+            }
+
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task DeleteAsync(TaskDto task)
+    {
+        var ok = await Confirm.ConfirmAsync("حذف کار",
+            $"""آیا «{task.Title}» برای همیشه حذف شود؟ این عمل قابل بازگشت نیست.""", "حذف");
+        if (!ok) return;
+
+        try
+        {
+            await TaskApi.DeleteAsync(task.Id);
+            Toasts.Success("کار حذف شد");
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private void OpenRelPicker()
+    {
+        _relPicker = new Picker();
+        _relOpen = true;
+    }
+
+    private async Task PickForFilterAsync(PickOption option)
+    {
+        _fRel = option;
+        _relOpen = false;
+        await ReloadPageAsync();
+    }
+
+    private Task PickAsync(PickOption option)
+    {
+        if (option.Kind == "call")
+        {
+            _mCallId = option.Id;
+        }
+        else
+        {
+            _slots[option.Kind] = option;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static string KindLabel(string kind) => kind switch
+    {
+        "lead" => "سرنخ",
+        "account" => "مشتری",
+        "contact" => "مخاطب",
+        "call" => "تماس",
+        _ => "فرصت فروش"
+    };
+
+    private async Task SearchAsync(Picker picker)
+    {
+        picker.Busy = true;
+        picker.Error = null;
+        try
+        {
+            var q = string.IsNullOrWhiteSpace(picker.Q) ? null : picker.Q.Trim();
+            picker.Results = picker.Kind switch
+            {
+                "lead" => (await LeadApi.ListAsync(new LeadFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(l => new PickOption(l.Id, l.FullName, "lead", "سرنخ", l.CompanyName)).ToList(),
+                "account" => (await AccountApi.ListAsync(new AccountFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(a => new PickOption(a.Id, a.Name, "account", "مشتری", a.Industry)).ToList(),
+                "contact" => (await ContactApi.ListAsync(new ContactFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(c => new PickOption(c.Id, c.FullName, "contact", "مخاطب", c.CompanyLabel)).ToList(),
+                "call" => (await CallApi.ListAsync(new CallFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(c => new PickOption(c.Id, c.Purpose, "call", "تماس",
+                        OrbitFormat.JalaliDateTime(c.ScheduledAtUtc, Session.TimeZoneId))).ToList(),
+                _ => (await DealApi.ListAsync(new OpportunityFilters { Q = q, Page = 1, PageSize = 8 }))
+                    .Items.Select(o => new PickOption(o.Id, o.Title, "deal", "فرصت فروش", o.StageName)).ToList()
+            };
+            picker.Searched = true;
+        }
+        catch (Exception ex)
+        {
+            picker.Error = ex.Message;
+            picker.Results = [];
+        }
+
+        picker.Busy = false;
+    }
+
+    private async Task OnPickerKeyAsync(KeyboardEventArgs e, Picker picker)
+    {
+        if (e.Key is "Enter" or "NumpadEnter") await SearchAsync(picker);
+    }
+
+    private RenderFragment NewTaskFragment =>
+        @<text>
+            @if (Can)
+            {
+                <Btn Variant="primary" Icon="plus" OnClick="OpenNew">کار جدید</Btn>
+            }
+        </text>;
+
+    private RenderFragment PickerBody(Picker picker, PickOption? picked, Func<PickOption, Task> onPick) =>
+        @<text>
+            <div class="grid-2">
+                <SelectField TValue="string" Items="_kinds" Label="نوع رکورد" TextField="KindLabel"
+                             Value="@picker.Kind" ValueChanged="@(v => picker.Kind = v ?? "lead")" />
+                <div class="field">
+                    <span class="field-label">&nbsp;</span>
+                    <div class="row">
+                        <div class="input-affix grow">
+                            <span class="input-icon" aria-hidden="true">⌕</span>
+                            <input class="input-affix-field" type="search" placeholder="نام را بنویسید…"
+                                   aria-label="جستجوی رکورد مرتبط" value="@picker.Q"
+                                   @oninput="e => picker.Q = e.Value?.ToString()"
+                                   @onkeydown="e => OnPickerKeyAsync(e, picker)" />
+                        </div>
+                        <Btn Variant="outline" Size="sm" Busy="@picker.Busy" OnClick="() => SearchAsync(picker)">جستجو</Btn>
+                    </div>
+                </div>
+            </div>
+            @if (!string.IsNullOrEmpty(picker.Error))
+            {
+                <div class="alert alert--danger">@picker.Error</div>
+            }
+            else if (picker.Busy)
+            {
+                <Loading Rows="2" />
+            }
+            else if (picker.Searched && picker.Results.Count == 0)
+            {
+                <p class="small muted">موردی پیدا نشد. نام کوتاه‌تری را امتحان کنید.</p>
+            }
+            @if (picked is not null)
+            {
+                <p class="small">انتخاب فعلی: <span class="strong">@picked.KindLabel · @picked.Label</span></p>
+            }
+            @if (picker.Results.Count > 0)
+            {
+                <div class="record-list" style="margin-top:var(--sp-2)">
+                    @foreach (var result in picker.Results)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title truncate">@result.Label</span>
+                                <Btn Variant="outline" Size="sm" OnClick="() => onPick(result)">انتخاب</Btn>
+                            </div>
+                            @if (result.Sub is { Length: > 0 } sub)
+                            {
+                                <div class="record-card-meta"><span>@sub</span></div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </text>;
+
+    private List<GridColumn<TaskDto>>? _cols;
+
+    private List<GridColumn<TaskDto>> Cols => _cols ??=
+    [
+        GridColumn<TaskDto>.Templated("عنوان", "title", TitleCell, t => t.Title, primary: true),
+        GridColumn<TaskDto>.Templated("سررسید", "due", DueCell,
+            t => OrbitFormat.JalaliDateTime(t.DueAtUtc, Session.TimeZoneId)),
+        GridColumn<TaskDto>.Templated("اولویت", "priority", PriorityCell, t => OrbitLabels.PriorityLabel(t.Priority), align: "center"),
+        GridColumn<TaskDto>.Templated("وضعیت", null, StatusCell, t => OrbitLabels.TaskStatusLabel(t.Status), hideOnMobile: true),
+        GridColumn<TaskDto>.Templated("مسئول", null, OwnerCell, t => t.OwnerName, hideOnMobile: true),
+        GridColumn<TaskDto>.Templated("ارتباط", null, RelatedCell, RelatedText, hideOnMobile: true),
+        GridColumn<TaskDto>.Templated("عملیات", null, ActionsCell, align: "end")
+    ];
+
+    private RenderFragment<TaskDto> TitleCell => task =>
+        @<text>
+            <div class="row">
+                <CheckboxField Value="@(task.Status == TaskItemStatus.Completed)" Label="انجام"
+                               Disabled="@(!Can || task.Status == TaskItemStatus.Cancelled)"
+                               ValueChanged="v => ToggleDoneAsync(task, v)" />
+                <div class="col" style="gap:0">
+                    <span class="record-card-title truncate @(task.Status == TaskItemStatus.Completed ? "muted" : "")">@task.Title</span>
+                    @if (task.Description is { Length: > 0 } description)
+                    {
+                        <span class="tiny muted truncate">@description</span>
+                    }
+                </div>
+            </div>
+        </text>;
+
+    private RenderFragment<TaskDto> DueCell => task =>
+        @<text>
+            <DateText Utc="@task.DueAtUtc" ShowTime="true" Css="strong orbit-num small" />
+            @if (task.Status == TaskItemStatus.Completed && task.CompletedAtUtc is { } completed)
+            {
+                <div class="tiny muted">انجام شده @OrbitFormat.Relative(completed, Session.TimeZoneId)</div>
+            }
+            else if (task.IsOverdue)
+            {
+                <Badge Tone="Tone.Danger"
+                       Label="@($"عقب‌افتاده · {OrbitFormat.Relative(task.DueAtUtc, Session.TimeZoneId)}")" />
+            }
+            else
+            {
+                <div class="tiny muted">@OrbitFormat.RelativeFuture(task.DueAtUtc, Session.TimeZoneId)</div>
+            }
+        </text>;
+
+    private RenderFragment<TaskDto> PriorityCell => task =>
+        @<text>
+            <StatusBadge Value="@task.Priority" />
+        </text>;
+
+    private RenderFragment<TaskDto> StatusCell => task =>
+        @<text>
+            <StatusBadge Value="@task.Status" />
+        </text>;
+
+    private RenderFragment<TaskDto> OwnerCell => task =>
+        @<text>
+            <div class="row">
+                <Avatar Name="@task.OwnerName" Small="true" />
+                <span class="small">@task.OwnerName</span>
+            </div>
+        </text>;
+
+    private RenderFragment<TaskDto> RelatedCell => task =>
+        @<text>
+            <div class="col">
+                @if (task.LeadId is { } leadId)
+                {
+                    <a class="link small truncate" href="@($"/leads/{leadId}")">@task.LeadName</a>
+                }
+                @if (task.AccountId is { } accountId)
+                {
+                    <a class="link small truncate" href="@($"/customers/{accountId}")">@task.AccountName</a>
+                }
+                @if (task.ContactId is { } contactId)
+                {
+                    <a class="link small truncate" href="@($"/contacts/{contactId}")">@task.ContactName</a>
+                }
+                @if (task.OpportunityId is { } dealId)
+                {
+                    <a class="link small truncate" href="@($"/deals/{dealId}")">@task.OpportunityTitle</a>
+                }
+                @if (task.CallId is { } callId)
+                {
+                    <a class="link small" href="@($"/calls/{callId}")">تماس مرتبط</a>
+                }
+                @if (RelatedText(task) is null && task.CallId is null)
+                {
+                    <span class="tiny muted">بدون ارتباط</span>
+                }
+            </div>
+        </text>;
+
+    private RenderFragment<TaskDto> ActionsCell => task =>
+        @<text>
+            @if (Can)
+            {
+                <div class="chip-row" style="justify-content:flex-end">
+                    <Btn Variant="outline" Size="sm" Icon="edit" Title="ویرایش" OnClick="() => OpenEdit(task)">ویرایش</Btn>
+                    <Btn Variant="danger" Size="sm" Icon="trash" Title="حذف" OnClick="() => DeleteAsync(task)"></Btn>
+                </div>
+            }
+        </text>;
+
+    private static string? RelatedText(TaskDto task) =>
+        task.OpportunityTitle ?? task.AccountName ?? task.ContactName ?? task.LeadName;
+
+    private sealed record PickOption(Guid Id, string Label, string Kind, string KindLabel, string? Sub = null);
+
+    private sealed class Picker
+    {
+        public string Kind = "lead";
+        public string? Q;
+        public IReadOnlyList<PickOption> Results = [];
+        public bool Busy;
+        public bool Searched;
+        public string? Error;
+    }
+}
