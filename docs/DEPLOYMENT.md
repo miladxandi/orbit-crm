@@ -447,7 +447,7 @@ dotnet publish src/Orbit.Maui/Orbit.Maui.csproj -f net10.0-ios -c Release -r ios
 ```
 
 `Release|net10.0-ios` sets `CodesignKey` to `$(AppleOrbitDistributionIdentity)`
-(default `Apple Distribution: Mohammad sadegh jafar Momeni pour (8JWK38Z6S3)`),
+(default `iPhone Distribution: Behzat Sardan (A6DYFKCNMF)`),
 `CodesignProvision` to `$(AppleOrbitProvisioningProfile)` (default `Orbit Distribution`),
 `CodesignEntitlements` to `Platforms/iOS/Entitlements.plist` and `BuildIpa=true`; `RuntimeIdentifiers` is
 `ios-arm64` and portrait-only. Both `Apple…` properties are overridable the same way the Android ones are
@@ -472,7 +472,7 @@ the workload set that matches the runner's Xcode (`10.0.401` → Microsoft.iOS 2
 `10.0.401.1` → 27.0.10722 for Xcode 27 — `newest` is what produced the «requires Xcode 27» failures), refuses to
 continue when a secret is empty instead of dying on «base64: error decoding», imports the `.p12` and asserts the
 keychain really holds the identity named in the csproj, decodes the profile and asserts its
-`application-identifier` covers `8JWK38Z6S3.anardoni.export.orbit` (a profile from another app is the usual cause of
+`application-identifier` covers `A6DYFKCNMF.anardoni.export.orbit` (a profile from another app is the usual cause of
 «doesn't include a valid App ID»), then publishes with `-p:CodesignProvision=<profile UUID>`.
 
 Nothing is trusted from the csproj afterwards: the job unzips the produced `.ipa` and reads
@@ -509,26 +509,31 @@ as `dark`/`light`. Also note MAUI 10 moved `MauiApp`/`MauiAppBuilder` into the `
 namespace (implicit usings cover it in a real build). No `.ipa` has been linked, code-signed or run from this
 machine; the first device proof is the runner's, then the phone's.
 
-Outstanding, on the Apple developer account rather than in the repository (state after Actions run #1, 2026-12-09):
+Outstanding, on the Apple developer account rather than in the repository (state after Actions runs #1 and #2,
+2026-12-09):
 
-1. An **Ad-Hoc** distribution profile covering `anardoni.export.orbit` under team `8JWK38Z6S3`, with the UDID of every
-   test iPhone inside — either an explicit App ID for that bundle id or the team's wildcard `8JWK38Z6S3.*`. Run #1 was
-   fed `WildAd` (`UUID 6816c544-afda-4a71-915e-112ddc3323b5`, `application-identifier`
-   `8JWK38Z6S3.*`, 2 devices) — right team and a wildcard that would cover the new id, wrong kind: it carries
-   `get-task-allow` (Development) and expired **2026-07-31**. The job now refuses both cases with a readable error
-   instead of a later codesign mystery.
-   `Entitlements.plist` declares `8JWK38Z6S3.anardoni.export.orbit` for
+1. The iPhone signing account **is `A6DYFKCNMF`**, not the Admetrix team: run #2 imported the uploaded `.p12`
+   (3227 bytes decoded) and `security find-identity -v -p codesigning` returned exactly one identity,
+   `iPhone Distribution: Behzat Sardan (A6DYFKCNMF)` (`9DFDEDDACB2EF4A2D16D0EA5811B3C4574AF5B7D`). The csproj,
+   `Entitlements.plist` and `env.TEAM_ID` were moved to that team together, so the certificate side is finished —
+   the earlier `Apple Distribution: Mohammad sadegh jafar Momeni pour (8JWK38Z6S3)`
+   (`3DEB8478368008CCFB6AD1DC12D994565A71C29B`) belongs to the Admetrix account and is no longer requested. The
+   secret itself is that team's `.p12`, exported from Keychain → **My Certificates** so the private key rides along.
+2. An **Ad-Hoc** profile **issued by `A6DYFKCNMF`** covering `anardoni.export.orbit`, with the UDID of every test
+   iPhone inside — either an explicit App ID for that bundle id or that team's wildcard `A6DYFKCNMF.*`. The profile
+   run #1 was fed (`WildAd`, `UUID 6816c544-afda-4a71-915e-112ddc3323b5`, `8JWK38Z6S3.*`, 2 devices) is now refused
+   three times over: wrong team, `get-task-allow` (Development), and expired **2026-07-31**. The job rejects each
+   case with a readable error and compares the profile's `TeamIdentifier` with `env.TEAM_ID`, so a cert/profile from
+   two accounts fails here instead of as a codesign mystery.
+   `Entitlements.plist` declares `A6DYFKCNMF.anardoni.export.orbit` for
    `application-identifier`/`keychain-access-groups`, and the profile's name has to be `Orbit Distribution` (or
    `AppleOrbitProvisioningProfile` changed) for a local Mac build.
-2. The **Apple Distribution** certificate exported *with its private key* (from My Certificates, not the
-   Certificates tab) as a `.p12` — **done and proven**: `security import` succeeded and
-   `security find-identity` returned exactly `Apple Distribution: Mohammad sadegh jafar Momeni pour (8JWK38Z6S3)`
-   (`3DEB8478368008CCFB6AD1DC12D994565A71C29B`), which is what `Release|net10.0-ios` asks for.
 3. Three repository secrets, in **Settings → Secrets and variables → Actions → New repository secret** (not the
    *Variables* tab, and not in another repo): `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`,
-   `IOS_PROVISIONING_PROFILE_BASE64` — **done**: run #1 logged lengths 4536 / 8 / 16396 and passed the precheck.
+   `IOS_PROVISIONING_PROFILE_BASE64` — **done**, with `IOS_CERTIFICATE_BASE64` since replaced by the `A6DYFKCNMF`
+   `.p12` that run #2 read (run #1 logged lengths 4536 / 8 / 16396 and passed the precheck).
    `builds/ios-secret-clip.ps1` puts a file's single-line base64 on the clipboard; `builds/ios-p12-inspect.ps1`
-   answers which `.p12` holds a given password, its private key, and team `8JWK38Z6S3`.
+   answers which `.p12` holds a given password, whether its private key is inside, and which team issued it.
 4. The repository and trigger — **done**: the tree is pushed to `github.com/miladxandi/orbit-crm` (branch `main`)
    with the workflow inside it, and a manual run reaches the build step in about 40 s.
 5. The store-facing loosening before any App Store submission: the clear-text exceptions above (§1.1 note) have to

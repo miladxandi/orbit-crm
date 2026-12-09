@@ -37,7 +37,7 @@
     <AndroidOrbitKeyAlias Condition="'$(AndroidOrbitKeyAlias)' == ''">miladxandi</AndroidOrbitKeyAlias>
     <AndroidOrbitStorePass Condition="'$(AndroidOrbitStorePass)' == ''">Milad&amp;zandi&amp;0937</AndroidOrbitStorePass>
     <AndroidOrbitKeyPass Condition="'$(AndroidOrbitKeyPass)' == ''">Milad&amp;zandi&amp;0937</AndroidOrbitKeyPass>
-    <AppleOrbitDistributionIdentity Condition="'$(AppleOrbitDistributionIdentity)' == ''">Apple Distribution: Mohammad sadegh jafar Momeni pour (8JWK38Z6S3)</AppleOrbitDistributionIdentity>
+    <AppleOrbitDistributionIdentity Condition="'$(AppleOrbitDistributionIdentity)' == ''">iPhone Distribution: Behzat Sardan (A6DYFKCNMF)</AppleOrbitDistributionIdentity>
     <AppleOrbitProvisioningProfile Condition="'$(AppleOrbitProvisioningProfile)' == ''">Orbit Distribution</AppleOrbitProvisioningProfile>
   </PropertyGroup>
 
