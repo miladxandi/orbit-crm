@@ -2,10 +2,11 @@
 #  Orbit CRM — iOS Ad-Hoc Build (نصب مستقیم روی آیفون، بدون اپ‌استور)
 # ---------------------------------------------------------------------
 #  - خروجی: فایل IPA با امضای Ad-Hoc + بسته‌ی OTA (manifest.plist + صفحه‌ی نصب)
-#  - هویت برنامه در همه‌جا ir.admetrix.orbit است؛ همان چیزی که در بسته‌ی اندروید
-#    (package) و در Platforms/iOS/{Info.plist,Entitlements.plist} نوشته شده.
-#    مرحله‌ی «Verify the built bundle» همین را از داخل خودِ .ipa می‌خواند و
-#    اگر با p apk اندروید فرق داشت، بیلد را رد می‌کند.
+#  - هویت باندل iOS برابر anardoni.export.orbit است (در env.BUNDLE_ID)، نه package اندروید
+#    ir.admetrix.orbit: بسته‌ی اندروید روی گوشی‌ها نصب شده و هویتش ثابت می‌ماند. این عدد
+#    در Platforms/iOS/{Info.plist,Entitlements.plist} و <ApplicationId> تارگت ios هم نوشته شده.
+#    مرحله‌ی «Verify the built bundle» همین را از داخل خودِ .ipa می‌خواند و اگر فرق داشت،
+#    بیلد را رد می‌کند.
 #  - نسخه از ApplicationDisplayVersion (نسخهٔ نمایشی) و ApplicationVersion (شمارهٔ بیلد)
 #    داخل src/Orbit.Maui/Orbit.Maui.csproj خوانده می‌شود؛ همان دو عددی که زنجیره‌ی
 #    انتشار ویندوز/اندروید (builds/chain-drawer-fix.ps1) عوض می‌کنند. پس
@@ -15,9 +16,10 @@
 #  - Secret های لازم (Settings → Secrets and variables → Actions → New repository secret):
 #      IOS_CERTIFICATE_BASE64            -> پ.۱۲ گواهی Apple Distribution (base64)
 #      IOS_CERTIFICATE_PASSWORD          -> رمز همان پ.۱۲ (رمز خام، نه base64)
-#      IOS_PROVISIONING_PROFILE_BASE64   -> پروفایل Ad-Hoc برای ir.admetrix.orbit (base64)
-#  - پیش‌نیاز سمت اپل: App ID با پرفیکس تیم 8JWK38Z6S3 برای ir.admetrix.orbit،
+#      IOS_PROVISIONING_PROFILE_BASE64   -> پروفایل Ad-Hoc که anardoni.export.orbit را پوشش دهد (base64)
+#  - پیش‌نیاز سمت اپل: App ID با پرفیکس تیم 8JWK38Z6S3 برای anardoni.export.orbit،
 #    گواهی Apple Distribution، و پروفایل Ad-Hoc که UDID آیفون مقصد داخلش ثبت شده باشد.
+#    یک پروفایل وایلدکارت (8JWK38Z6S3.*) هم همین باندل را پوشش می‌دهد.
 #  - برای نسخه‌ی اپ‌استور: RunAOTCompilation/PublishAot را true و MtouchLink را SdkOnly
 #    کنید و پروفایل App Store بگذارید (تِریمینگ SdkOnly قبل از یک اجرای واقعی روی
 #    دستگاه تأیید نشده است: BlazorWebView و System.Text.Json این پروژه با reflection کار می‌کنند).
@@ -67,8 +69,8 @@ env:
   # (iOS برای itms-services HTTP یا گواهی self-signed را نمی‌پذیرد).
   OTA_BASE_URL: 'https://orbit.admetrix.ir/ios'
   CSPROJ: 'src/Orbit.Maui/Orbit.Maui.csproj'
-  # هویت برنامه: همان package نسخه‌ی اندروید.
-  BUNDLE_ID: 'ir.admetrix.orbit'
+  # هویت باندل iPhone؛ عمداً با package اندروید (ir.admetrix.orbit) فرق دارد.
+  BUNDLE_ID: 'anardoni.export.orbit'
   TEAM_ID: '8JWK38Z6S3'
   # نامِ ثابتِ فایل IPA داخل بسته‌ی OTA؛ برای هر بیلد فقط bundle-version عوض می‌شود
   # تا لینک‌هایی که برای مشتری فرستاده‌اید نشکنند.
@@ -360,7 +362,7 @@ jobs:
           DEV_COUNT=$(sed -n '/<key>ProvisionedDevices<\/key>/,/<\/array>/p' "$RUNNER_TEMP/profile.plist" | grep -c "<string>" || true)
           echo "دستگاه‌های ثبت‌شده در پروفایل: ${DEV_COUNT:-0} (برای Ad-Hoc، UDID آیفون مقصد باید داخل همین لیست باشد)"
 
-          # پروفایل باید همین برنامه را پوشش دهد: یا دقیقاً ir.admetrix.orbit یا وایلدکارت تیم.
+          # پروفایل باید همین برنامه را پوشش دهد: یا دقیقاً $TEAM_ID.anardoni.export.orbit یا وایلدکارت تیم.
           case "$APP_ID" in
             "$TEAM_ID.$BUNDLE_ID"|"$TEAM_ID.*"|*".$BUNDLE_ID") ;;
             *)
@@ -472,7 +474,7 @@ jobs:
 
           ID=$(plutil -extract CFBundleIdentifier raw "$APP_DIR/Info.plist" 2>/dev/null || echo '')
           if [ "$ID" != "$BUNDLE_ID" ]; then
-            echo "::error::CFBundleIdentifier داخل بیلد «$ID» است، نه «$BUNDLE_ID» (پکيجِ اندروید)."
+            echo "::error::CFBundleIdentifier داخل بیلد «$ID» است، نه «$BUNDLE_ID». منابع: <ApplicationId> تارگت ios در csproj و Platforms/iOS/Info.plist (package اندروید ir.admetrix.orbit است و اینجا انتظار نمی‌رود)."
             exit 1
           fi
           echo "build_version=$(plutil -extract CFBundleVersion raw "$APP_DIR/Info.plist")" >> "$GITHUB_OUTPUT"

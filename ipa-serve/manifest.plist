@@ -18,8 +18,8 @@
         <key>metadata</key>
         <dict>
           <key>bundle-identifier</key>
-          <!-- همان package نسخهٔ اندروید؛ در CI از داخل خودِ .ipa هم بررسی می‌شود -->
-          <string>ir.admetrix.orbit</string>
+          <!-- باید دقیقاً CFBundleIdentifier داخل .ipa باشد (anardoni.export.orbit)، وگرنه نصب OTA رد می‌شود -->
+          <string>anardoni.export.orbit</string>
           <!--
             bundle-version = CFBundleVersion برنامه (شمارهٔ بیلد). میان این کلید و مقدارش هیچ چیزی
             نگذارید: مرحلهٔ OTA در CI همان جفتِ کلید و مقدار را با الگوی «کلید، فاصلهٔ سفید، رشته»

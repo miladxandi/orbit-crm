@@ -3,14 +3,15 @@
 <plist version="1.0">
 <dict>
 	<!--
-	  Both strings must match the App ID in the provisioning profile, so creating the ir.admetrix.orbit App ID
-	  under team 8JWK38Z6S3 is the step that has to happen in the developer account before this can sign.
+	  Both strings must match the App ID in the provisioning profile, so the anardoni.export.orbit App ID has to
+	  exist under team 8JWK38Z6S3 (or be covered by that team's wildcard) before this can sign. The iPhone id
+	  differs from the Android package ir.admetrix.orbit on purpose; see Orbit.Maui.csproj.
 	-->
 	<key>application-identifier</key>
-	<string>8JWK38Z6S3.ir.admetrix.orbit</string>
+	<string>8JWK38Z6S3.anardoni.export.orbit</string>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>8JWK38Z6S3.ir.admetrix.orbit</string>
+		<string>8JWK38Z6S3.anardoni.export.orbit</string>
 	</array>
 	<key>get-task-allow</key>
 	<false/>
