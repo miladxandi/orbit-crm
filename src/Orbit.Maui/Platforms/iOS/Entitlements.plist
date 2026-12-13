@@ -3,16 +3,18 @@
 <plist version="1.0">
 <dict>
 	<!--
-	  Both strings must match the App ID in the provisioning profile, so the anardoni.export.orbit App ID has to
-	  exist under team A6DYFKCNMF (or be covered by that team's wildcard) before this can sign. The iPhone id
-	  differs from the Android package ir.admetrix.orbit on purpose; see Orbit.Maui.csproj. The team prefix here
-	  is the same team as AppleOrbitDistributionIdentity — a profile from another team signs with nothing.
+	  Both strings must match the App ID in the provisioning profile, so the com.anardonii.orbit App ID has to
+	  exist under team A6DYFKCNMF (or be covered by that team's wildcard com.anardonii.*) before this can sign.
+	  The iPhone id differs from the Android package ir.admetrix.orbit on purpose; see Orbit.Maui.csproj. The team
+	  prefix here is the same team as AppleOrbitDistributionIdentity — a profile from another team signs with nothing.
+	  get-task-allow stays false: it is what makes the build a distribution build that a device accepts without a
+	  debugger. A profile whose own get-task-allow is true is a Development profile and cannot sign this.
 	-->
 	<key>application-identifier</key>
-	<string>A6DYFKCNMF.anardoni.export.orbit</string>
+	<string>A6DYFKCNMF.com.anardonii.orbit</string>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>A6DYFKCNMF.anardoni.export.orbit</string>
+		<string>A6DYFKCNMF.com.anardonii.orbit</string>
 	</array>
 	<key>get-task-allow</key>
 	<false/>

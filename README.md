@@ -141,7 +141,7 @@ explained in the field's `Hint` instead.
 | Tokens | `Microsoft.IdentityModel.JsonWebTokens` 8.25.0 |
 | Web UI | Blazor Web App, `Microsoft.AspNetCore.Components.Web` 10.0.16, interactive server render mode with prerender disabled |
 | Installed web app | the same `Orbit.Web` host ships a PWA: `manifest.webmanifest`, a network-first `sw.js` shell cache and `offline.html`, with the install card on `/profile` (§1.3 of `docs/DEPLOYMENT.md`) |
-| Mobile/desktop | `Microsoft.Maui.Controls` + `Microsoft.AspNetCore.Components.WebView.Maui` (`$(MauiVersion)`), bundle id `ir.admetrix.orbit` on Android/Windows and `anardoni.export.orbit` on iPhone, title `اوربیت` |
+| Mobile/desktop | `Microsoft.Maui.Controls` + `Microsoft.AspNetCore.Components.WebView.Maui` (`$(MauiVersion)`), bundle id `ir.admetrix.orbit` on Android/Windows and `com.anardonii.orbit` on iPhone, title `اوربیت` |
 | Tests | xunit 2.9.2, `Microsoft.NET.Test.Sdk` 17.12.0, `xunit.runner.visualstudio` 2.8.2 |
 
 ---
@@ -213,8 +213,9 @@ explained in the field's `Hint` instead.
    `ir.admetrix.orbit` app bundle from this machine — `dotnet publish src/Orbit.Maui/Orbit.Maui.csproj
    -f net10.0-android -c Release` — and the iOS target carries the same release-signing settings but needs macOS to
    build: `.github/workflows/ios-adhoc.yml` produces the signed Ad-Hoc `.ipa` plus its OTA install bundle on a macOS
-   runner, and asserts the bundle identifier inside the built app is `anardoni.export.orbit` (the iPhone id, set by
-   `<ApplicationId>` in the iOS target — the Android package stays `ir.admetrix.orbit`).
+   runner, and asserts the bundle identifier inside the built app is `com.anardonii.orbit` (the iPhone id, set by
+   `<ApplicationId>` in the iOS target — the Android package stays `ir.admetrix.orbit`; the iPhone id must sit under
+   the only App ID wildcard registered for team `A6DYFKCNMF`, `com.anardonii.*`).
    Both are written up in [`docs/DEPLOYMENT.md` §1.1](docs/DEPLOYMENT.md). No build has been run on a
    physical phone or iPhone.
 

@@ -18,8 +18,8 @@
         <key>metadata</key>
         <dict>
           <key>bundle-identifier</key>
-          <!-- باید دقیقاً CFBundleIdentifier داخل .ipa باشد (anardoni.export.orbit)، وگرنه نصب OTA رد می‌شود -->
-          <string>anardoni.export.orbit</string>
+          <!-- باید دقیقاً CFBundleIdentifier داخل .ipa باشد (com.anardonii.orbit)، وگرنه نصب OTA رد می‌شود -->
+          <string>com.anardonii.orbit</string>
           <!--
             bundle-version = CFBundleVersion برنامه (شمارهٔ بیلد). میان این کلید و مقدارش هیچ چیزی
             نگذارید: مرحلهٔ OTA در CI همان جفتِ کلید و مقدار را با الگوی «کلید، فاصلهٔ سفید، رشته»

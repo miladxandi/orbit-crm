@@ -202,10 +202,10 @@ Notes that come from the build files rather than convention:
   the elevated `dotnet workload install android ios` above, which creates the `10.0.400` manifests; until
   that has run, `global.json` must stay in the 3xx band.
 
-## 1.1 Mobile release builds (`ir.admetrix.orbit` on Android/Windows, `anardoni.export.orbit` on iPhone)
+## 1.1 Mobile release builds (`ir.admetrix.orbit` on Android/Windows, `com.anardonii.orbit` on iPhone)
 
 Two identities, deliberately: `ir.admetrix.orbit` is the Android package that is already installed on phones, so it
-never moves; the iPhone build uses `anardoni.export.orbit`, set by the iOS-only `<ApplicationId>` override in
+never moves; the iPhone build uses `com.anardonii.orbit`, set by the iOS-only `<ApplicationId>` override in
 `src/Orbit.Maui/Orbit.Maui.csproj` and mirrored in `CFBundleIdentifier` in `Platforms/iOS/Info.plist`, in
 `Platforms/iOS/Entitlements.plist`, and in `ipa-serve/manifest.plist` (MAUI derives the Android package from the
 shared `ApplicationId`, so `AndroidManifest.xml` carries no `package` attribute).
@@ -562,12 +562,12 @@ dotnet publish src/Orbit.Maui/Orbit.Maui.csproj -f net10.0-ios -c Release -r ios
 
 `Release|net10.0-ios` sets `CodesignKey` to `$(AppleOrbitDistributionIdentity)`
 (default `iPhone Distribution: Behzat Sardan (A6DYFKCNMF)`),
-`CodesignProvision` to `$(AppleOrbitProvisioningProfile)` (default `Orbit Distribution`),
+`CodesignProvision` to `$(AppleOrbitProvisioningProfile)` (default `anardoni_export`),
 `CodesignEntitlements` to `Platforms/iOS/Entitlements.plist` and `BuildIpa=true`; `RuntimeIdentifiers` is
 `ios-arm64` and portrait-only. Both `Apple…` properties are overridable the same way the Android ones are
 (`-p:AppleOrbitProvisioningProfile=…`). `dotnet msbuild … -p:TargetFramework=net10.0-ios -p:Configuration=Release
--getProperty:CodesignProvision,CodesignKey,ApplicationId` prints the resolved trio — measured
-`anardoni.export.orbit` / the identity above / `Orbit Distribution`. One trap that pass exposed: the iOS SDK reads the
+`-getProperty:CodesignProvision,CodesignKey,ApplicationId` prints the resolved trio — measured
+`com.anardonii.orbit` / the identity above / `anardoni_export`. One trap that pass exposed: the iOS SDK reads the
 profile from **`CodesignProvision`** only (`Xamarin.Shared.targets` passes `ProvisioningProfile="$(CodesignProvision)"`
 to the signing task), so a property literally named `ProvisioningProfile` in a csproj is silently ignored and mtouch
 guesses. Trimming stays off here too, but the two properties have to be read together: **`MtouchLink=None` is what
@@ -586,15 +586,19 @@ the workload set that matches the runner's Xcode (`10.0.401` → Microsoft.iOS 2
 `10.0.401.1` → 27.0.10722 for Xcode 27 — `newest` is what produced the «requires Xcode 27» failures), refuses to
 continue when a secret is empty instead of dying on «base64: error decoding», imports the `.p12` and asserts the
 keychain really holds the identity named in the csproj, decodes the profile and asserts its
-`application-identifier` covers `A6DYFKCNMF.anardoni.export.orbit` (a profile from another app is the usual cause of
-«doesn't include a valid App ID»), then publishes with `-p:CodesignProvision=<profile UUID>`.
+`application-identifier` covers `A6DYFKCNMF.com.anardonii.orbit` (a profile from another app is the usual cause of
+«doesn't include a valid App ID»), proves the `.p12` certificate is actually listed in the profile's
+`DeveloperCertificates`, reads `get-task-allow` **by value** to classify the profile (Ad-Hoc profiles carry the key too,
+with `false` — only `true` means Development), and then publishes with `-p:CodesignProvision=<profile UUID>`.
 
 Nothing is trusted from the csproj afterwards: the job unzips the produced `.ipa` and reads
 `Payload/*.app/Info.plist`, so the **bundle identifier that ships** is compared with the workflow's own
-`env.BUNDLE_ID` (`anardoni.export.orbit`; the Android package `ir.admetrix.orbit` is deliberately different), and
+`env.BUNDLE_ID` (`com.anardonii.orbit`; the Android package `ir.admetrix.orbit` is deliberately different), and
 `CFBundleVersion` / `CFBundleShortVersionString` /
 `CFBundleDisplayName` are taken from the built app rather than guessed. Artefacts are named for that pair, so the
-iOS file sits next to the Android one: `Orbit-iOS-1.0-17-AdHoc.ipa` (verified pattern: the extraction commands
+iOS file sits next to the Android one: `Orbit-iOS-1.0-17-<kind>.ipa`, where `<kind>` is the profile type the job
+measured (`ad-hoc`, `app-store`, `enterprise` or `development` — so the artefact name itself says whether OTA install
+will work) (verified pattern: the extraction commands
 against the current csproj return display `1.0`, build `17` — `<ApplicationVersion>17</ApplicationVersion>`, stamped
 by `build-android.ps1 -Ver 1.0-17`). `codesign --verify --deep --strict` runs on the
 bundle before anything is uploaded. Because the job reads the version out of the checkout, an iOS cut can only be
@@ -636,15 +640,26 @@ Outstanding, on the Apple developer account rather than in the repository (state
    the earlier `Apple Distribution: Mohammad sadegh jafar Momeni pour (8JWK38Z6S3)`
    (`3DEB8478368008CCFB6AD1DC12D994565A71C29B`) belongs to the Admetrix account and is no longer requested. The
    secret itself is that team's `.p12`, exported from Keychain → **My Certificates** so the private key rides along.
-2. An **Ad-Hoc** profile **issued by `A6DYFKCNMF`** covering `anardoni.export.orbit`, with the UDID of every test
-   iPhone inside — either an explicit App ID for that bundle id or that team's wildcard `A6DYFKCNMF.*`. The profile
-   run #1 was fed (`WildAd`, `UUID 6816c544-afda-4a71-915e-112ddc3323b5`, `8JWK38Z6S3.*`, 2 devices) is now refused
-   three times over: wrong team, `get-task-allow` (Development), and expired **2026-07-31**. The job rejects each
-   case with a readable error and compares the profile's `TeamIdentifier` with `env.TEAM_ID`, so a cert/profile from
-   two accounts fails here instead of as a codesign mystery.
-   `Entitlements.plist` declares `A6DYFKCNMF.anardoni.export.orbit` for
-   `application-identifier`/`keychain-access-groups`, and the profile's name has to be `Orbit Distribution` (or
-   `AppleOrbitProvisioningProfile` changed) for a local Mac build.
+2. The profile now wired into `IOS_PROVISIONING_PROFILE_BASE64` is **`anardoni_export`**
+   (`UUID a4615cde-181d-4683-8cfd-83d7aae23e95`, `TeamIdentifier A6DYFKCNMF`, `application-identifier
+   A6DYFKCNMF.com.anardonii.*`) — measured from the run that failed on 2026-12-13. That wildcard is the reason the
+   iPhone bundle id moved from `anardoni.export.orbit` to **`com.anardonii.orbit`**: a wildcard App ID only covers
+   bundle ids that share its prefix, so no profile of this team could ever sign `anardoni.export.orbit`. All five
+   places that carry the identity were changed together (`<ApplicationId>` in the csproj, `Platforms/iOS/Info.plist`,
+   `Platforms/iOS/Entitlements.plist`, `ipa-serve/manifest.plist`, `env.BUNDLE_ID`) plus `AppleOrbitProvisioningProfile`,
+   whose default is now the real profile name `anardoni_export`.
+   The same run also exposed two bugs in the workflow itself, both fixed: it judged the profile type from the **presence**
+   of `get-task-allow`, which Ad-Hoc and App Store profiles also carry (with `false`) — it now extracts the value; and
+   its App-ID coverage test was a shell *glob*, so `"$TEAM_ID.*"` accepted any wildcard of the team, including one for a
+   different app — it now compares the wildcard prefix against `BUNDLE_ID` and additionally checks that the `.p12`
+   certificate's SHA‑1 appears in the profile's `DeveloperCertificates`. A profile whose `get-task-allow` is `true`
+   (Development) is no longer fatal: the job warns, keeps the `Orbit-iOS-…-development.ipa` name, and still uploads, so
+   there is always an artefact — but it must go onto the phone through Xcode or Apple Configurator, not `itms-services`.
+   For a clean OTA install the Apple account still owes an **Ad-Hoc** profile on App ID `com.anardonii.orbit` (or the
+   `com.anardonii.*` wildcard) that contains the UDID of every test iPhone, is signed with the same
+   `iPhone Distribution: Behzat Sardan (A6DYFKCNMF)` certificate that is inside the `.p12`, and carries
+   `get-task-allow = false`. The older profile run #1 was fed (`WildAd`, `UUID 6816c544-afda-4a71-915e-112ddc3323b5`,
+   `8JWK38Z6S3.*`, 2 devices) stays refused: wrong team and expired **2026-07-31**.
 3. Three repository secrets, in **Settings → Secrets and variables → Actions → New repository secret** (not the
    *Variables* tab, and not in another repo): `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`,
    `IOS_PROVISIONING_PROFILE_BASE64` — **done**, with `IOS_CERTIFICATE_BASE64` since replaced by the `A6DYFKCNMF`

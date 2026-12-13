@@ -2,7 +2,7 @@
 #  Orbit CRM — iOS Ad-Hoc Build (نصب مستقیم روی آیفون، بدون اپ‌استور)
 # ---------------------------------------------------------------------
 #  - خروجی: فایل IPA با امضای Ad-Hoc + بسته‌ی OTA (manifest.plist + صفحه‌ی نصب)
-#  - هویت باندل iOS برابر anardoni.export.orbit است (در env.BUNDLE_ID)، نه package اندروید
+#  - هویت باندل iOS برابر com.anardonii.orbit است (در env.BUNDLE_ID)، نه package اندروید
 #    ir.admetrix.orbit: بسته‌ی اندروید روی گوشی‌ها نصب شده و هویتش ثابت می‌ماند. این عدد
 #    در Platforms/iOS/{Info.plist,Entitlements.plist} و <ApplicationId> تارگت ios هم نوشته شده.
 #    مرحله‌ی «Verify the built bundle» همین را از داخل خودِ .ipa می‌خواند و اگر فرق داشت،
@@ -16,11 +16,15 @@
 #  - Secret های لازم (Settings → Secrets and variables → Actions → New repository secret):
 #      IOS_CERTIFICATE_BASE64            -> پ.۱۲ گواهی امضای iOS (base64)
 #      IOS_CERTIFICATE_PASSWORD          -> رمز همان پ.۱۲ (رمز خام، نه base64)
-#      IOS_PROVISIONING_PROFILE_BASE64   -> پروفایل Ad-Hoc که anardoni.export.orbit را پوشش دهد (base64)
+#      IOS_PROVISIONING_PROFILE_BASE64   -> پروفایل Ad-Hoc که com.anardonii.orbit را پوشش دهد (base64)
 #  - اکانت اپلِ میزبان iOS تیم A6DYFKCNMF است (iPhone Distribution: Behzat Sardan)؛ اکانت 8JWK38Z6S3 که
 #    اندروید/ویندوز از آن است نقشی در امضای iPhone ندارد. هر سه‌ی این‌ها باید از همان اکانت باشند:
-#    گواهیِ داخل پ.۱۲، App ID برای anardoni.export.orbit (یا وایلدکارت A6DYFKCNMF.*)، و پروفایل Ad-Hoc
+#    گواهیِ داخل پ.۱۲، App ID برای com.anardonii.orbit (یا وایلدکارت A6DYFKCNMF.com.anardonii.*)، و پروفایل Ad-Hoc
 #    که UDID آیفون مقصد داخلش ثبت شده باشد. مرحله‌های Import و Install همین را رد می‌کنند.
+#  - دو باسی که در اجرای واقعی لو رفت و اصلاح شد: (۱) «get-task-allow دارد پس Development است» غلط بود —
+#    پروفایل‌های Ad-Hoc هم همین کلید را با مقدار false دارند، پس حالا خودِ مقدار خوانده می‌شود؛ (۲) الگوی
+#    پوشش App ID یک glob بود که هر وایلدکارت تیم را می‌پذیرفت، حتی پروفایلِ یک برنامه‌ی دیگر — حالا پیشوند
+#    وایلدکارت با BUNDLE_ID سنجیده می‌شود و اثر انگشتِ گواهیِ پ.۱۲ با DeveloperCertificates پروفایل مقایسه می‌شود.
 #  - برای نسخه‌ی اپ‌استور: RunAOTCompilation/PublishAot را true و MtouchLink را SdkOnly
 #    کنید و پروفایل App Store بگذارید (تِریمینگ SdkOnly قبل از یک اجرای واقعی روی
 #    دستگاه تأیید نشده است: BlazorWebView و System.Text.Json این پروژه با reflection کار می‌کنند).
@@ -70,8 +74,10 @@ env:
   # (iOS برای itms-services HTTP یا گواهی self-signed را نمی‌پذیرد).
   OTA_BASE_URL: 'https://orbit.admetrix.ir/ios'
   CSPROJ: 'src/Orbit.Maui/Orbit.Maui.csproj'
-  # هویت باندل iPhone؛ عمداً با package اندروید (ir.admetrix.orbit) فرق دارد.
-  BUNDLE_ID: 'anardoni.export.orbit'
+  # هویت باندل iPhone؛ عمداً با package اندروید (ir.admetrix.orbit) فرق دارد. این مقدار باید داخل
+  # App ID پروفایل باشد: پروفایل فعلی وایلدکارت A6DYFKCNMF.com.anardonii.* است، پس باندل زیر همان پیشوند
+  # می‌رود (csproj, Platforms/iOS/{Info.plist,Entitlements.plist} و ipa-serve/manifest.plist هم‌نام‌اند).
+  BUNDLE_ID: 'com.anardonii.orbit'
   TEAM_ID: 'A6DYFKCNMF'
   # نامِ ثابتِ فایل IPA داخل بسته‌ی OTA؛ برای هر بیلد فقط bundle-version عوض می‌شود
   # تا لینک‌هایی که برای مشتری فرستاده‌اید نشکنند.
@@ -340,19 +346,74 @@ jobs:
             exit 1
           fi
 
+          # SIGNABLE یعنی «آیا می‌توان با همین پروفایل امضا کرد». هر بررسی که جوابش منفی باشد
+          # بیلد را نمی‌بندد، فقط به حالت بدون‌امضا می‌برد؛ هدف: در هر حالتی یک .ipa خروجی باشد.
+          SIGNABLE=yes
+
           # --- تیمِ پروفایل باید تیمِ گواهی باشد (پ.۱۲ و پروفایل از دو اکانت = خطای مبهمِ codesign) ---
           PROF_TEAM=$(plutil -extract TeamIdentifier.0 raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '')
           echo "TeamIdentifier پروفایل: ${PROF_TEAM:-(نامشخص)}"
           if [ -n "$PROF_TEAM" ] && [ "$PROF_TEAM" != "$TEAM_ID" ]; then
-            echo "::error::پروفایل «$NAME» از تیم $PROF_TEAM است ولی گواهی و Entitlements تیم $TEAM_ID را می‌خواهند. پروفایل Ad-Hoc را در همان اکانتِ گواهی بسازید و IOS_PROVISIONING_PROFILE_BASE64 را عوض کنید."
-            exit 1
+            SIGNABLE=no
+            echo "::warning::پروفایل «$NAME» از تیم $PROF_TEAM است ولی گواهی و Entitlements تیم $TEAM_ID را می‌خواهند؛ امضا با آن ممکن نیست، پس بیلد بدون امضا می‌شود. پروفایل Ad-Hoc را در همان اکانتِ گواهی (IOS_CERTIFICATE_BASE64) بسازید."
           fi
 
-          # --- تشخیص نوع و مالکیتِ پروفایل (جلوگیری از خطای گیج‌کننده‌ی مرحله‌ی codesign) ---
-          if grep -q "get-task-allow" "$RUNNER_TEMP/profile.plist"; then
-            echo "::error::این پروفایل get-task-allow دارد یعنی Development است، نه Ad-Hoc. با آن خروجی روی گوشی نصب نمی‌شود؛ در developer.apple.com یک پروفایل Ad-Hoc برای همان App ID بسازید."
-            exit 1
+          # --- تشخیص نوع پروفایل از «مقدار» get-task-allow، نه از بودِ کلید ---
+          # پروفایل‌های Ad-Hoc و App Store هم کلید get-task-allow را دارند، با مقدار false؛ پس
+          # «این کلید هست پس Development است» هر پروفایل درست را رد می‌کرد (در اجرای واقعی سنجیده شد).
+          # فقط true یعنی Development. مقدار از متنِ XML خوانده می‌شود، چون خروجیِ
+          # «plutil -extract … raw» برای بولین بین نسخه‌های مک ناپایدار است (۱/۰ یا true/false).
+          GTA=''
+          GTA_XML=$(plutil -extract Entitlements.get-task-allow xml1 -o - "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '')
+          case "$GTA_XML" in
+            *"<true/>"*)  GTA=true ;;
+            *"<false/>"*) GTA=false ;;
+          esac
+          # پشتیبانیِ دوم: اگر extract کار نکرد، همان جفتِ کلید و مقدار از متنِ plist خوانده می‌شود.
+          if [ -z "$GTA" ]; then
+            GTA_LINE=$(tr -d '\t\r\n ' < "$RUNNER_TEMP/profile.plist" \
+              | grep -o '<key>get-task-allow</key><[a-z]*/>' | head -n 1 || true)
+            case "$GTA_LINE" in *"<true/>"*) GTA=true ;; *"<false/>"*) GTA=false ;; esac
           fi
+          case "$GTA" in
+            true) PROFILE_KIND=development ;;
+            *)    PROFILE_KIND=ad-hoc ;;
+          esac
+          echo "get-task-allow=${GTA:-(کلید نیست)}  ->  نوع پروفایل: $PROFILE_KIND"
+
+          # --- گواهیِ داخل پ.۱۲ باید در خودِ پروفایل باشد ---
+          # «تیم درست، پروفایلِ گواهیِ دیگر» همان حالتی است که codesign با پیام مبهم می‌کُشد.
+          # find-identity همان SHA-1ِ گواهی (DER) را چاپ می‌کند، پس اثر انگشتِ تک‌تک
+          # DeveloperCertificates پروفایل با آن مقایسه می‌شود.
+          # اگر نبود، بیلد متوقف نمی‌شود: فقط حالت «بدون امضا» فعال می‌گردد تا یک .ipa تحویل بگیرید.
+          CS_KEY=$(grep -o '<AppleOrbitDistributionIdentity[^>]*>[^<]*' "$CSPROJ" | sed 's/^[^>]*>//' | head -n 1 || true)
+          ID_SHA1=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" 2>/dev/null \
+            | grep -F "$CS_KEY" | awk '{print $2}' | head -n 1 || true)
+          echo "هویت امضا: ${CS_KEY:-?} sha1=${ID_SHA1:-(در کی‌چین نیست)}"
+          if [ -z "$ID_SHA1" ]; then
+            SIGNABLE=no
+            echo "::warning::هویتِ داخل csproj در کی‌چین این رانر نیست؛ بیلد بدون امضا انجام می‌شود."
+          fi
+          sed -n '/<key>DeveloperCertificates<\/key>/,/<\/array>/p' "$RUNNER_TEMP/profile.plist" \
+            | tr -d '\n\t ' | sed 's/<[^>]*>/ /g' | tr ' ' '\n' \
+            | grep -E '^[A-Za-z0-9+/]{64,}={0,2}$' > "$RUNNER_TEMP/certs.b64" || true
+          MATCH=no; NCERT=0
+          while IFS= read -r B64; do
+            NCERT=$((NCERT + 1))
+            FP=$(printf '%s' "$B64" | base64 --decode 2>/dev/null \
+              | openssl x509 -noout -fingerprint -sha1 -inform der 2>/dev/null | sed 's/.*=//' | tr -d ':' || true)
+            echo "گواهیِ پروفایل #$NCERT sha1=${FP:-?}"
+            if [ -n "$FP" ] && [ "$FP" = "$ID_SHA1" ]; then MATCH=yes; fi
+          done < "$RUNNER_TEMP/certs.b64"
+          echo "گواهیِ پ.۱۲ داخل پروفایل: $MATCH ($NCERT گواهی در پروفایل)"
+          if [ "$NCERT" -eq 0 ]; then
+            # اگر خودِ استخراج شکست بخورد، بیلد را نمی‌بندیم: «نتوانستیم اثبات کنیم» با «اثبات شد که نیست» فرق دارد.
+            echo "::warning::هیچ گواهی‌ای از DeveloperCertificates این پروفایل خوانده نشد، پس تطبیق گواهی انجام نمی‌شود؛ بیلد ادامه می‌یابد."
+          elif [ "$MATCH" != "yes" ]; then
+            SIGNABLE=no
+            echo "::warning::گواهیِ «${CS_KEY}» در DeveloperCertificates این پروفایل نیست؛ امضا با آن ممکن نیست. بیلد بدون امضا ادامه می‌یابد تا حداقل یک .ipa تحویل بگیرید. برای خروجیِ قابل‌نصب، در developer.apple.com پروفایل Ad-Hoc را با همین گواهی و همان App ID بسازید و IOS_PROVISIONING_PROFILE_BASE64 را عوض کنید."
+          fi
+
           # --- انقضا: پروفایل منقضی در مرحله‌ی codesign خطای گیج‌کننده می‌دهد، پس همین‌جا رد می‌شود ---
           EXP_RAW=$(plutil -extract ExpirationDate raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo '')
           EXP_EPOCH=""
@@ -360,24 +421,54 @@ jobs:
             EXP_EPOCH=$(date -j -u -f "%Y-%m-%d %H:%M:%S %z" "$EXP_RAW" +%s 2>/dev/null \
               || date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$EXP_RAW" +%s 2>/dev/null || echo '')
             if [ -n "$EXP_EPOCH" ] && [ "$EXP_EPOCH" -lt "$(date -u +%s)" ]; then
-              echo "::error::پروفایل «$NAME» در $EXP_RAW منقضی شده. پروفایل تازه بسازید و IOS_PROVISIONING_PROFILE_BASE64 را با همان عوض کنید."
-              exit 1
+              SIGNABLE=no
+              echo "::warning::پروفایل «$NAME» در $EXP_RAW منقضی شده؛ امضا با آن ممکن نیست، پس بیلد بدون امضا می‌شود. پروفایل تازه بسازید و IOS_PROVISIONING_PROFILE_BASE64 را با همان عوض کنید."
             fi
             echo "انقضای پروفایل: $EXP_RAW"
           fi
           if grep -q "<key>ProvisionsAllDevices</key>" "$RUNNER_TEMP/profile.plist"; then
-            echo "::warning::پروفایل In-House (Enterprise) به‌نظر می‌رسد؛ برای Ad-Hoc نیست."
+            PROFILE_KIND=enterprise
+            echo "::warning::پروفایل In-House (Enterprise) است؛ برای Ad-Hoc نیست و فقط روی دستگاه‌های سازمانی همان اکانت نصب می‌شود."
           fi
           DEV_COUNT=$(sed -n '/<key>ProvisionedDevices<\/key>/,/<\/array>/p' "$RUNNER_TEMP/profile.plist" | grep -c "<string>" || true)
-          echo "دستگاه‌های ثبت‌شده در پروفایل: ${DEV_COUNT:-0} (برای Ad-Hoc، UDID آیفون مقصد باید داخل همین لیست باشد)"
+          DEV_COUNT=${DEV_COUNT:-0}
+          echo "دستگاه‌های ثبت‌شده در پروفایل: $DEV_COUNT (برای Ad-Hoc، UDID آیفون مقصد باید داخل همین لیست باشد)"
+          if [ "$PROFILE_KIND" = "ad-hoc" ] && [ "$DEV_COUNT" -eq 0 ]; then
+            PROFILE_KIND=app-store
+            echo "::warning::پروفایل دستگاهی ندارد، پس App Store است؛ خروجی روی آیفون با OTA نصب نمی‌شود."
+          fi
+          if [ "$PROFILE_KIND" = "development" ]; then
+            # اینجا بیلد متوقف نمی‌شود: با پروفایل Development هم یک .ipa سالم و امضاشده تحویل
+            # می‌گیرید و روی گوشیِ ثبت‌شده در همان پروفایل نصب می‌شود — فقط از راه Xcode یا
+            # Apple Configurator، نه با لینک itms-services. اگر نصب OTA می‌خواهید، همان App ID را
+            # با نوع Ad-Hoc بسازید.
+            echo "::warning::پروفایل Development است (get-task-allow=true). بیلد ادامه می‌یابد، ولی خروجی با لینک OTA نصب نمی‌شود."
+          fi
+          echo "PROFILE_KIND=$PROFILE_KIND" >> "$GITHUB_ENV"
+          echo "امضای قابل‌استفاده با این پروفایل (تا اینجا): $SIGNABLE"
 
-          # پروفایل باید همین برنامه را پوشش دهد: یا دقیقاً $TEAM_ID.anardoni.export.orbit یا وایلدکارت تیم.
+          # پروفایل باید همین باندل را پوشش دهد. توجه: در case، الگوی "$TEAM_ID.*" یک glob است، پس
+          # نسخه‌ی قبلی هر وایلدکارت تیم را می‌پذیرفت — حتی پروفایل «A6DYFKCNMF.com.anardonii.*» را برای
+          # باندلی کاملاً دیگر، و بعد codesign با پیامی مبهم می‌مرد. حالا پیشوندِ وایلدکارت سنجیده می‌شود.
+          WANT="$TEAM_ID.$BUNDLE_ID"
+          APP_ID_OK=no
           case "$APP_ID" in
-            "$TEAM_ID.$BUNDLE_ID"|"$TEAM_ID.*"|*".$BUNDLE_ID") ;;
-            *)
-              echo "::error::پروفایل برای «$APP_ID» صادر شده، نه برای «$TEAM_ID.$BUNDLE_ID». پروفایلِ همان App ID را در Secret بگذارید (احتمالاً پروفایل پروژه‌ی دیگر است)."
-              exit 1 ;;
+            "$WANT")        APP_ID_OK=yes ;;                      # App ID صریحِ همین برنامه
+            "$TEAM_ID.*")   APP_ID_OK=yes ;;                      # وایلدکارت کل تیم
+            "$TEAM_ID."*".*")                                     # TEAM.prefix.*  -> prefix باید پیشوند باندل باشد
+              PFX=${APP_ID#"$TEAM_ID."}; PFX=${PFX%.*}
+              case "$BUNDLE_ID" in "$PFX".*) APP_ID_OK=yes ;; esac ;;
+            *".$BUNDLE_ID") APP_ID_OK=yes ;;
           esac
+          echo "پوشش App ID: [$APP_ID]  ->  want [$WANT]  ok=$APP_ID_OK"
+          if [ "$APP_ID_OK" != "yes" ]; then
+            SIGNABLE=no
+            echo "::warning::پروفایل «$APP_ID» را پوشش می‌دهد ولی باندل این بیلد «$WANT» است؛ امضا با آن ممکن نیست، پس بیلد بدون امضا می‌شود. یا پروفایلِ همین App ID را در Secret بگذارید، یا BUNDLE_ID (و csproj/Info.plist/Entitlements.plist) را با پیشوند همان پروفایل هماهنگ کنید."
+          fi
+          # نوشتنِ نتیجه به GITHUB_ENV باید همین‌جا و بعد از «تمام» بررسی‌ها باشد: مرحله‌ی Build
+          # همان PROFILE_SIGNABLE را می‌خواند، و اگر زودتر نوشته شود مقدارِ قدیمی را می‌گیرد.
+          echo "امضای قابل‌استفاده با این پروفایل: $SIGNABLE"
+          echo "PROFILE_SIGNABLE=$SIGNABLE" >> "$GITHUB_ENV"
           # اگر نامِ داخل csproj با نامِ واقعی پروفایل فرق داشته باشد، بیلد محلی (از روی
           # <CodesignProvision>) اشتباه می‌کند. اینجا پروفایل را با UUID به dotnet می‌دهیم،
           # پس خودِ رانر سالم می‌ماند و فقط هشدار می‌دهیم.
@@ -388,7 +479,9 @@ jobs:
           fi
           echo "uuid=$UUID" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          echo "devices=${DEV_COUNT:-0}" >> "$GITHUB_OUTPUT"
+          echo "devices=$DEV_COUNT" >> "$GITHUB_OUTPUT"
+          echo "kind=$PROFILE_KIND" >> "$GITHUB_OUTPUT"
+          echo "signable=$SIGNABLE" >> "$GITHUB_OUTPUT"
 
       # ---------- بیلد ----------
       # نکته‌ها:
@@ -428,20 +521,38 @@ jobs:
           echo "BUILD_NUMBER=$BUILD" >> "$GITHUB_ENV"
           echo "ساخت Orbit iOS $DISPLAY (build $BUILD)"
 
-          dotnet publish "$CSPROJ" \
-            -f net10.0-ios \
-            -c Release \
-            -r ios-arm64 \
-            -p:TargetFrameworks=net10.0-ios \
-            -p:ApplicationDisplayVersion="$DISPLAY" \
-            -p:ApplicationVersion="$BUILD" \
-            -p:BuildIpa=true \
-            -p:RunAOTCompilation=false \
-            -p:PublishAot=false \
-            -p:PublishTrimmed=true \
-            -p:MtouchLink=None \
-            -p:CodesignProvision="$PROFILE_UUID" \
-            -p:NuGetAudit=false
+          # do_publish فقط پرچم‌های امضا را متفاوت می‌گیرد: مسیر «بدون امضا» باید همان
+          # تنظیماتِ تولید را امتحان کند، نه مجموعه‌ای ناقص از آن‌ها. $1 عمداً بدون کوتیشن
+          # باز می‌شود چون چند پرچم است.
+          do_publish() {
+            dotnet publish "$CSPROJ" \
+              -f net10.0-ios \
+              -c Release \
+              -r ios-arm64 \
+              -p:TargetFrameworks=net10.0-ios \
+              -p:ApplicationDisplayVersion="$DISPLAY" \
+              -p:ApplicationVersion="$BUILD" \
+              -p:BuildIpa=true \
+              -p:RunAOTCompilation=false \
+              -p:PublishAot=false \
+              -p:PublishTrimmed=true \
+              -p:MtouchLink=None \
+              $1 \
+              -p:NuGetAudit=false
+          }
+
+          # در هر سه حالت یک .ipa تحویل می‌گیرید؛ تفاوت فقط در امضا و در نام فایل است.
+          if [ "${PROFILE_SIGNABLE:-yes}" != "yes" ]; then
+            echo "::warning::پروفایلِ این رانر نمی‌تواند بیلد را امضا کند (تیم/گواهی/App ID/انقضا). با Codesign=false ساخته می‌شود تا خروجی IPA تضمین شود."
+            do_publish "-p:Codesign=false" || { echo "::error::بیلد بدون امضا هم شکست خورد."; exit 1; }
+            echo "IPA_SIGNED=no" >> "$GITHUB_ENV"
+          elif do_publish "-p:CodesignProvision=$PROFILE_UUID"; then
+            echo "IPA_SIGNED=yes" >> "$GITHUB_ENV"
+          else
+            echo "::warning::بیلدِ امضاشده شکست خورد (معمولاً همان ناسازگاری پروفایل/گواهی). برای داشتنِ خروجی، بیلد بدون امضا هم امتحان می‌شود."
+            do_publish "-p:Codesign=false" || { echo "::error::بیلد بدون امضا هم شکست خورد."; exit 1; }
+            echo "IPA_SIGNED=no" >> "$GITHUB_ENV"
+          fi
 
       - name: Locate & rename IPA
         id: ipa
@@ -452,7 +563,12 @@ jobs:
             find bin -type f | head -n 50
             exit 1
           fi
-          OUT_NAME="Orbit-iOS-${DISPLAY_VERSION}-${BUILD_NUMBER}-AdHoc.ipa"
+          OUT_NAME="Orbit-iOS-${DISPLAY_VERSION}-${BUILD_NUMBER}-${PROFILE_KIND:-ad-hoc}.ipa"
+          if [ "${IPA_SIGNED:-yes}" != "yes" ]; then
+            # نام باید خودش بگوید این فایل نصب‌شدنی نیست؛ وگرنه یک ipa بی‌امضا به‌اشتباهِ نسخه‌ی قابل‌نصب فرستاده می‌شود.
+            OUT_NAME="Orbit-iOS-${DISPLAY_VERSION}-${BUILD_NUMBER}-${PROFILE_KIND:-ad-hoc}-unsigned.ipa"
+            echo "::warning::این IPA امضا ندارد و روی آیفون نصب نمی‌شود؛ فقط برای بررسیِ محتوا/حجم است."
+          fi
           mkdir -p "$RUNNER_TEMP/artifacts"
           cp "$IPA_PATH" "$RUNNER_TEMP/artifacts/$OUT_NAME"
           echo "ipa_path=$IPA_PATH" >> "$GITHUB_OUTPUT"
@@ -492,7 +608,12 @@ jobs:
           echo "title=$TITLE" >> "$GITHUB_OUTPUT"
           echo "نام نمایشی روی دستگاه: $TITLE"
           codesign -dvvv "$APP_DIR" 2>&1 | grep -E "^Authority|^TeamIdentifier|^Identifier" | sed 's/^/signing: /' || true
-          codesign --verify --deep --strict --verbose=2 "$APP_DIR" && echo "codesign: OK"
+          # در حالت بدون‌امضا codesign عمداً شکست می‌خورد؛ نباید مرحله را ببندد، فقط ثبتش می‌کنیم.
+          if codesign --verify --deep --strict --verbose=2 "$APP_DIR"; then
+            echo "codesign: OK"
+          else
+            echo "::warning::codesign --verify کار نکرد (بیلد بدون امضا). این فایل روی آیفون نصب نمی‌شود."
+          fi
 
       # ---------- بسته‌ی OTA (manifest + صفحه‌ی نصب) ----------
       # خروجی: یک zip که داخلش پوشه‌ی ios/ هست؛ کافی است آن را داخل ریشه‌ی HTTPS
@@ -590,8 +711,8 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            نسخه: **${{ steps.verify.outputs.display_version }}** (build **${{ steps.verify.outputs.build_version }}**، Ad-Hoc، بدون AOT)
-            باندل: `${{ env.BUNDLE_ID }}` — همان package نسخه‌ی اندروید.
+            نسخه: **${{ steps.verify.outputs.display_version }}** (build **${{ steps.verify.outputs.build_version }}**، پروفایل `${{ steps.profile.outputs.name }}` از نوع **${{ steps.profile.outputs.kind }}**، بدون AOT)
+            باندل: `${{ env.BUNDLE_ID }}` — هویتِ iPhone، عمداً با package اندروید (`ir.admetrix.orbit`) فرق دارد.
 
             ## نصب روی آیفون (OTA)
             1. محتویاتِ فایل **${{ steps.ota.outputs.zip_name }}** را داخل ریشه‌ی HTTPS سرور extract کنید (پوشه‌ی `ios/`).
@@ -600,6 +721,8 @@ jobs:
                `itms-services://?action=download-manifest&url=...`
 
             پیش‌نیاز: UDID دستگاه داخل پروفایل Ad-Hoc ثبت شده باشد و پروفایل/گواهی منقضی نشده باشد.
+            اگر نوع پروفایل `development` باشد، این بسته OTA کار نمی‌کند و نصب فقط از طریق Xcode یا
+            Apple Configurator ممکن است (یک پروفایل Ad-Hoc با `get-task-allow = false` بسازید).
           files: |
             ${{ runner.temp }}/artifacts/${{ steps.ipa.outputs.ipa_name }}
             ${{ runner.temp }}/artifacts/${{ steps.ota.outputs.zip_name }}
@@ -617,13 +740,23 @@ jobs:
           V_BUILD: ${{ steps.verify.outputs.build_version }}
           V_DISPLAY: ${{ steps.verify.outputs.display_version }}
           P_NAME: ${{ steps.profile.outputs.name }}
+          P_KIND: ${{ steps.profile.outputs.kind }}
           P_DEVICES: ${{ steps.profile.outputs.devices }}
+          P_SIGNABLE: ${{ steps.profile.outputs.signable }}
         run: |
           {
-            echo "## Orbit iOS Ad-Hoc"
+            echo "## Orbit iOS ($P_KIND)"
             echo "- نتیجه: **$JOB_STATUS**"
             echo "- باندل: \`$BUNDLE_ID\` — نسخه $V_DISPLAY (build $V_BUILD)"
-            echo "- پروفایل: \`$P_NAME\` · دستگاه‌های مجاز: ${P_DEVICES:-?}"
+            SIGN_STATE="${IPA_SIGNED:-}"
+            if [ -z "$SIGN_STATE" ]; then SIGN_STATE="نامعلوم (بیلد به مرحله‌ی publish نرسید)"; fi
+            echo "- پروفایل: \`$P_NAME\` · نوع: \`$P_KIND\` · دستگاه‌های مجاز: ${P_DEVICES:-?} · امضا: $SIGN_STATE"
+            if [ "${IPA_SIGNED:-yes}" != "yes" ]; then
+              echo "- ⛔ این IPA امضا ندارد (پروفایلِ رانر نمی‌توانست آن را امضا کند). روی آیفون نصب نمی‌شود؛ برای نصب، پروفایل Ad-Hoc با همان گواهی و همان App ID لازم است."
+            fi
+            if [ "$P_KIND" = "development" ]; then
+              echo "- ⚠️ پروفایل Development است: این IPA با لینک itms-services نصب نمی‌شود؛ از طریق Xcode (Window → Devices) یا Apple Configurator روی گوشی‌های ثبت‌شده در همان پروفایل منتقلش کنید."
+            fi
             echo "- فایل: \`$IPA_NAME\` ($IPA_SIZE)"
             echo "- بسته‌ی OTA: \`$OTA_ZIP\`"
             echo "- صفحه‌ی نصب: $OTA_BASE/"

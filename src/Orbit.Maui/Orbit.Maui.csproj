@@ -38,7 +38,7 @@
     <AndroidOrbitStorePass Condition="'$(AndroidOrbitStorePass)' == ''">Milad&amp;zandi&amp;0937</AndroidOrbitStorePass>
     <AndroidOrbitKeyPass Condition="'$(AndroidOrbitKeyPass)' == ''">Milad&amp;zandi&amp;0937</AndroidOrbitKeyPass>
     <AppleOrbitDistributionIdentity Condition="'$(AppleOrbitDistributionIdentity)' == ''">iPhone Distribution: Behzat Sardan (A6DYFKCNMF)</AppleOrbitDistributionIdentity>
-    <AppleOrbitProvisioningProfile Condition="'$(AppleOrbitProvisioningProfile)' == ''">Orbit Distribution</AppleOrbitProvisioningProfile>
+    <AppleOrbitProvisioningProfile Condition="'$(AppleOrbitProvisioningProfile)' == ''">anardoni_export</AppleOrbitProvisioningProfile>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-android'">
@@ -96,8 +96,11 @@
       The iPhone build carries its own bundle id: the shared ApplicationId above is the Android package
       already installed on phones, so it cannot move. Mirrored in Platforms/iOS/Info.plist and
       Platforms/iOS/Entitlements.plist, and asserted by .github/workflows/ios-adhoc.yml.
+      The prefix is not free choice: the only App ID registered for team A6DYFKCNMF is the wildcard
+      com.anardonii.*, so a bundle id outside it (the earlier anardoni.export.orbit) cannot be signed by
+      that team's profile. Read the profile's application-identifier before changing this again.
     -->
-    <ApplicationId>anardoni.export.orbit</ApplicationId>
+    <ApplicationId>com.anardonii.orbit</ApplicationId>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release' And '$(TargetFramework)' == 'net10.0-ios'">
