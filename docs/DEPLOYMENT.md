@@ -590,6 +590,16 @@ keychain really holds the identity named in the csproj, decodes the profile and 
 «doesn't include a valid App ID»), proves the `.p12` certificate is actually listed in the profile's
 `DeveloperCertificates`, reads `get-task-allow` **by value** to classify the profile (Ad-Hoc profiles carry the key too,
 with `false` — only `true` means Development), and then publishes with `-p:CodesignProvision=<profile UUID>`.
+The `1.0-17` dispatch (2026-12-13) is what measured those checks against the real profile: it reports
+`get-task-allow=false -> ad-hoc`, the profile's `DeveloperCertificates` do contain the `.p12` identity and the
+wildcard does cover `com.anardonii.orbit`, so the step logs `PROFILE_SIGNABLE=yes` and the profile gate that used
+to kill every run is now clean. The same run surfaced the *next* failure, which is not a signing one at all:
+`-p:TargetFrameworks=net10.0-ios` on the command line is a **global** MSBuild property, so it also reached
+`Orbit.Ui`, `Orbit.Domain`, `Orbit.ApiClient` and `Orbit.Application`, restore wrote their `project.assets.json`
+for `net10.0-ios` only, and the inner build then asked for `net10.0` — four `NETSDK1005` errors ten seconds into
+`dotnet publish`. The job now limits `<TargetFrameworks>` inside its own checkout instead (the same runner-local
+trick it already uses for `global.json`) and no longer passes the property, so the referenced libraries keep
+`net10.0`.
 
 Nothing is trusted from the csproj afterwards: the job unzips the produced `.ipa` and reads
 `Payload/*.app/Info.plist`, so the **bundle identifier that ships** is compared with the workflow's own

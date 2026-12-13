@@ -485,11 +485,14 @@ jobs:
 
       # ---------- بیلد ----------
       # نکته‌ها:
+      #  - TargetFrameworks فقط در چک‌اوتِ همین رانر بازنویسی می‌شود (مرحله‌ی Build): رانرِ مک ورک‌لود
+      #    اندروید/ویندوز را ندارد، پس چند-هدفی بودنِ csproj باید محدود شود. اما دادنِ همان مقدار با
+      #    «-p:TargetFrameworks=net10.0-ios» سراسری، پراپرتیِ global است و به Orbit.Ui/Orbit.Domain/…
+      #    هم منتقل می‌شود؛ restore فایلِ assets آن‌ها را فقط برای net10.0-ios می‌سازد و بعد build
+      #    برای net10.0 خطای NETSDK1005 می‌دهد (در اجرای ۲۰۲۶-۱۲-۱۳ دقیقاً همین رخ داد).
       #  - از «dotnet publish» استفاده می‌کنیم: self-contained بودنِ بیلدِ دستگاه لازم است.
       #  - «-r ios-arm64» ضروری است: بدون RID صریح، ILLink در .NET 10 به اشتباه RID میزبان (osx-arm64)
       #    را جست‌وجو می‌کند و خطای IL1032 می‌دهد.
-      #  - TargetFrameworks=net10.0-ios برای این است که restore فقط ورک‌لود iOS را بخواهد؛
-      #    csproj اندروید و ویندوز را هم هدف می‌گیرد و رانرِ مک ورک‌لود آن‌ها را ندارد.
       #  - MtouchLink=None is what actually keeps the app untrimmed: Xamarin.Shared.Sdk.Trimming.props:78 turns it
       #    into _LinkMode=None, which forces TrimMode=copy and copies every managed dll (Xamarin.Shared.Sdk.targets:773).
       #    BlazorWebView and System.Text.Json use reflection here, so linking stays off until a real device run proves
@@ -521,6 +524,17 @@ jobs:
           echo "BUILD_NUMBER=$BUILD" >> "$GITHUB_ENV"
           echo "ساخت Orbit iOS $DISPLAY (build $BUILD)"
 
+          # --- محدود کردن TFM در چک‌اوتِ رانر (نه با پراپرتیِ سراسری) ---
+          # توضیح در بلاک کامنت بالای همین مرحله: نشتِ TargetFrameworks به پروژه‌های ارجاع‌شده
+          # restore را می‌شکند. فایلِ داخل مخزن دست‌نخورده است؛ این بازنویسی فقط در workspace.
+          sed -i.bak 's#<TargetFrameworks>[^<]*</TargetFrameworks>#<TargetFrameworks>net10.0-ios</TargetFrameworks>#' "$CSPROJ"
+          rm -f "$CSPROJ.bak"
+          echo "tfm (runner-local): $(grep -o '<TargetFrameworks>[^<]*' "$CSPROJ" | sed 's/.*>//')"
+          if ! grep -q '<TargetFrameworks>net10.0-ios</TargetFrameworks>' "$CSPROJ"; then
+            echo "::error::بازنویسی TargetFrameworks در چک‌اوتِ رانر انجام نشد؛ الگوی sed را به‌روز کنید."
+            exit 1
+          fi
+
           # do_publish فقط پرچم‌های امضا را متفاوت می‌گیرد: مسیر «بدون امضا» باید همان
           # تنظیماتِ تولید را امتحان کند، نه مجموعه‌ای ناقص از آن‌ها. $1 عمداً بدون کوتیشن
           # باز می‌شود چون چند پرچم است.
@@ -529,7 +543,6 @@ jobs:
               -f net10.0-ios \
               -c Release \
               -r ios-arm64 \
-              -p:TargetFrameworks=net10.0-ios \
               -p:ApplicationDisplayVersion="$DISPLAY" \
               -p:ApplicationVersion="$BUILD" \
               -p:BuildIpa=true \
