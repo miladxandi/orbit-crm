@@ -1,6 +1,7 @@
 @page "/"
 @namespace Orbit.Ui.Pages
 @inject IDashboardService Dashboard
+@inject IReportService ReportApi
 @inject OrbitSession Session
 
 <PageTitle>داشبورد فروش</PageTitle>
@@ -122,6 +123,34 @@ else
         </Card>
     </div>
 
+    @if (_funnel is not null)
+    {
+        <div style="margin-top:var(--sp-5)">
+            <Card Title="قیف تبدیل" Subtitle="از سرنخ تا قرارداد برنده">
+                <Actions>
+                    <a class="btn btn-ghost btn-sm" href="/reports">گزارش کامل</a>
+                </Actions>
+                <ChildContent>
+                    @if (_funnel.Leads == 0)
+                    {
+                        <StatePanel Icon="pipeline" Title="قیفی برای این بازه شکل نگرفته"
+                                    Body="در این بازه سرنخی ثبت نشده؛ با تغییر بازه دوباره نگاه کنید." />
+                    }
+                    else
+                    {
+                        <FunnelChart Points="@_funnel.Stages" AriaLabel="قیف تبدیل فروش" />
+                    }
+                </ChildContent>
+                <Footer>
+                    <div class="row-between">
+                        <span class="small muted">نرخ تبدیل کلی سرنخ تا برد</span>
+                        <Badge Tone="Tone.Success" Label="@Pct(_funnel.OverallConversionRate)" />
+                    </div>
+                </Footer>
+            </Card>
+        </div>
+    }
+
     <div class="grid-sidebar" style="margin-top:var(--sp-5)">
         <Card Title="تماس‌های امروز" Subtitle="@($"""{OrbitFormat.Number(_data.TodaysCalls.Count)} تماس در برنامه امروز""")">
             <Actions>
@@ -220,6 +249,7 @@ else
 
     private string _period = "month";
     private DashboardDto? _data;
+    private ConversionFunnelDto? _funnel;
     private string? _error;
 
     private int TargetShare
@@ -244,9 +274,17 @@ else
     private async Task LoadAsync()
     {
         _error = null;
+        _funnel = null;
+        var range = Range();
+        var dashboardTask = Dashboard.GetAsync(range);
+        // The funnel belongs to the reports permission. Someone who is allowed to see their own day but not
+        // the whole team's numbers simply gets no card, rather than an error on the page they open every
+        // morning.
+        var funnelTask = Session.Can(Permissions.ReportsView) ? ReportApi.FunnelAsync(FunnelQuery(range)) : null;
+
         try
         {
-            _data = await Dashboard.GetAsync(Range());
+            _data = await dashboardTask;
         }
         catch (Exception ex)
         {
@@ -255,8 +293,32 @@ else
             _data = null;
         }
 
+        if (funnelTask is not null)
+        {
+            try
+            {
+                _funnel = await funnelTask;
+            }
+            catch (Exception)
+            {
+                // The same rule as the badge in the shell: a secondary figure failing must not turn the
+                // dashboard into an error screen, so the card quietly disappears and /reports stays honest.
+                _funnel = null;
+            }
+        }
+
         StateHasChanged();
     }
+
+    /// <summary>The funnel reads the same days the dashboard was asked for, as an explicit window.</summary>
+    private static ReportQuery FunnelQuery(DateRange range) => new()
+    {
+        Period = ReportPeriod.Custom,
+        FromUtc = range.FromUtc,
+        ToUtc = range.ToUtc
+    };
+
+    private static string Pct(decimal rate) => OrbitFormat.Percent((int)Math.Round(rate, MidpointRounding.AwayFromZero));
 
     /// <summary>Windows built in the user's zone, then sent as UTC instants.</summary>
     private DateRange Range()

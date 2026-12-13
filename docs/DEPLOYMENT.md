@@ -53,21 +53,23 @@ the first one did **not** — `Microsoft.Bcl.Cryptography` stays at 10.0.2 throu
 10.0.16, `Orbit.Web` ships `11.0.0-rc.3.26522.148` (the pre-existing pin in `Orbit.ApiClient`/`Orbit.Web`, above the
 vulnerable range).
 
-Measured output of the current cut (chain 2026-12-13 08:16:39 → 08:19, the `1.0-15` / `1.0.15` run; the tree it
-publishes adds the demo mode, the sms.ir/Resend messaging channels and the MCP registration guard on top of
-`1.0-14`): `builds/linux/api/Orbit.Api` **59,990,412 B `8da376434d43a861802fc7c1cc67fd1c8504d4d4faf6c2e79c57d5f51dcb2154`**
-and `builds/linux/web/Orbit.Web` **52,680,090 B `16672aada324047ee64740b4d39098f675849ffd36f75daf87399bfe9b710e3a`**.
-Both moved, which is the graph rule holding: `Orbit.Infrastructure` changed (demo guard + messaging) so the API had
-to, and Razor/`Orbit.Ui` changed so the web host had to. For reference, the same tree published a minute earlier
-*without* the runtime flag gave 59,965,644 B / 52,655,058 B — the ~25 KB delta per binary is the 10.0.16 runtime
-packs, not application code. `builds/linux.zip` **100,389,715 B
-`7eca7a6f47475281f598adf79a5ca0c94be89d2235f14f1d6e7371cdd75b641e`** (85 entries, `backslashEntries=0`,
-`EXCLUDED api\appsettings.Development.json`), `builds/linux/SHA256SUMS.txt` 9,034 B
-`e7272c5554a9323b5616776c00b98be44673f6122d654cb16237f773bc101840` with `sumsRows=84`. All three steps
-`EXIT=0` and every artefact `fresh=True` (api mtime 08:17:46, web 08:18:22).
-Note that the dev hosts (`Orbit.Api` on 5080, `Orbit.Web` on 5180) stayed up for the whole run: the chain header says
-«Stop Orbit.Web before starting it», but every step here publishes `-c Release`, and a Release publish touches
-neither the Debug output nor the loaded assemblies — measured, not assumed.
+Measured output of the current cut (chain 2026-12-13 15:09:50 → 15:21:13, the `1.0-17` / `1.0.17` run, log
+`builds/chain-drawer-14050922-150950.log`; its tree adds the dashboard conversion-funnel card to what `1.0-16`
+shipped — messaging, demo mode, the relationship graph, one sentence per error): `builds/linux/api/Orbit.Api`
+**60,375,165 B `856ef36a5485d314d801781ef3c036fc68f6dc0b23c8683dc0dfa720af101863`** (mtime 15:10:44) and
+`builds/linux/web/Orbit.Web` **53,065,640 B `f387385c309379e758e7b5acf8e1be83c644a6c76a919f5b26f38e915df7170f`**
+(mtime 15:11:45). Both moved, even though only `Orbit.Ui` really changed this time: the API is re-published on every
+run precisely so a server-side edit can never ride along unrebuilt, which is the whole point of the script header.
+`builds/linux.zip` **101,165,748 B `93b96a18655c44768ed1bcf88478e8687395f85f5bb5d4d78f4105e4531c88ef`**
+(`zipEntries=79`, `backslashEntries=0`, `EXCLUDED api\appsettings.Development.json`), `builds/linux/SHA256SUMS.txt`
+8,230 B `30f3fbd0eae304f60f04696a015fe90d78c138225cabeda56e87beb058b41fec` with `sumsRows=78`. All six steps
+`EXIT=0`, every artefact `fresh=True`, `RUNTIMEFRAMEWORKVERSION=10.0.16`, and no `error` / `warning CS` /
+`Build FAILED` line anywhere in the log. `sumsRows=78` is not a regression against the 84 of `1.0-15`: the sheet was
+diffed against the tree file by file (78 files under `builds/linux`, 78 rows, empty diff in both directions), so the
+count describes what the publish emitted rather than what was dropped — compare a deployed tree, never a row count.
+Note that this run began with both dev hosts stopped, as the chain header asks; the `1.0-15` run left `Orbit.Api`
+(5080) and `Orbit.Web` (5180) up for the whole chain and still measured correct, because every step here publishes
+`-c Release`, and a Release publish touches neither the Debug output nor the loaded assemblies — measured, not assumed.
 The historical wrinkle that still needs a human check: a `linux-web` step can find the single file already up to date
 (published moments earlier from the same tree) and MSBuild skips the bundling, printing `fresh=False` for an artefact
 that is in fact correct. Freshness is therefore never proven by the clock alone — see the stylesheet rule below.
@@ -81,15 +83,16 @@ file, but its `wwwroot` rides along as loose files under `web/wwwroot/_content/O
 therefore leaves `web/Orbit.Web` byte-identical and only
 `web/wwwroot/_content/Orbit.Ui/css/orbit-ui.css` moves — checking the binary hash alone would report "nothing
 changed" on a stylesheet fix. `SHA256SUMS.txt` covers the loose file, so `sha256sum -c` is the honest check.
-**The precompressed siblings move with it and must be checked too**: the `1.0-15` run wrote
-`orbit-ui.css` 69,566 B `c64ebf271a8f4ea0d68b4ee28a5c7e3694d9b2f3f1af43f105632494f9c9a23d`,
-`orbit-ui.css.gz` 18,265 B `b02b1f63d82cb500377bd74c5c15c017b31605e69711618d8d14fb539bd68057` and
-`orbit-ui.css.br` 15,521 B `dfbad86dc0be49e73aca85045f645fc522387d8d2263adccaf818ca3f2833724`
-(rows in the 84-row `SHA256SUMS.txt`); the loose file hashes exactly like
-`src/Orbit.Ui/wwwroot/css/orbit-ui.css` and **both** siblings decode byte-identical to it (measured `True`/`True`,
-69,566 B each) — nginx on the box can serve the compressed variant, so a stale `.gz`
-would ship the old layout while the loose file looked correct. The sheet grew from the 67,750 B of `1.0-14` because
-of the demo banner (`.demo-strip`, §6.1); `.demo-strip` is present in the packaged copy, verified in the same pass.
+**The precompressed siblings move with it and must be checked too**: the `1.0-17` run wrote
+`orbit-ui.css` 70,286 B `f72a6fe6133e00ecb4b164723b02a110997e9fcd107814a29cbb8e19a303b1a4`,
+`orbit-ui.css.gz` 18,535 B `1da81d42f45ee0068de5448aa4a431588e027d878de0cce686206917fdecb05d` and
+`orbit-ui.css.br` 15,726 B `b4944aa37af525d07c165f0701e4c835bfb8b29b45e87a89607feed3d4a811cd`
+(rows in the 78-row `SHA256SUMS.txt`); the loose file hashes exactly like
+`src/Orbit.Ui/wwwroot/css/orbit-ui.css` and **both** siblings decode byte-identical to it, re-measured for this cut
+through `GZipStream` and `BrotliStream` — 70,286 B and `f72a6fe6…` for each. nginx on the box can serve the
+compressed variant, so a stale `.gz` would ship the old layout while the loose file looked correct. The stylesheet
+did not grow in this cut (the funnel card is Razor only): the copy under `builds/windows/app` still carries mtime
+10:32:20, *older* than the 15:18 publish, and that is fine — hash identity is the proof, the clock is not.
 
 The same pass also proves the *code* rather than trusting the archive. A single-file bundle compresses its payload,
 so nothing inside `Orbit.Api` is greppable — exactly the limit already written down for the APK in §2 — and the
@@ -273,6 +276,14 @@ only way to see the inner exception (the Java-side `FATAL EXCEPTION` truncates i
 build tree so a rebuild does not sweep it away:
 
 ```bash
+builds/android/orbit-1.0-17-arm64-release.apk   # 37,165,979 B — no R8, staged 2026-12-13 15:18
+sha256 1b700b56479ec15142fbb70f0787cf3e01ff4c0599969bb7d1c052dc6325925f
+builds/android/orbit-1.0-17.aab                 # 36,705,865 B — same run, 15:17
+sha256 fac6cc83969355da6279a9c0dc4d0e6bf1d2a0ee80bab2893b2f0f605e42db98
+builds/android/orbit-1.0-16-arm64-release.apk   # 37,165,979 B — no R8, staged 2026-12-13 11:06
+sha256 a07cca0bd84a7f370cd40c4dea1cc5bbeac939eb8bff18058adba258ebc2f348
+builds/android/orbit-1.0-16.aab                 # 36,705,196 B — same run, 11:05
+sha256 40290e950175e0659a59c360eb52de732bf67f747626373104ddd56d918f17f8
 builds/android/orbit-1.0-15-arm64-release.apk   # 37,153,691 B — no R8, staged 2026-12-13 09:02
 sha256 1508a5338871846831d93e65746302c41bc263d6a202b533d3838f112147ea95
 builds/android/orbit-1.0-15.aab                 # 36,693,621 B — same run, 09:02
@@ -282,6 +293,24 @@ sha256 904999f853d321ef4b503e17db4fce559fc6140e99b2caacb09554d268c0fe5f
 builds/android/orbit-1.0-14.aab                 # 37,146,146 B — same run, 17:48
 sha256 dd335785ab0a6b7ab49099eb702f8c011b8dbfc23de8f0cb28cf4b2848895874
 ```
+
+`1.0-17` is `versionCode 17` and the first client carrying the **conversion funnel card on the dashboard**
+(`src/Orbit.Ui/Pages/Home.razor`). Its APK is 37,165,979 B — the same *size* as `1.0-16`'s package and a different
+hash, which is exactly why size is never the proof. The card is proven by the `Body` literal of its empty state
+sitting at offset 596,000 of the UTF‑16 `#US` heap of the assembly the package consumed
+(`src/Orbit.Maui/obj/Release/net10.0-android/android/assets/arm64-v8a/Orbit.Ui.dll`, 1,425,408 B, mtime 15:15:32,
+`apkMtime=15:18:08`, so `dllBeforeApk=True`); the same literal is at 1,528,158 of the `win-x64` publish assembly
+(3,842,048 B, 15:19:20) that `orbit-1.0.17-win-x64-setup.exe` wrapped at 15:21:01. On the `1.0-17` APK
+`builds/check-packaged-css.ps1` reports `entry=70286 chars=70161`, `source=70286B identical=True`, packaged and source
+sha256 both `f72a6fe6…a303b1a4`, the scoped bundle `Orbit.Ui.7z709ys2of.bundle.scp.css` at 18,454 B with all seven
+`RelationshipGraph` needles `True`, plus `GONE picker min-inline-size: 100% => True` and `GONE cards space-between
+=> True`; `builds/check-packaged-razor.ps1` returns every literal `True` and no `False`. A caveat that cost a false
+alarm here: Razor keeps **attribute** string literals in `#US`, but not markup *text* nodes, so a Persian label written
+as element content (the card's «گزارش کامل» link) measures `-1` even in a correct build — established by running the
+same search against labels that predate this change. Standing needles are attribute literals.
+
+`1.0-16` is `versionCode 16`, the client twin of the §1.0.1 cut that shipped the messaging channels, demo mode, the
+relationship graph and the one-sentence error rule; nothing iOS-side was built for it.
 
 `1.0-15` is `versionCode 15` (`aapt2 dump badging`: package `ir.admetrix.orbit`, `versionName 1.0`,
 `platformBuildVersionCode 36`) and is the client twin of the server cut in §1.0.1: the demo seat on the login
@@ -334,7 +363,7 @@ and expects `/device` and «تغییر نشانی» to be **absent** from `Orbit
 2026-12-12 (1,509,376 B): all five needles `True`, both retired strings `GONE => True`. Two cuts before `1.0-11` were thrown away for exactly that
 reason — the `1.0-9` run of 09:29 and the `1.0-10` run of 09:54 both started before their CSS edit landed (09:27 and
 10:09), so each packaged the *previous* stylesheet while its own mtime looked fresh. An earlier `60,353` figure in
-this section was a character count, not a size. `1.0-1` … `1.0-14` stay on disk; send `1.0-15` to anyone holding an
+this section was a character count, not a size. `1.0-1` … `1.0-16` stay on disk; send `1.0-17` to anyone holding an
 earlier one, because Android refuses a same-or-lower `versionCode`.
 
 **Which .NET runtime the clients ship, and why it is not the server's number.** §1.0.1 pins the linux bundles to
@@ -565,10 +594,13 @@ Nothing is trusted from the csproj afterwards: the job unzips the produced `.ipa
 `env.BUNDLE_ID` (`anardoni.export.orbit`; the Android package `ir.admetrix.orbit` is deliberately different), and
 `CFBundleVersion` / `CFBundleShortVersionString` /
 `CFBundleDisplayName` are taken from the built app rather than guessed. Artefacts are named for that pair, so the
-iOS file sits next to the Android one: `Orbit-iOS-1.0-14-AdHoc.ipa` (verified pattern: the extraction commands
-against the current csproj return display `1.0`, build `14` — `<ApplicationVersion>14</ApplicationVersion>`, stamped
-by `build-android.ps1 -Ver 1.0-14`). `codesign --verify --deep --strict` runs on the
-bundle before anything is uploaded.
+iOS file sits next to the Android one: `Orbit-iOS-1.0-17-AdHoc.ipa` (verified pattern: the extraction commands
+against the current csproj return display `1.0`, build `17` — `<ApplicationVersion>17</ApplicationVersion>`, stamped
+by `build-android.ps1 -Ver 1.0-17`). `codesign --verify --deep --strict` runs on the
+bundle before anything is uploaded. Because the job reads the version out of the checkout, an iOS cut can only be
+built from a commit that is already on `main`: the last run recorded in this file still carried build `14`, so
+`1.0-15` … `1.0-17` have Android and desktop packages on disk and no `.ipa` yet — each one needs its own
+`workflow_dispatch`.
 
 OTA serving is the part that lives outside the runner. The second artefact is a zip containing `ios/` with
 `Orbit.ipa` (fixed name, so old links keep working), `manifest.plist`, `index.html`, `orbit-logo.svg` and the
@@ -837,6 +869,17 @@ found it already stamped, so the identity proof here is `exe=1.0.14.0` + the `SE
 talks to the hosted API, so the webhook dispatcher, the OS event record and
 `/api/mcp` run where `Orbit.Api` runs, not inside this installer.
 
+`1.0.17` is the desktop twin of Android `1.0-17` and of the §1.0.1 server cut: the dashboard funnel card is the only
+behavioural difference from `1.0.16`, and the setup proves it the same way — the literal is in
+`src/Orbit.Maui/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/Orbit.Ui.dll` (3,842,048 B, 15:19:20) while
+the installer was wrapped at 15:21:01. Measured 2026-12-13: `builds/windows/latest-win.log` carries `START=15:18:10`,
+`PUBLISH-EXIT=0`, `ROBOCOPY-EXIT=1`, `bytes=299,004,703`, `END=15:19:43`; the chain log carries
+`compile … /DMyAppVersion=1.0.17` and `WARNING setup.exe FileVersion=1.0.17` — Inno re-reading the built binary, which
+is how this file checks the number instead of trusting the `.iss`. The packaged stylesheet under `builds/windows/app`
+is 70,286 B `f72a6fe6…a303b1a4`, the same hash as the APK entry and the loose file in the linux bundle. The previous
+cut shipped setup 80,841,369 B at 11:09 and zip 116,676,399 B, so `1.0.17` grew by 12 KB and 4 KB —
+which is what a Razor-only change costs, against the 14.7 MB jump recorded for `1.0.15` below.
+
 `1.0.15` is the desktop twin of Android `1.0-15` and of the server cut in §1.0.1 — demo mode, the sms.ir/Resend
 messaging channels, the MCP registration guard. Measured 2026-12-13: `builds\windows\latest-win.log` carries
 `START=09:04:10`, `PUBLISH-EXIT=0`, `ROBOCOPY-EXIT=3` (a mirror that copied files, under the 8 threshold),
@@ -856,6 +899,10 @@ The runtime band this installer ships is **10.0.15**, not the server's 10.0.16, 
 changed nothing.
 
 ```
+builds/windows/orbit-1.0.17-win-x64-setup.exe  # 80,853,663 B — sha256 74a81b9578051ed2e6627b5e3ec46b1cad898dafb1d5e3fae83ea5dfc6c2c4c7
+builds/windows/orbit-1.0.17-win-x64.zip        # 116,680,538 B — sha256 4e762eb355241f8a677e6457ff98561f339eb829b4aa536b5cabc2ab2a5596da
+builds/windows/orbit-1.0.16-win-x64-setup.exe  # 80,841,369 B — sha256 8cc7f38c6f198c1d4c3878e9bcdf3e4d793c991918d7ff91b4e0802912a3ebd2
+builds/windows/orbit-1.0.16-win-x64.zip        # 116,676,399 B — sha256 9055b89217378fd4eed19265a13513ea5272e49f63b3ab07eaacea158a679bc7
 builds/windows/orbit-1.0.15-win-x64-setup.exe  # 80,812,427 B — sha256 a94700d30a0c0e74aa076abc0846ceeda27faa0b18fea88bd87f82248aa8a926
 builds/windows/orbit-1.0.15-win-x64.zip        # 116,620,175 B — sha256 e6a087301ebb0b37a2e7faa693017ede5561c1d7569f487c8c4b914f94bc71ea
 builds/windows/orbit-1.0.14-win-x64-setup.exe  # 66,146,090 B — sha256 9fba4e0a180e569fb160bce451c0e41168cf0883d87232e85d69afd88dc46202

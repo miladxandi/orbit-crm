@@ -14,7 +14,7 @@ business-rule text are Persian as well. This documentation is in English for dev
 
 | Module | What it does | Where |
 |---|---|---|
-| Dashboard | KPI cards, charts and overdue counters for the caller's data scope; defaults to the current UTC month | `DashboardController`, `DashboardService`, `Pages/Home.razor` |
+| Dashboard | KPI cards, charts, overdue counters and the conversion funnel for the caller's data scope; defaults to the current UTC month | `DashboardController`, `DashboardService`, `Pages/Home.razor`, `Components/FunnelChart.razor` |
 | Leads | Capture, qualification, status, follow-up date, assignment, duplicate check | `LeadsController`, `LeadService`, `Pages/Leads.razor`, `LeadDetail.razor` |
 | Lead conversion | Turns a lead into a customer (+ person) and optionally a deal, re-owns notes/calls/tasks, closes the lead | `POST /api/leads/{id}/convert`, `LeadService.ConvertAsync` |
 | Customers (accounts) | Corporate or individual book of customers, status, industry, national/tax id, assignment | `AccountsController`, `AccountService`, `Pages/Customers.razor` |
@@ -27,7 +27,7 @@ business-rule text are Persian as well. This documentation is in English for dev
 | Activities & timeline | Combined feed and per-record timeline; every entry links the records it touched | `ActivitiesController`, `ActivityService`, `Pages/Activities.razor`, `Components/Timeline.razor` |
 | Notes | Pinned note wall per record, capped at 8000 characters | `NotesController`, `NoteService` |
 | Attachments | Upload/download per lead, account, contact or deal; 20 MB per file, extension allow-list, Guid file names | `AttachmentsController`, `AttachmentService` |
-| Reports | Summary, leads by source, deals by stage, team performance, call activity, funnel, won/lost | `ReportsController`, `ReportService`, `Pages/Reports.razor` |
+| Reports | Summary, leads by source, deals by stage, team performance, call activity, funnel, won/lost | `ReportsController`, `ReportService`, `Pages/Reports.razor`, `Components/FunnelChart.razor` |
 | Export | CSV or Excel (SpreadsheetML 2.03) for six report kinds | `GET /api/reports/export` |
 | Team & permissions | Logins, roles, manager tree, per-user permission overrides | `TeamController`, `TeamService`, `Orbit.Domain/Identity/User.cs` |
 | Audit log | One row per changed entity with a field-level diff, actor, IP and time | `AuditSaveChangesInterceptor`, `GET /api/team/audit` |
