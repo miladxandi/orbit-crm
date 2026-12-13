@@ -557,8 +557,13 @@ verify on this one — the next «ورود» is a plain login rather than a conf
 
 ```bash
 dotnet publish src/Orbit.Maui/Orbit.Maui.csproj -f net10.0-ios -c Release -r ios-arm64 \
-  -p:TargetFrameworks=net10.0-ios -p:BuildIpa=true -p:MtouchLink=None
+  -p:BuildIpa=true -p:MtouchLink=None
 ```
+
+No `-p:TargetFrameworks=…` (plural) here, and none in the workflow either: it is a global property, so it also lands on
+`Orbit.Ui`/`Orbit.Domain`/`Orbit.ApiClient`/`Orbit.Application` and breaks their restore with `NETSDK1005` (measured).
+`-f net10.0-ios` alone is what selects the target; a multi-target project on a Mac-only box is narrowed by editing
+`<TargetFrameworks>` in the local checkout, which is what the runner does.
 
 `Release|net10.0-ios` sets `CodesignKey` to `$(AppleOrbitDistributionIdentity)`
 (default `iPhone Distribution: Behzat Sardan (A6DYFKCNMF)`),
@@ -570,14 +575,20 @@ dotnet publish src/Orbit.Maui/Orbit.Maui.csproj -f net10.0-ios -c Release -r ios
 `com.anardonii.orbit` / the identity above / `anardoni_export`. One trap that pass exposed: the iOS SDK reads the
 profile from **`CodesignProvision`** only (`Xamarin.Shared.targets` passes `ProvisioningProfile="$(CodesignProvision)"`
 to the signing task), so a property literally named `ProvisioningProfile` in a csproj is silently ignored and mtouch
-guesses. Trimming stays off here too, but the two properties have to be read together: **`MtouchLink=None` is what
-actually disables linking** (`Xamarin.Shared.Sdk.Trimming.props:78` → `_LinkMode=None` → `TrimMode=copy`, and every
-managed dll is copied verbatim at `Xamarin.Shared.Sdk.targets:773`), while **`PublishTrimmed` must stay `true`** — as
-soon as a RID is set with a Mac attached, `Xamarin.Shared.Sdk.targets:320-326` rejects any other value. The earlier
-claim in this file was wrong and the first Actions run proved it: run #1 (Microsoft.iOS.Sdk **26.5.10318**, Xcode
-26.6, workload set 10.0.401) died 4 s into `dotnet publish` with *"iOS projects must build with PublishTrimmed=true.
-Current value: false"*; `Release|net10.0-ios` in the csproj now reads `true` and the workflow passes
-`-p:PublishTrimmed=true -p:MtouchLink=None`, so the shipped app is still untrimmed.
+guesses. Trimming stays off here too, and the way to switch it off is **`MtouchLink=None` on its own** — nothing else.
+`Xamarin.Shared.Sdk.Trimming.props:62` turns that into `_LinkMode=None`, line 68 forces `TrimMode=copy` so every
+managed dll is copied verbatim, and the `_ComputePublishTrimmed` target in `Xamarin.Shared.Sdk.targets` then defaults
+`PublishTrimmed` to `false` *because there is nothing for the trimmer to do* (`_CanSkipTrimmer`), which skips the
+trimmer process outright. Two claims this file used to make were wrong and cost two runs: `PublishTrimmed` must **not**
+be `true` — the “iOS projects must build with PublishTrimmed=true” error is explicitly waived while `_CanSkipTrimmer`
+holds, and the SDK’s own error text says to «Set ‘MtouchLink=None’ instead to disable trimming for all assemblies»;
+nor is passing it harmless — the same block rejects *any* explicit `PublishTrimmed` while `PublishAot` is not `true`,
+and `PublishTrimmed=true` together with `MtouchLink=None` is the worst of both: `TrimMode=copy` removes zero bytes yet
+ILLink still walks the entire graph. That is exactly what killed run 49112172258: `Optimizing assemblies for size` at
+12:57:38, `IL stripping assemblies` at 12:58:27, then 57 minutes of silence until the 60-minute job timeout cancelled
+it with no IPA. `Release|net10.0-ios` in the csproj and the workflow now leave `PublishTrimmed` unset, `MtouchLink=None`
+does the work, the job ceiling is 90 minutes, and the build step asks the installed pack what it resolved
+(`-t:_ComputePublishTrimmed -getProperty:PublishTrimmed,…`) so the claim is measurable in the log rather than in prose.
 
 The workflow, in one line per gate: it selects the newest real `Xcode_*.app` and repairs the `MacOSX.sdk` symlink,
 installs SDK `10.0.401` and *overwrites `global.json` in its own checkout* (the repository pin is `10.0.301` +
@@ -599,7 +610,12 @@ to kill every run is now clean. The same run surfaced the *next* failure, which 
 for `net10.0-ios` only, and the inner build then asked for `net10.0` — four `NETSDK1005` errors ten seconds into
 `dotnet publish`. The job now limits `<TargetFrameworks>` inside its own checkout instead (the same runner-local
 trick it already uses for `global.json`) and no longer passes the property, so the referenced libraries keep
-`net10.0`.
+`net10.0`. The dispatch that followed is the furthest the pipeline has ever got, and it settles the signing question:
+after `Orbit.Ui -> …dll` the SDK printed `Detected signing identity:` with `Code Signing Key: "iPhone Distribution:
+Behzat Sardan (A6DYFKCNMF)"`, `Provisioning Profile: "anardoni_export" (a4615cde-181d-4683-8cfd-83d7aae23e95) -
+25 entitlements`, `Bundle Id: com.anardonii.orbit` and `App Id: A6DYFKCNMF.com.anardonii.orbit`. Certificate, profile
+and bundle id therefore already agree — no Apple-side object is blocking an Ad-Hoc build; what was left was purely a
+build-time cost, and it is the trimming described above.
 
 Nothing is trusted from the csproj afterwards: the job unzips the produced `.ipa` and reads
 `Payload/*.app/Info.plist`, so the **bundle identifier that ships** is compared with the workflow's own
@@ -665,10 +681,12 @@ Outstanding, on the Apple developer account rather than in the repository (state
    certificate's SHA‑1 appears in the profile's `DeveloperCertificates`. A profile whose `get-task-allow` is `true`
    (Development) is no longer fatal: the job warns, keeps the `Orbit-iOS-…-development.ipa` name, and still uploads, so
    there is always an artefact — but it must go onto the phone through Xcode or Apple Configurator, not `itms-services`.
-   For a clean OTA install the Apple account still owes an **Ad-Hoc** profile on App ID `com.anardonii.orbit` (or the
-   `com.anardonii.*` wildcard) that contains the UDID of every test iPhone, is signed with the same
-   `iPhone Distribution: Behzat Sardan (A6DYFKCNMF)` certificate that is inside the `.p12`, and carries
-   `get-task-allow = false`. The older profile run #1 was fed (`WildAd`, `UUID 6816c544-afda-4a71-915e-112ddc3323b5`,
+   The follow-up dispatch (run 49112172258, same day) then **disproved the “the account owes a new profile” note that
+   used to sit here**: nothing on the Apple side is missing. `anardoni_export` is a genuine Ad-Hoc profile — the SDK
+   itself accepted it at signing time (`get-task-allow=false`, 2 registered devices, `DeveloperCertificates` contains
+   the `.p12` identity, `App Id: A6DYFKCNMF.com.anardonii.orbit`, 25 entitlements). The only thing still to confirm
+   from Apple is that *your* test iPhone’s UDID is one of those two devices; if it is not, add it in the developer
+   portal and regenerate the same profile. The older profile run #1 was fed (`WildAd`, `UUID 6816c544-afda-4a71-915e-112ddc3323b5`,
    `8JWK38Z6S3.*`, 2 devices) stays refused: wrong team and expired **2026-07-31**.
 3. Three repository secrets, in **Settings → Secrets and variables → Actions → New repository secret** (not the
    *Variables* tab, and not in another repo): `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`,
@@ -679,7 +697,8 @@ Outstanding, on the Apple developer account rather than in the repository (state
 4. The repository and trigger — **done**: the tree is pushed to `github.com/miladxandi/orbit-crm` (branch `main`)
    with the workflow inside it, and a manual run reaches the build step in about 40 s.
 5. The store-facing loosening before any App Store submission: the clear-text exceptions above (§1.1 note) have to
-   go, and the `MtouchLink=None` / no-trim pair needs a real device run before it is switched on.
+   go, and the untrimmed `MtouchLink=None` build needs a real device run before linking is switched on (an App Store
+   build wants `MtouchLink=SdkOnly`, or `Full` with AOT — and `PublishTrimmed` still stays unset so the pack derives it).
 
 ### 1.2 Brand mark and icons
 

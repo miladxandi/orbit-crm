@@ -116,13 +116,16 @@
     <CodesignProvision>$(AppleOrbitProvisioningProfile)</CodesignProvision>
     <BuildIpa>true</BuildIpa>
     <!--
-      MtouchLink=None is what keeps the app untrimmed (Xamarin.Shared.Sdk.Trimming.props:78 makes _LinkMode=None,
-      which forces TrimMode=copy and copies every managed dll). PublishTrimmed must still read true: with a RID set
-      on a Mac, Xamarin.Shared.Sdk.targets:320-326 errors out on any other value ("iOS projects must build with
-      PublishTrimmed=true", measured on Microsoft.iOS.Sdk 26.5.10318). Here true does not mean trimming.
+      MtouchLink=None keeps the app untrimmed (Xamarin.Shared.Sdk.Trimming.props:62 makes _LinkMode=None,
+      which forces TrimMode=copy at line 68, so every managed dll is copied).
+      PublishTrimmed is deliberately NOT set here, and must not be passed on the command line either:
+      Xamarin.Shared.Sdk.targets (_ComputePublishTrimmed) only defaults PublishTrimmed to false when the value
+      is still empty AND _CanSkipTrimmer holds (_LinkMode=None + TrimMode=copy). Any explicit value defeats that
+      skip, and the same block rejects an explicit PublishTrimmed when PublishAot is not true. Setting it to true
+      here was the real cost: run 49112172258 (Microsoft.iOS.Sdk 26.5.10318) logged copy-mode trimming, spent
+      57 silent minutes in "IL stripping assemblies", and hit the job timeout without producing an IPA.
     -->
     <MtouchLink>None</MtouchLink>
-    <PublishTrimmed>true</PublishTrimmed>
     <RunAOTCompilation>false</RunAOTCompilation>
     <PublishAot>false</PublishAot>
     <Optimize>true</Optimize>

@@ -87,7 +87,7 @@ jobs:
   build-ios:
     name: Build & Sign IPA
     runs-on: macos-26          # این ایمیج فقط Xcode 26.0.1 تا 26.6 را دارد (Xcode 27 هنوز فقط preview است)
-    timeout-minutes: 60        # بدون AOT بیلد معمولاً زیر ۲۰ دقیقه است
+    timeout-minutes: 90        # بدون AOT و بدون trim معمولاً زیر ۲۰ دقیقه؛ سقفِ ۶۰ دقیقه‌ای در run 49112172258 خورد
 
     steps:
       - name: Checkout
@@ -493,13 +493,20 @@ jobs:
       #  - از «dotnet publish» استفاده می‌کنیم: self-contained بودنِ بیلدِ دستگاه لازم است.
       #  - «-r ios-arm64» ضروری است: بدون RID صریح، ILLink در .NET 10 به اشتباه RID میزبان (osx-arm64)
       #    را جست‌وجو می‌کند و خطای IL1032 می‌دهد.
-      #  - MtouchLink=None is what actually keeps the app untrimmed: Xamarin.Shared.Sdk.Trimming.props:78 turns it
-      #    into _LinkMode=None, which forces TrimMode=copy and copies every managed dll (Xamarin.Shared.Sdk.targets:773).
+      #  - MtouchLink=None keeps the app untrimmed: Xamarin.Shared.Sdk.Trimming.props:62 turns it into
+      #    _LinkMode=None, which forces TrimMode=copy (line 68) so every managed dll is copied.
       #    BlazorWebView and System.Text.Json use reflection here, so linking stays off until a real device run proves
       #    a trimmed build clean - the same reason R8 is off on Android.
-      #  - PublishTrimmed must stay true: once a RID is set and the Mac is attached, Xamarin.Shared.Sdk.targets:320-326
-      #    rejects any other value with "iOS projects must build with PublishTrimmed=true" (measured on Microsoft.iOS.Sdk
-      #    26.5.10318, run #1). Here true does not mean trimming; MtouchLink=None does the disabling.
+      #  - PublishTrimmed must NOT be passed at all. Measured in run 49112172258 (Microsoft.iOS.Sdk 26.5.10318):
+      #    passing "-p:PublishTrimmed=true" together with MtouchLink=None is the worst of both - TrimMode=copy
+      #    removes zero bytes but ILLink still analyses the whole graph. The step logged «Optimizing assemblies
+      #    for size» at 12:57:38, «IL stripping assemblies» at 12:58:27, then nothing for 57 minutes until the
+      #    60-minute job timeout cancelled it. The pack's own contract (Xamarin.Shared.Sdk.targets, target
+      #    _ComputePublishTrimmed) is: _CanSkipTrimmer=true when _LinkMode=None And TrimMode=copy, and then
+      #    PublishTrimmed is defaulted to false ONLY if it is still empty - so leaving it unset is what actually
+      #    skips the trimmer. That same block also rejects an explicit PublishTrimmed whenever PublishAot is not
+      #    true, and its "must build with PublishTrimmed=true" error is skipped while _CanSkipTrimmer holds; the
+      #    error text itself instructs «Set 'MtouchLink=None' instead to disable trimming for all assemblies».
       #  - CodesignProvision با UUID داده می‌شود تا فاصله و نام‌های فارسی پروفایل بهانه نشوند.
       #  - NuGetAudit=false: همان پرچمی که در بیلد اندروید هم لازم است.
       - name: Build Ad-Hoc IPA (Release, بدون AOT)
@@ -535,6 +542,21 @@ jobs:
             exit 1
           fi
 
+          # --- شاهدِ ارزان برای همان قراردادِ بالا (فقط لاگ؛ در مسیر بیلد دخالت ندارد) ---
+          # از خودِ پکِ iOS روی همین رانر می‌پرسیم با MtouchLink=None چه مقدار PublishTrimmed می‌سازد.
+          # اگر «false» بود، مرحله‌ی IL stripping کلاً اجرا نمی‌شود. خطا در این پرس‌وجو بی‌ضرر است.
+          TRIM_PROBE=$(dotnet msbuild "$CSPROJ" \
+            -p:TargetFramework=net10.0-ios \
+            -p:Configuration=Release \
+            -p:RuntimeIdentifier=ios-arm64 \
+            -p:MtouchLink=None \
+            -t:_ComputePublishTrimmed \
+            -getProperty:PublishTrimmed \
+            -getProperty:_LinkMode \
+            -getProperty:TrimMode \
+            -getProperty:_CanSkipTrimmer 2>&1) || TRIM_PROBE='probe failed (بی‌اهمیت)'
+          echo "trim probe: $(printf '%s' "$TRIM_PROBE" | tr '\n\r' '  ' | cut -c1-400)"
+
           # do_publish فقط پرچم‌های امضا را متفاوت می‌گیرد: مسیر «بدون امضا» باید همان
           # تنظیماتِ تولید را امتحان کند، نه مجموعه‌ای ناقص از آن‌ها. $1 عمداً بدون کوتیشن
           # باز می‌شود چون چند پرچم است.
@@ -548,7 +570,6 @@ jobs:
               -p:BuildIpa=true \
               -p:RunAOTCompilation=false \
               -p:PublishAot=false \
-              -p:PublishTrimmed=true \
               -p:MtouchLink=None \
               $1 \
               -p:NuGetAudit=false
