@@ -19,12 +19,19 @@ public class AuthService(
     OrbitDbContext db,
     ICurrentUser currentUser,
     TokenService tokens,
+    IDemoMode demo,
     IOptions<AuthOptions> options) : ServiceBase(db, currentUser), IAuthService
 {
     /// <summary>One message for "no such user" and "wrong password", so accounts cannot be probed.</summary>
     private const string InvalidCredentials = "نام کاربری یا رمز عبور نادرست است.";
 
     private const string StaleSession = "این نشست دیگر معتبر نیست؛ لطفاً دوباره وارد شوید.";
+
+    /// <summary>
+    /// Only reachable when <c>IS_DEMO</c> is on but the database holds no active account to hand out. It is a
+    /// deployment mistake, not something a visitor can fix, so it says who has to act.
+    /// </summary>
+    private const string DemoUnprepared = "این پایگاه داده برای نسخه نمایشی آماده نشده است؛ با مدیر سیستم تماس بگیرید.";
 
     private const int MinPasswordLength = 8;
 
@@ -41,11 +48,24 @@ public class AuthService(
 
     private readonly AuthOptions _options = options.Value;
     private readonly PasswordHasher<User> _hasher = new();
+    private readonly IDemoMode _demo = demo;
 
     public async Task<LoginResponseDto> LoginAsync(LoginRequest request, string ipAddress,
         CancellationToken ct = default)
     {
         var identifier = (request.UserNameOrEmail ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (_demo.Enabled)
+        {
+            // A demo visitor has no credential to prove, so the form only picks a seat: a name that matches a
+            // real account opens that account, anything else opens the role chosen on the login screen. The
+            // session row is the single write a demo is allowed, and it is exempt in the save guard.
+            var guest = await DemoUserAsync(request.DemoRole, identifier, ct)
+                        ?? throw new ForbiddenException(DemoUnprepared);
+
+            return await IssueSessionAsync(guest, ipAddress, AccessTokenMinutesFor(request.Client), null, ct);
+        }
+
         if (identifier.Length == 0) throw new ForbiddenException(InvalidCredentials);
 
         // Comparison on both columns in one round trip; LOWER() keeps sign-in case insensitive
@@ -72,6 +92,35 @@ public class AuthService(
 
         return await IssueSessionAsync(user, ipAddress, AccessTokenMinutesFor(request.Client), null, ct);
     }
+
+    /// <summary>
+    /// The seat a demo visitor is given. Known accounts win over the role choice so that typing a teammate's
+    /// name still shows that teammate's workspace, and the role decides the fallback: the three seeded seats
+    /// deliberately own different slices of the data, which is the only way a visitor can see how scoping
+    /// changes the same pages.
+    /// </summary>
+    private async Task<User?> DemoUserAsync(string? requestedRole, string identifier, CancellationToken ct)
+    {
+        if (identifier.Length > 0)
+        {
+            var named = await UsersWithPermissions()
+                .FirstOrDefaultAsync(u => u.IsActive && (u.UserName.ToLower() == identifier ||
+                                                         u.Email.ToLower() == identifier), ct);
+            if (named is not null) return named;
+        }
+
+        var role = DemoSeatRole(requestedRole);
+        return await UsersWithPermissions().FirstOrDefaultAsync(u => u.IsActive && u.Role == role, ct)
+               ?? await UsersWithPermissions().FirstOrDefaultAsync(u => u.IsActive, ct);
+    }
+
+    /// <summary>What the login screen's role picker sends; anything unrecognised is the smallest seat.</summary>
+    private static UserRole DemoSeatRole(string? requested) => requested?.Trim().ToLowerInvariant() switch
+    {
+        "administrator" or "admin" => UserRole.Administrator,
+        "manager" or "salesmanager" or "sales-manager" => UserRole.SalesManager,
+        _ => UserRole.SalesRepresentative
+    };
 
     /// <summary>
     /// Hands out a new refresh token and retires the presented one. Rotation means a leaked token
@@ -129,6 +178,13 @@ public class AuthService(
 
         return ToDto(user, MergePermissions(user.Role, user.Permissions));
     }
+
+    /// <summary>
+    /// Nothing is secret here and nothing needs a session: the login screen asks before it decides whether a
+    /// password field is worth filling in.
+    /// </summary>
+    public Task<AuthInfoDto> InfoAsync(CancellationToken ct = default)
+        => Task.FromResult(new AuthInfoDto(_demo.Enabled, _demo.Enabled ? _demo.Notice : null));
 
     /// <summary>
     /// Self-service password change. Other devices lose their refresh tokens on purpose: the new

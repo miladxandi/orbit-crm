@@ -4,6 +4,7 @@ using Orbit.Application.Dtos;
 using Orbit.Domain.Crm;
 using Orbit.Application;
 using Orbit.Application.Common;
+using Orbit.Domain.Common;
 
 namespace Orbit.Infrastructure;
 
@@ -88,9 +89,10 @@ public class MoneyConverter(OrbitDbContext db, IMemoryCache cache) : IMoneyConve
     public decimal Convert(decimal amount, string fromCode, string toCode)
     {
         if (string.Equals(fromCode, toCode, StringComparison.OrdinalIgnoreCase)) return amount;
-        var from = Find(fromCode) ?? throw new InvalidOperationException($"ارز {fromCode} تعریف نشده است.");
-        var to = Find(toCode) ?? throw new InvalidOperationException($"ارز {toCode} تعریف نشده است.");
-        if (to.ToDefaultRate == 0m) throw new InvalidOperationException($"نرخ ارز {toCode} تنظیم نشده است.");
+        var from = Find(fromCode) ?? throw new BusinessRuleException($"ارز {fromCode} تعریف نشده است.");
+        var to = Find(toCode) ?? throw new BusinessRuleException($"ارز {toCode} تعریف نشده است.");
+        if (to.ToDefaultRate == 0m)
+            throw new BusinessRuleException($"نرخ ارز {toCode} تنظیم نشده است.");
         return amount * from.ToDefaultRate / to.ToDefaultRate;
     }
 

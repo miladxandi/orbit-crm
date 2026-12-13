@@ -370,4 +370,175 @@ public sealed class RelationshipTests : IAsyncLifetime
         Assert.Equal(0, await _h.Db.Relationships.CountAsync(r => r.AccountId == foreign));
         Assert.Equal(0, await _h.Db.Relationships.CountAsync(r => r.ContactId == contact));
     }
+
+    // ── the relationship map ──────────────────────────────────────────────────────────────────────
+    // Two hops around one record. The value of the shape is entirely in the second hop — it is the warm path
+    // nobody wrote down — so the tests below are mostly about whether that hop is honest: complete where the
+    // viewer may see it, silent where they may not, and never drawn twice.
+
+    private async Task<Guid> CompanyAsync(string name, Guid? owner = null)
+        => (await _h.Accounts(_h.As("admin")).CreateAsync(new CreateAccountRequest
+        {
+            Name = name,
+            Type = AccountType.Corporate,
+            Industry = "تجهیزات",
+            OwnerId = owner ?? _h.RepId,
+        })).Id;
+
+    private async Task<Guid> PersonAsync(string first, string last, string mobile)
+        => (await _h.Contacts(_h.As("admin")).CreateAsync(new CreateContactRequest
+        {
+            FirstName = first,
+            LastName = last,
+            Mobile = mobile,
+            OwnerId = _h.RepId,
+        })).Id;
+
+    private async Task<RelationshipDto> AddAsync(Guid account, Guid contact, RelationshipType role,
+        string title = "کارشناس")
+        => await Admin().CreateAsync(new UpsertRelationshipRequest
+        {
+            AccountId = account,
+            ContactId = contact,
+            JobTitle = title,
+            RelationshipType = role,
+        });
+
+    [Fact]
+    public async Task The_map_walks_one_hop_further_than_the_relationship_list()
+    {
+        var steel = await CompanyAsync("فولاد مبین");
+        var negin = await PersonAsync("نگین", "کارگر", "09121110001");
+        var shipping = await CompanyAsync("بازرگانی پارس");
+
+        await AddAsync(steel, negin, RelationshipType.PrimaryContact, "کارشناس خرید");
+        await AddAsync(shipping, negin, RelationshipType.DecisionMaker, "مدیر بازرگانی");
+
+        var map = await Admin().AccountNetworkAsync(steel);
+
+        var focus = Assert.Single(map.Nodes, n => n.IsFocus);
+        Assert.Equal(steel, focus.Id);
+        Assert.Equal(NetworkNodeKind.Account, focus.Kind);
+        Assert.Equal("تجهیزات", focus.Detail);
+
+        // Near ring: the person. Far ring: the other company she also works at, reached through her.
+        Assert.Equal(NetworkNodeKind.Contact, map.Nodes.Single(n => n.Id == negin).Kind);
+        var bridge = map.Nodes.Single(n => n.Id == shipping);
+        Assert.Equal(NetworkNodeKind.Account, bridge.Kind);
+        Assert.False(bridge.IsFocus);
+        Assert.Equal(0, map.Omitted);
+
+        Assert.Contains(map.Edges, e => e.From == steel && e.To == negin);
+        Assert.Contains(map.Edges, e => e.From == negin && e.To == shipping &&
+                                        e.Role == RelationshipType.DecisionMaker);
+    }
+
+    [Fact]
+    public async Task A_company_two_people_both_belong_to_is_one_node_with_two_lines()
+    {
+        var steel = await CompanyAsync("فولاد اهواز");
+        var holding = await CompanyAsync("هلدینگ توسعه");
+        var negin = await PersonAsync("نگین", "صادقی", "09121110002");
+        var behrooz = await PersonAsync("بهزاد", "موسوی", "09121110003");
+
+        await AddAsync(steel, negin, RelationshipType.PrimaryContact);
+        await AddAsync(steel, behrooz, RelationshipType.TechnicalEvaluator);
+        await AddAsync(holding, negin, RelationshipType.Champion);
+        await AddAsync(holding, behrooz, RelationshipType.Procurement);
+
+        var map = await Admin().AccountNetworkAsync(steel);
+
+        // The crossing is the whole insight, so it has to be a single node carrying both edges: two copies of
+        // "هلدینگ توسعه" would read as two different companies.
+        var shared = Assert.Single(map.Nodes, n => n.Id == holding);
+        Assert.Equal(NetworkNodeKind.Account, shared.Kind);
+        Assert.False(shared.IsFocus);
+        Assert.Equal(2, shared.Links);
+        Assert.Equal(2, map.Edges.Count(e => e.To == holding));
+        Assert.DoesNotContain(map.Nodes, n => n.Kind == NetworkNodeKind.Account && n.Id != steel && n.Id != holding);
+    }
+
+    [Fact]
+    public async Task The_person_view_finds_the_other_people_at_her_companies()
+    {
+        var steel = await CompanyAsync("فولاد تبریز");
+        var negin = await PersonAsync("نگین", "اکبری", "09121110004");
+        var clerk = await PersonAsync("مینا", "خرام", "09121110005");
+
+        await AddAsync(steel, negin, RelationshipType.DecisionMaker, "مدیرعامل");
+        await AddAsync(steel, clerk, RelationshipType.User, "کارشناس");
+
+        var map = await Admin().ContactNetworkAsync(negin);
+
+        var focus = Assert.Single(map.Nodes, n => n.IsFocus);
+        Assert.Equal(NetworkNodeKind.Contact, focus.Kind);
+        Assert.Equal("نگین اکبری", focus.Name);
+
+        // From a person the near ring is companies, the far ring is the colleagues sitting beside her.
+        Assert.Equal(NetworkNodeKind.Account, map.Nodes.Single(n => n.Id == steel).Kind);
+        var colleague = map.Nodes.Single(n => n.Id == clerk);
+        Assert.Equal(NetworkNodeKind.Contact, colleague.Kind);
+        Assert.Equal("کارشناس", colleague.Detail);
+        Assert.Contains(map.Edges, e => e.From == steel && e.To == clerk);
+    }
+
+    [Fact]
+    public async Task The_map_omits_a_company_the_viewer_is_not_allowed_to_open()
+    {
+        var steel = await CompanyAsync("فولاد اصفهان");
+        var rival = await CompanyAsync("صنایع شرق", owner: _h.OtherRepId);
+        var negin = await PersonAsync("نگین", "رستمی", "09121110006");
+
+        await AddAsync(steel, negin, RelationshipType.PrimaryContact);
+        await AddAsync(rival, negin, RelationshipType.DecisionMaker);
+
+        var map = await _h.Relationships(_h.As("jamie.rivera")).AccountNetworkAsync(steel);
+
+        // Not greyed out and not counted in the caption: an invisible record must not even be confirmed to exist.
+        Assert.DoesNotContain(map.Nodes, n => n.Id == rival);
+        Assert.DoesNotContain(map.Edges, e => e.From == rival || e.To == rival);
+        Assert.Equal(0, map.Omitted);
+    }
+
+    [Fact]
+    public async Task A_crowded_company_reports_how_many_links_stayed_off_the_map()
+    {
+        var steel = await CompanyAsync("گروه صنایع بزرگ");
+        for (var i = 0; i < 16; i++)
+        {
+            var person = await PersonAsync($"شخص{i}", "رضایی", $"0912111{i:X4}");
+            await AddAsync(steel, person, RelationshipType.Influencer, "کارشناس");
+        }
+
+        var map = await Admin().AccountNetworkAsync(steel);
+
+        // Drawing everything would turn the ring into confetti; claiming that nothing was left out would lie.
+        const int drawn = 14;
+        Assert.Equal(drawn, map.Edges.Count(e => e.From == steel));
+        Assert.Equal(16, Assert.Single(map.Nodes, n => n.IsFocus).Links);
+        Assert.Equal(2, map.Omitted);
+    }
+
+    [Fact]
+    public async Task A_record_without_links_still_returns_itself()
+    {
+        var lonely = await CompanyAsync("شرکت بی‌همسایه");
+
+        var map = await Admin().AccountNetworkAsync(lonely);
+
+        Assert.Equal(lonely, map.FocusId);
+        Assert.Equal(NetworkNodeKind.Account, map.FocusKind);
+        Assert.Single(map.Nodes);
+        Assert.Empty(map.Edges);
+        Assert.Equal(0, map.Omitted);
+    }
+
+    [Fact]
+    public async Task Asking_for_a_map_of_an_unreachable_record_says_it_is_missing()
+    {
+        var foreign = await CompanyAsync("فولاد بیگانه", owner: _h.OtherRepId);
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            _h.Relationships(_h.As("jamie.rivera")).AccountNetworkAsync(foreign));
+    }
 }

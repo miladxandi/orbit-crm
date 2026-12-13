@@ -4,13 +4,14 @@ using Orbit.Application.Common;
 namespace Orbit.ApiClient.Http;
 
 /// <summary>
-/// Reads the documented error body — <c>{ status, title, detail, errors }</c> — and re-throws the
+/// Reads the documented error body — <c>{ status, title, detail, code, errors }</c> — and re-throws the
 /// exception type the in-process services would have thrown. Without this mapping every page would
 /// need an HTTP-aware catch block, which is exactly the host-specific code the client exists to hide.
 /// </summary>
 internal static class ApiErrorMapper
 {
-    private const int BodyLimit = 4096;
+    /// <summary>How much of an unexpected body may reach a screen — a toast, not a terminal.</summary>
+    private const int DetailLimit = 400;
 
     public static async Task<Exception> MapAsync(HttpResponseMessage response, JsonSerializerOptions json,
         CancellationToken ct)
@@ -46,7 +47,10 @@ internal static class ApiErrorMapper
 
             case 400:
                 return new DomainRuleException(payload.Detail ?? payload.Errors?.Values
-                    .SelectMany(v => v).FirstOrDefault() ?? title, payload.Errors is null ? "rule_violation" : "validation");
+                    .SelectMany(v => v).FirstOrDefault() ?? title,
+                    // The server's own tag wins: «demo_readonly» has to survive the trip, or a page that wants to
+                    // tell a demo refusal from a form error would have to compare Persian sentences.
+                    payload.Code ?? (payload.Errors is null ? "rule_violation" : "validation"));
 
             case 403:
                 return new ForbiddenException(payload.Detail ?? title);
@@ -75,12 +79,25 @@ internal static class ApiErrorMapper
 
     private static Exception Fallback(HttpResponseMessage response, string? path, string? body)
     {
-        var snippet = Truncate(body);
-        var title = string.IsNullOrWhiteSpace(response.ReasonPhrase)
-            ? $"خطای ارتباط با سرور ({(int)response.StatusCode})"
-            : response.ReasonPhrase!;
+        // A body that is not the documented error shape came from a gateway page or from a development error
+        // page full of frames. Handing it to a screen would put a stack trace in front of a salesperson, so
+        // only a short plain sentence is repeated back; anything else is dropped and the title stands alone.
+        var detail = WorthShowing(body) ? Truncate(body) : null;
+        // Not response.ReasonPhrase: that is one of the standard English words the protocol reserves
+        // (“Bad Gateway”), and the person at the screen cannot quote it to anyone. The number can be quoted,
+        // and ApiException appends it to this sentence on its own.
+        const string title = "خطای ارتباط با سرور";
 
-        return new ApiException((int)response.StatusCode, title, snippet, path);
+        return new ApiException((int)response.StatusCode, title, detail, path);
+    }
+
+    /// <summary>Markup and JSON are a machine talking to itself; a sentence without either may be meant for us.</summary>
+    private static bool WorthShowing(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return false;
+
+        var first = body.TrimStart()[0];
+        return first is not '<' and not '{' and not '[' && body.Length <= 2_048;
     }
 
     private static bool IsValidationProblem(ApiErrorPayload payload)
@@ -105,7 +122,7 @@ internal static class ApiErrorMapper
         if (string.IsNullOrWhiteSpace(body)) return null;
 
         var trimmed = body.Trim();
-        return trimmed.Length <= BodyLimit ? trimmed : string.Concat(trimmed.AsSpan(0, BodyLimit), "…");
+        return trimmed.Length <= DetailLimit ? trimmed : string.Concat(trimmed.AsSpan(0, DetailLimit), "…");
     }
 
     private static IReadOnlyDictionary<string, string[]>? ToFlat(this Dictionary<string, List<string>>? errors)
@@ -151,6 +168,9 @@ internal sealed class ApiErrorPayload
     public string? Detail { get; set; }
 
     public string? Type { get; set; }
+
+    /// <summary>The machine tag of §2 of <c>docs/API.md</c>; absent on a body older than the tag.</summary>
+    public string? Code { get; set; }
 
     public Dictionary<string, List<string>>? Errors { get; set; }
 }

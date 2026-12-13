@@ -103,6 +103,7 @@ public static class OrbitApiClientServiceCollectionExtensions
         Register<IAuthService, AuthApiClient>(services);
         Register<IGlobalSearchService, GlobalSearchApiClient>(services);
         Register<ITelefonchyService, TelefonchyApiClient>(services);
+        Register<IMessagingService, MessagingApiClient>(services);
 
         // Identity comes from the stored access token, so the UI can ask about permissions while rendering.
         services.TryAddScoped<ICurrentUser>(sp => new ClientCurrentUser(

@@ -144,6 +144,12 @@ public class UpdateLeadRequest : CreateLeadRequest
 
 public class ConvertLeadRequest
 {
+    /// <summary>
+    /// Create (or reuse) the customer and its person. Turn it off to convert the lead into a deal only;
+    /// the customer can still be created later from that deal.
+    /// </summary>
+    public bool CreateCustomer { get; set; } = true;
+
     /// <summary>Create an opportunity as part of the conversion.</summary>
     public bool CreateOpportunity { get; set; } = true;
 
@@ -167,8 +173,9 @@ public class ConvertLeadRequest
 
 public record ConvertLeadResult(
     Guid LeadId,
-    Guid AccountId,
-    string AccountName,
+    // AccountId/AccountName are null when the lead was converted into a deal only, so no customer exists.
+    Guid? AccountId,
+    string? AccountName,
     Guid? ContactId,
     string? ContactName,
     Guid? RelationshipId,

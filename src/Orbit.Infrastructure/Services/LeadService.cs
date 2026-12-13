@@ -5,6 +5,7 @@ using Orbit.Application.Dtos;
 using Orbit.Domain;
 using Orbit.Domain.Crm;
 using Orbit.Domain.Identity;
+using static Orbit.Infrastructure.Services.ConversionText;
 
 namespace Orbit.Infrastructure.Services;
 
@@ -259,27 +260,46 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
     }
 
     /// <summary>
-    /// Turns a lead into a customer (and optionally an opportunity) without ever
-    /// duplicating a person or a company, and without losing the lead's history:
-    /// notes, calls, tasks and timeline entries are re-pointed at the new records
-    /// inside one transaction.
+    /// Turns a lead into a customer and/or an opportunity without ever duplicating a person or a
+    /// company, and without losing the lead's history: notes, calls, tasks and timeline entries are
+    /// re-pointed at the new records inside one transaction. With <c>CreateCustomer</c> off the lead
+    /// becomes a deal only — no account is created or matched — and the customer can still be made
+    /// later from that deal.
     /// </summary>
     public async Task<ConvertLeadResult> ConvertAsync(Guid id, ConvertLeadRequest request, CancellationToken ct = default)
     {
         Require(Permissions.LeadsConvert);
-        var lead = await Query().FirstOrDefaultAsync(l => l.Id == id, ct)
-                   ?? throw new NotFoundException(nameof(Lead), id);
-        RequireVisible(lead.OwnerId, nameof(Lead), id);
+        if (!request.CreateCustomer && !request.CreateOpportunity)
+            throw new DomainRuleException("حداقل یکی از «ساخت مشتری» یا «ساخت فرصت فروش» باید انتخاب شود.");
 
-        if (lead.IsConverted)
-            throw new DomainRuleException("این سرنخ قبلاً تبدیل شده است.");
+        // The read that decides what gets written belongs inside the retried unit: an attempt after a dropped
+        // connection starts from an empty change tracker, so it has to find the lead again rather than edit one
+        // it no longer tracks.
+        return await InTransactionAsync(async token =>
+        {
+            var lead = await Query().FirstOrDefaultAsync(l => l.Id == id, token)
+                       ?? throw new NotFoundException(nameof(Lead), id);
+            RequireVisible(lead.OwnerId, nameof(Lead), id);
 
+            if (lead.IsConverted)
+                throw new DomainRuleException("این سرنخ قبلاً تبدیل شده است.");
+
+            return await ConvertIntoAsync(lead, request, token);
+        }, ct);
+    }
+
+    /// <summary>
+    /// The transactional half of a conversion. Everything in it follows from the tracked lead alone, so a
+    /// retry rebuilds the same records instead of appending to the half of them the failed attempt rolled back.
+    /// </summary>
+    private async Task<ConvertLeadResult> ConvertIntoAsync(Lead lead, ConvertLeadRequest request,
+        CancellationToken ct)
+    {
         var now = DateTime.UtcNow;
-        await using var transaction = await Db.Database.BeginTransactionAsync(ct);
 
         // 1. Company / individual customer -------------------------------------
         var reuseAccountId = request.AccountId ?? lead.AccountId;
-        Account? account;
+        Account? account = null;
         var accountWasNew = false;
 
         if (reuseAccountId is { } existingAccountId)
@@ -287,7 +307,7 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
             account = await Db.Accounts.FirstOrDefaultAsync(a => a.Id == existingAccountId, ct)
                       ?? throw new NotFoundException(nameof(Account), existingAccountId);
         }
-        else
+        else if (request.CreateCustomer)
         {
             account = await FindSimilarAccountAsync(lead, ct);
             if (account is null)
@@ -315,6 +335,7 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
         }
 
         // 2. Person -------------------------------------------------------------
+        // An individual customer IS the person: one record, no duplicate, whichever type the lead is.
         Contact? contact = null;
         var contactWasNew = false;
         var reuseContactId = request.ContactId ?? lead.ContactId;
@@ -324,33 +345,10 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
             contact = await Db.Contacts.FirstOrDefaultAsync(c => c.Id == existingContactId, ct)
                       ?? throw new NotFoundException(nameof(Contact), existingContactId);
         }
-        else if (account.Type == AccountType.Individual)
+        else if (request.CreateCustomer && account is not null)
         {
-            // An individual customer IS the person: one record, no duplicate.
             contact = await FindContactAsync(lead.FullName, lead.Email, ct);
 
-            if (contact is null)
-            {
-                var (first, last) = SplitName(lead.FullName);
-                contact = new Contact
-                {
-                    FirstName = first,
-                    LastName = last,
-                    Email = lead.Email,
-                    Phone = lead.Phone,
-                    Mobile = lead.Phone,
-                    City = lead.City,
-                    OwnerId = lead.OwnerId,
-                    LeadSourceId = lead.LeadSourceId,
-                    ConvertedFromLeadId = lead.Id
-                };
-                Db.Contacts.Add(contact);
-                contactWasNew = true;
-            }
-        }
-        else
-        {
-            contact = await FindContactAsync(lead.FullName, lead.Email, ct);
             if (contact is null)
             {
                 var (first, last) = SplitName(lead.FullName);
@@ -375,7 +373,7 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
 
         // 3. Relationship -------------------------------------------------------
         AccountContactRelationship? relationship = null;
-        if (contact is not null)
+        if (account is not null && contact is not null)
         {
             relationship = await Db.Relationships.FirstOrDefaultAsync(
                 r => r.AccountId == account.Id && r.ContactId == contact.Id
@@ -414,7 +412,7 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
             opportunity = new Opportunity
             {
                 Title = Clean(request.OpportunityTitle) ?? $"{lead.FullName} – فرصت فروش",
-                AccountId = account.Id,
+                AccountId = account?.Id,
                 LeadId = lead.Id,
                 StageId = stageId,
                 Probability = await DefaultProbabilityAsync(stageId, ct),
@@ -440,34 +438,61 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
                     IsDecisionMaker = relationship.RelationshipType == RelationshipType.DecisionMaker
                 });
             }
+
+            // The bulk updates below run outside the change tracker, so the deal has to be a real row
+            // before history is pointed at it — otherwise the foreign key refuses the update.
+            await Db.SaveChangesAsync(ct);
         }
 
         // 5. Move history over --------------------------------------------------
-        var movedNotes = await Db.Notes.Where(n => n.LeadId == lead.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(n => n.AccountId, account.Id), ct);
-        var movedCalls = await Db.Calls.Where(c => c.LeadId == lead.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AccountId, account.Id), ct);
-        var movedTasks = await Db.Tasks.Where(t => t.LeadId == lead.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.AccountId, account.Id), ct);
-        var movedActivities = await Db.Activities.Where(a => a.LeadId == lead.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AccountId, account.Id), ct);
+        // With a customer the history follows the customer; without one it follows the new deal, so
+        // nothing is orphaned on a lead nobody works any more.
+        var movedNotes = 0;
+        var movedCalls = 0;
+        var movedTasks = 0;
+        var movedActivities = 0;
+
+        if (account is { } customer)
+        {
+            movedNotes = await Db.Notes.Where(n => n.LeadId == lead.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(n => n.AccountId, customer.Id), ct);
+            movedCalls = await Db.Calls.Where(c => c.LeadId == lead.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.AccountId, customer.Id), ct);
+            movedTasks = await Db.Tasks.Where(t => t.LeadId == lead.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.AccountId, customer.Id), ct);
+            movedActivities = await Db.Activities.Where(a => a.LeadId == lead.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.AccountId, customer.Id), ct);
+        }
+        else if (opportunity is { } deal)
+        {
+            movedNotes = await Db.Notes.Where(n => n.LeadId == lead.Id && n.OpportunityId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(n => n.OpportunityId, deal.Id), ct);
+            movedCalls = await Db.Calls.Where(c => c.LeadId == lead.Id && c.OpportunityId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.OpportunityId, deal.Id), ct);
+            movedTasks = await Db.Tasks.Where(t => t.LeadId == lead.Id && t.OpportunityId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.OpportunityId, deal.Id), ct);
+            movedActivities = await Db.Activities.Where(a => a.LeadId == lead.Id && a.OpportunityId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.OpportunityId, deal.Id), ct);
+        }
 
         // 6. Close the lead -----------------------------------------------------
         lead.IsConverted = true;
         lead.Status = LeadStatus.Converted;
         lead.ConvertedAtUtc = now;
-        lead.ConvertedAccountId = account.Id;
+        lead.ConvertedAccountId = account?.Id;
         lead.ConvertedContactId = contact?.Id;
         lead.ConvertedOpportunityId = opportunity?.Id;
-        lead.AccountId = account.Id;
-        lead.ContactId = contact?.Id;
+        if (account is not null) lead.AccountId = account.Id;
+        if (contact is not null) lead.ContactId = contact.Id;
 
-        var body = $"سرنخ {lead.FullName} به {(accountWasNew ? "مشتری جدید" : "مشتری موجود")} «{account.Name}» تبدیل شد" +
-                   (contact is not null ? $" با مخاطب «{contact.FullName}»" : string.Empty) +
-                   (opportunity is not null ? $" و فرصت «{opportunity.Title}»" : string.Empty) + ".";
+        var body = account is null
+            ? $"سرنخ {lead.FullName} به فرصت فروش «{opportunity!.Title}» تبدیل شد؛ مشتری بعداً از صفحهٔ فرصت ساخته می‌شود."
+            : $"سرنخ {lead.FullName} به {(accountWasNew ? "مشتری جدید" : "مشتری موجود")} «{account.Name}» تبدیل شد" +
+              (contact is not null ? $" با مخاطب «{contact.FullName}»" : string.Empty) +
+              (opportunity is not null ? $" و فرصت «{opportunity.Title}»" : string.Empty) + ".";
 
         Db.Activities.Add(Activity.Create(ActivityType.Conversion, $"سرنخ تبدیل شد: {lead.FullName}", now, ActorId,
-            body: body, leadId: lead.Id, accountId: account.Id, contactId: contact?.Id,
+            body: body, leadId: lead.Id, accountId: account?.Id, contactId: contact?.Id,
             opportunityId: opportunity?.Id,
             metadata: new
             {
@@ -479,13 +504,12 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
         if (opportunity is not null)
         {
             Db.Activities.Add(Activity.Create(ActivityType.Created, $"فرصت فروش «{opportunity.Title}» ایجاد شد",
-                now, ActorId, accountId: account.Id, opportunityId: opportunity.Id));
+                now, ActorId, accountId: account?.Id, opportunityId: opportunity.Id));
         }
 
         await Db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
 
-        return new ConvertLeadResult(lead.Id, account.Id, account.Name, contact?.Id, contact?.FullName,
+        return new ConvertLeadResult(lead.Id, account?.Id, account?.Name, contact?.Id, contact?.FullName,
             relationship?.Id, opportunity?.Id, opportunity?.Title, movedActivities, movedNotes, movedCalls, movedTasks);
     }
 
@@ -578,26 +602,4 @@ public class LeadService(OrbitDbContext db, ICurrentUser currentUser, IMoneyConv
         LeadStatus.Converted => "تبدیل‌شده",
         _ => status.ToString()
     };
-
-    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    private static string? Lower(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
-
-    private static string? DomainOf(string? email)
-    {
-        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@')) return null;
-        var domain = email.Split('@')[1].Trim().ToLowerInvariant();
-        return domain.Length == 0 ? null : domain;
-    }
-
-    private static (string First, string Last) SplitName(string fullName)
-    {
-        var parts = fullName.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length switch
-        {
-            0 => ("سرنخ", "جدید"),
-            1 => (parts[0], "-"),
-            _ => (string.Join(' ', parts[..^1]), parts[^1])
-        };
-    }
 }

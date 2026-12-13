@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Orbit.Application;
 using Orbit.Application.Common;
@@ -11,6 +12,7 @@ using Orbit.Domain.Identity;
 using Orbit.Infrastructure.Auth;
 using Orbit.Infrastructure.Data;
 using Orbit.Infrastructure.Fx;
+using Orbit.Infrastructure.Messaging;
 using Orbit.Infrastructure.Services;
 using Orbit.Infrastructure.Webhooks;
 
@@ -43,12 +45,20 @@ public static class OrbitServices
         services.AddSingleton<ISystemEventLog>(sp => SystemEventLog.Create(config,
             sp.GetRequiredService<ILogger<SystemEventLog>>()));
 
+        // The switch is process-wide and read once. A host that already built one (so it could skip its
+        // background workers) keeps that instance instead of getting a second, equal copy.
+        services.TryAddSingleton<IDemoMode>(new DemoMode(config));
+        services.AddSingleton<DemoWriteGuardInterceptor>();
+
         services.AddScoped<AuditSaveChangesInterceptor>();
         services.AddDbContext<OrbitDbContext>((provider, options) =>
         {
             options.UseMySQL(connection, mysql => mysql.EnableRetryOnFailure(3));
             options.ReplaceService<IHistoryRepository, MariaDbMySqlHistoryRepository>();
-            options.AddInterceptors(provider.GetRequiredService<AuditSaveChangesInterceptor>());
+
+            // Guard first: a refused save must not leave audit rows or queued webhook events behind it.
+            options.AddInterceptors(provider.GetRequiredService<DemoWriteGuardInterceptor>(),
+                provider.GetRequiredService<AuditSaveChangesInterceptor>());
         });
 
         return services;
@@ -110,6 +120,23 @@ public static class OrbitServices
         services.AddScoped<ITelefonchyGateway, TelefonchyGateway>();
         services.AddScoped<ITelefonchyService, TelefonchyService>();
         services.AddScoped<ITelefonchyIngestor, TelefonchyIngestor>();
+
+        // Messaging: two providers with opposite feedback channels. sms.ir has no status webhook, so an SMS is
+        // only ever resolved by polling; Resend has no status endpoint, so an email is only ever resolved by
+        // the signed webhook. Both live in the same service because the card shows one history.
+        services.AddHttpClient(SmsIrGateway.HttpClientName)
+            .SetHandlerLifetime(TimeSpan.FromMinutes(5));
+
+        services.AddHttpClient(ResendGateway.HttpClientName)
+            .SetHandlerLifetime(TimeSpan.FromMinutes(5));
+
+        services.AddScoped<MessagingStore>();
+        services.AddScoped<ISmsIrGateway, SmsIrGateway>();
+        services.AddScoped<IResendGateway, ResendGateway>();
+        services.AddScoped<MessageDispatch>();
+        services.AddScoped<SmsStatusPoll>();
+        services.AddScoped<IMessagingService, MessagingService>();
+        services.AddScoped<IMessagingIngestor, MessagingIngestor>();
 
         return services;
     }

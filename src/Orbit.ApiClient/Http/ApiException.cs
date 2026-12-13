@@ -44,6 +44,12 @@ public sealed class ApiException : Exception
 
     public bool IsNotFound => StatusCode == 404;
 
+    /// <summary>
+    /// A transport failure has no status to quote; adding «(0)» to a sentence that is already the whole answer
+    /// would look like a code someone forgot to explain.
+    /// </summary>
     private static string BuildMessage(int status, string title, string? detail)
-        => string.IsNullOrWhiteSpace(detail) ? $"{title} ({status})" : $"{title}: {detail}";
+        => status <= 0
+            ? title
+            : string.IsNullOrWhiteSpace(detail) ? $"{title} ({status})" : $"{title}: {detail}";
 }

@@ -18,12 +18,16 @@ dotnet test
 dotnet test tests/Orbit.Tests/Orbit.Tests.csproj
 ```
 
-Current size: **160 tests, all in `Orbit.Tests.dll`** (`[Fact]` count: 13 + 13 + 10 + 14 + 1 + 16 + 16 + 11 + 10 +
-25 + 15 + 16; no `[Theory]`, so the attribute count is the run count).
-The latest recorded **full** run is `Failed: 0, Passed: 160, Total: 160, Duration: 18 m 13 s`
-(measured 2026-12-08, after the webhook, OS-event-record and FX suites landed). The API-key wiring is proven
-out of process (§4) — last run `15/15 PASS`. The wall time is dominated by one MySQL schema
-create/seed/drop per test, so keep the server local.
+Current size: **236 test cases, all in `Orbit.Tests.dll`** — `dotnet test --list-tests` counts, per class:
+ApiKeyAuth 13, CallFollowUp 13, **DemoMode 15, DemoSwitch 35**, EndpointSwitch 2, FxRateSync 10,
+LeadConversion 16, Messaging 14, MigrationLock 1, OpportunityConversion 8, OpportunityLifecycle 16,
+PermissionScope 16, Relationship 11, SystemEventLog 10, TelefonchyWebhook 25, WebhookDelivery 15,
+WebhookOutbox 16. The two demo classes carry `[Theory]` rows, so a class's run count is higher than its
+`[Fact]`/`[Theory]` attribute count; every other class is still plain facts.
+The latest recorded **full** run is `Total tests: 236, Passed: 236, Failed: 0`, `27 m 11 s`
+(measured 2026-12-12, after the demo switch, the per-test schema fix and the MCP registration guard landed).
+The API-key wiring is proven out of process (§4) — last run `15/15 PASS`. The wall time is dominated by one
+MySQL schema create/seed/drop per test, so keep the server local.
 
 ### `ORBIT_TEST_CONNECTION`
 
@@ -55,19 +59,42 @@ leaves the development database as it found it. Both expect the seeded developme
 (`admin` / `Orbit@2026`) and print what they received rather than asserting silently — the visible output is the
 evidence. Last run: 2026-12-08 against `1.0.0` of the server, 58 tools listed, every step green.
 
+The same surface is checked a third time, from the demo side, by `builds/demo-http-proof.mjs` (§4): it counts the
+tools again and calls a write tool by name.
+
+> **Why the tool count is worth a line here.** `McpServerBuilderExtensions` has two `WithTools` overloads that a
+> `Type[]` argument fits: `WithTools(IEnumerable<Type>, JsonSerializerOptions)`, and `WithTools<TToolType>(TToolType
+> instance, JsonSerializerOptions)`, which reads `[McpServerTool]` methods off the *object it was handed*. An array
+> literal has no natural type, so it can only bind to the first; a variable typed `Type[]` is an exact match for the
+> second and wins the tie. The server still starts, still answers `initialize`, and simply has no tools handler —
+> `tools/list` replies `-32601` and nothing is logged as an error. That happened for real when the inline literal
+> moved into a field. The call site now casts to `IEnumerable<Type>` and says why, and
+> `Registering_the_mcp_server_actually_hands_it_the_tools` (`DemoSwitchTests`) asks the container what it was
+> handed: the `McpServerTool` registrations have to equal `OrbitMcpSetup.ToolNames`, which is 69 names taken from
+> the tool annotations. Remove the cast and that one test goes red before any script has to.
+
 ## 2. What the harness does per test
 
 `CrmHarness : IAsyncLifetime` — one private schema per test, never shared:
 
-1. Schema name `orbit_crm_test_<n>` from a static counter (so parallel/sequential runs get distinct
-   names).
-2. `new DbContextOptionsBuilder<OrbitDbContext>().UseMySQL(...)` plus the real
-   `AuditSaveChangesInterceptor`.
-3. `await context.Database.EnsureCreatedAsync()` — the schema comes from the **EF model**, not from
-   `Data/Migrations`. (Consequence: a model change with no new migration still tests green;
+1. Schema name `orbit_crm_test_<pid>_<n>` — a static counter plus the process id, so two runs alive at the same
+   moment (a full suite and a focused one, or a host that never finished dying) never hold the same database.
+2. `new DbContextOptionsBuilder<OrbitDbContext>().UseMySQL(…, mysql => mysql.EnableRetryOnFailure(3))` plus the
+   real `AuditSaveChangesInterceptor`. The retry is not decoration: it installs the same
+   `MySQLRetryingExecutionStrategy` the deployment runs on, and that strategy refuses a transaction nobody handed
+   to it — so a service which opens its own fails here rather than only in production. `InitializeAsync` throws
+   when the strategy is absent, because a harness that silently stopped matching the server is how this bug
+   reached a user's screen in the first place.
+3. `EnsureDeletedAsync()` then `await context.Database.EnsureCreatedAsync()` — the schema comes from the **EF
+   model**, not from `Data/Migrations`, and the drop first means a run cannot inherit a half-populated schema
+   left behind by an interrupted one. (Consequence: a model change with no new migration still tests green;
    `docs/DEPLOYMENT.md` §3 covers that risk.)
 4. `new DbSeeder(context).RunAsync(seedDemo: false, …)` — the production baseline only: workspace
-   settings, 6 currencies, 8 pipeline stages, 8 lead sources, 6 logins. No demo rows.
+   settings, 6 currencies, 8 pipeline stages, 8 lead sources, 6 logins. No demo rows. A harness built as
+   `new CrmHarness(demoData: true)` gets the fictional showroom dataset on top, which is the only way a test
+   can see the rows a demo ships with; `DemoDb(demo)` then hands out a second context over the **same**
+   schema with `DemoWriteGuardInterceptor` attached ahead of the audit interceptor, in the order
+   `OrbitServices` registers them, and disposes it before the schema is dropped.
 5. Ids are resolved by name, not hardcoded: `AdminId`, `ManagerId` (`alex.morgan`), `RepId`
    (`jamie.rivera`), `OtherRepId` (`sam.wilson`), plus `Stages["سرنخ جدید" | "برده" | "باخته" | "مذاکره"]`
    and `NewAccountSourceId`.
@@ -90,12 +117,20 @@ Identity and execution:
   revocation inside a test behaves exactly as it does per request scope.
 - `SeedKeyAsync(ownerId, raw, expiresAtUtc, revokedAtUtc)` inserts a key whose raw value the test chose —
   the only way to reach states the service will not hand out (already expired, ownerless, short).
+- `Messaging(user, sms, email, publicBaseUrl)` builds the real `MessagingService` over the shared context
+  together with the dispatch worker, the status poll and the webhook ingestor, wired to two fakes:
+  `FakeSms` records every pack it was handed (text, mobiles, send time) and lets a test report a delivery
+  state for one mobile, `FakeEmail` records each send and answers the signature check with a switch.
+  The network is therefore absent on purpose — what is under test is the row, the state and the card entry
+  Orbit produced, not whether a handset rang.
+- `RawMessage(id)` / `RawMessageEvents(id)` read the persisted message and its whole delivery log.
 
 ## 3. What each suite asserts
 
 | Class | Tests | Behaviours |
 |---|---:|---|
-| `LeadConversionTests` | 14 | An individual lead becomes one contact rather than a duplicate person; a corporate lead keeps company and person apart; an existing `accountId` is reused and keeps its own status; the same company name is matched instead of creating a second customer; a second relationship for the same pair is not added again; the opportunity inherits the lead value and links back to it; `createOpportunity: false` leaves the pipeline empty; notes, calls and tasks are re-owned by the new customer; the lead is closed and carries every new id; converting twice is refused and changes nothing; the timeline records the conversion and the new deal; a never-touched lead still converts cleanly; without `leads.convert` nothing is written; a lead outside the caller's scope reads as missing (`NotFoundException`) when converting |
+| `LeadConversionTests` | 16 | An individual lead becomes one contact rather than a duplicate person; a corporate lead keeps company and person apart; an existing `accountId` is reused and keeps its own status; the same company name is matched instead of creating a second customer; a second relationship for the same pair is not added again; the opportunity inherits the lead value and links back to it; `createOpportunity: false` leaves the pipeline empty; notes, calls and tasks are re-owned by the new customer; the lead is closed and carries every new id; converting twice is refused and changes nothing; the timeline records the conversion and the new deal; a never-touched lead still converts cleanly; without `leads.convert` nothing is written; a lead outside the caller's scope reads as missing (`NotFoundException`) when converting; `createCustomer: false` builds no customer at all and moves the lead's notes, calls and tasks onto the new deal instead; both switches off is refused and writes nothing |
+| `OpportunityConversionTests` | 8 | A deal with no customer gets one built from its lead, with the person, the primary link and a committee seat; the history sitting on the deal **and** on its lead both land on the new customer without being counted twice; an `accountId` links the existing customer instead of creating a second one and keeps its own status; the buying committee is attached to the new customer and every seat points at the company link it came from; a deal that already has a customer is refused and writes no conversion row; the timeline records the conversion on the customer and the deal; without `deals.edit` nothing is written; a deal outside the caller's scope reads as missing |
 | `OpportunityLifecycleTests` | 16 | State machine: a new deal starts open with the stage probability; moving forward adopts the target stage probability; `keepProbability` leaves the estimate alone; a won deal locks at 100 % and stamps the close date; winning needs `deals.close` and a representative does not have it while a sales manager may close; a lost deal requires a reason, zeroes the probability and keeps the reason; reopening a closed deal clears the outcome; weighted pipeline = value × probability; a deal in another currency converts to the default rial; a closed deal refuses a next step; an open deal records the next action and its date; every stage change lands in the timeline; deleting is a soft delete and the board hides it; a deal beyond the caller's scope reads as missing |
 | `PermissionScopeTests` | 16 | The seeded roles have the documented default grants; each role maps to the expected `DataScope`; a representative only lists their own leads; a manager sees the team but not another team; an administrator sees everything; editing another representative's lead **reads as missing** (404 rule) ; a representative cannot delete a lead; assigning needs `leads.assign` (also when creating for another user); an explicit permission override beats the role default and a revoked grant hides records the role would otherwise see; notes follow the same scope rule; soft-deleted rows stay in the table and leave every query; every write leaves an audit trail; a representative may list the team but not change it; only an administrator reads the audit log |
 | `CallFollowUpTests` | 13 | Scheduling a call plans it and creates the reminder; the reminder lead time is clamped to a day; completing stores outcome and duration; completing with a follow-up chains a second call; a follow-up earlier than the call is rejected; the follow-up can be a task instead of a call; a completed call cannot be edited; cancelling dismisses its reminder; a missed call is marked and stays visible for follow-up; a cancelled call cannot be completed; completing without a write permission is refused; tasks are completed once and their reminders are dismissed; an overdue task is flagged from its due date |
@@ -106,26 +141,63 @@ Identity and execution:
 | `WebhookDeliveryTests` | 15 | A delivery is posted exactly as it was queued (byte-for-byte body); the signature is HMAC-SHA256 over the exact bytes sent; one pass drains at most 25 rows and the rest wait for the next tick; a refused delivery waits the documented backoff between attempts; the fifth failure dead-letters the row and it is never picked up again; a row is left alone until its `NextAttemptAtUtc`; a receiver that never answering keeps its own error line rather than a generic one; a deleted endpoint dead-letters its queued rows without sending; an endpoint switched off after queueing is refused without a send; an event removed from the subscription refuses the queued row; an illegal URL is refused before the socket opens; nothing is sent while `Orbit:Integrations:Webhooks:Enabled` is off; «تست ارسال» pings an endpoint and reports the live answer; a resend replays the stored body byte for byte; the delivery log reads newest-first and is limited |
 | `SystemEventLogTests` | 10 | The OS event record (§3a of the plan) fires for a change even when nothing is subscribed; a subscribed endpoint is named in the record together with the delivery it became; every event of one save is recorded; a save that threw leaves no event behind; nothing is recorded while the log is off; an attempt is recorded with what the receiver answered; a refused delivery is recorded as `refused`; the file sink holds one JSON object per line and prunes days past `RetainDays`; a broken sink never reaches the caller; the whole façade is inert when the switch says off |
 | `FxRateSyncTests` | 10 | A refresh rebases every currency the feed prices through the feed base; a `|Δ| >= 15 %` move comes back as a warning; a second refresh with the same numbers changes nothing; a small move updates without the warning (drift is measured against the live table, so the workspace is put on the standard feed first); a down feed changes nothing and says so out loud; a currency the feed lacks is reported in `Unpriced` and keeps its old number rather than being guessed; an unknown source id/URL is refused; the money context names the feed that actually wrote the numbers; a representative cannot move the rate table (`settings.manage`); a refresh invalidates the cached rate table `MoneyConverter` reads |
+| `MessagingTests` | 14 | The blank lines between paragraphs reach sms.ir exactly as the operator typed them and the stored body is that same text; one SMS appears on every card of the person it reached with **one** timeline entry; an operator report arrives through the poll and **rewrites that entry** rather than adding another, carrying the cost it named; a campaign gives every addressed recipient its own row and names the addressless in `rejected` instead of dropping them; a repeated number inside one campaign is billed once and the duplicate is named back to the operator; an email carries the HTML typed next to the plain text; a `<script>` in the HTML field never reaches the mailbox; an email moves only on a **signed** webhook — a replay is a duplicate and a forged signature changes nothing, not even a note; a scheduled SMS is withdrawn from the operator queue and the credit return is logged; both keys are write-only and saving one channel leaves the other configured; a representative may read history while sending is refused (`ForbiddenException` naming `messages.send`); nothing is sent and no row exists while no channel is configured; the webhook address a deployment gets is built from its own public host, falling back to `Orbit:Integrations:PublicBaseUrl` when the settings row has none; a host-less deployment **saves** its keys and reports the missing public address in `lastError` instead of failing, and no webhook is deleted on the way |
+| `DemoSwitchTests` | 34 | The switch with no database in the way: nine spellings (`on`, `ON`, `" on "`, `1`, `true`, `yes`, `y`, `da`, `بله`) make a process a showroom and eight more (nothing, empty, `off`, `0`, `false`, `one`, the typo `ture`, `true1`) leave a normal deployment rather than crashing on startup; `Orbit:Demo:Enabled` is the twin of `IS_DEMO`; a system-write scope closes back to refused and nesting is not a ratchet; disposing one scope twice does not unlock the layer below; a non-demo writes even inside a scope; the Persian sentence, the banner label and `demo_readonly` are the exact ones the clients and the docs match on; `POST`/`PUT`/`PATCH`/`DELETE` are answered **before the controller is reached**, with 400 and the banner label as the title; a save refused by the other guard carries the **same** tag as a verb refused by this one; `GET`/`HEAD`/`OPTIONS` still pass so forms, dialogs and exports keep working; sign-in is the command a demo lets through; with the switch off no verb is refused at all; and the MCP guard refuses every write tool by name while leaving the readable ones alone |
+| `DemoModeTests` | 15 | The showroom against real MySQL, seeded with the demo dataset: a new record is refused with the Persian sentence and nothing lands in the table; an update and a delete are refused alike (a soft delete arrives as `Modified`, so the guard has to see that); a refused change leaves no audit row and no outbox row behind; the whole dataset stays readable behind the switch — users, accounts, contacts, leads, deals, calls, tasks, messages, rates and the won/lost funnel; signing in is the one write a demo persists; the role on the login screen decides the seat (`administrator`, `manager`, anything else a representative) and typing a real name takes that account instead; the info endpoint tells the login screen so it can drop the password field; a demo login leaves no audit row, because a demo has no trail to fill; the operator's own seed write gets through and the guard closes after it; the seeder re-runs behind the switch on a database it already filled and changes nothing; and the same database with the switch off writes normally, stamps an audit row, and refuses a wrong password |
+| `EndpointSwitchTests` | 2 | Neither needs MySQL or a harness. A request follows the server that was chosen **after** the process started rather than the address the pooled `HttpClient` was created with, and a base carrying a subpath keeps that subpath instead of having it overwritten by `api/`. This is what makes the login-card server switch on a phone and on Windows real rather than half-applied |
 | `MigrationLockTests` | 1 | `AddOrbitData` resolves the MariaDB-safe `IHistoryRepository`, so a startup migration cannot crash on the provider's infinite `GET_LOCK` |
 
 `CrmHarness.cs` holds no tests.
 
 ## 4. Coverage gaps to know about
 
-- `tests/Orbit.Tests/Orbit.Tests.csproj` references `Orbit.Domain`, `Orbit.Application` and
-  `Orbit.Infrastructure` **only**. There is no `WebApplicationFactory`, no `Microsoft.AspNetCore.Mvc.Testing`
-  package and no HTTP-level test in the repo, so controllers, `[RequirePermission]` policies, the JWT
-  bearer pipeline, `ApiErrorFilter`, DTO/query-string binding and Swagger are **not** covered
+- `tests/Orbit.Tests/Orbit.Tests.csproj` references `Orbit.Domain`, `Orbit.Application`,
+  `Orbit.Infrastructure`, `Orbit.ApiClient` and `Orbit.Api` — the last one only so the two host-level guards can
+  be held as objects: `DemoReadOnlyFilter`, `ApiErrorFilter` and `OrbitMcpSetup` (`WriteTools`, `ToolNames`).
+  There is no `WebApplicationFactory`, no `Microsoft.AspNetCore.Mvc.Testing`
+  package and no test that listens on a socket, so controllers, `[RequirePermission]` policies, the JWT
+  bearer pipeline, DTO/query-string binding and Swagger are **not** covered
   automatically — only the service layer behind them is. `Program.cs` does expose
   `public partial class Program;` for integration tests, but nothing currently consumes it.
-- The UI (`Orbit.Ui`, `Orbit.Web`, `Orbit.Maui`) and `Orbit.ApiClient` (token refresh, replay) have no
-  automated tests at all. The responsive checklist below is the only verification for that layer.
+- Which also means the demo switch is proven in pieces, not as a pipeline: `DemoSwitchTests` builds a
+  `ResourceExecutingContext` and an `ExceptionContext` by hand, so nothing asserts that `Program.cs` registered
+  `DemoReadOnlyFilter` globally or that `[DemoWritesAllowed]` sits on the three auth actions and the message
+  preview. That proof is a live server, and `builds/demo-http-proof.mjs` runs it end to end:
+
+```bash
+dotnet build src/Orbit.Api -c Debug -o builds/.scratch/apidemo
+pwsh -File builds/.scratch/start-demo-api.ps1        # IS_DEMO=on, port 5097, database orbit_demo_proof
+node builds/demo-http-proof.mjs                      # 24 checks, one PASS/FAIL line each
+```
+
+  The script signs in through each of the three guest seats — a named manager, an unrecognised name, and the
+  seeded `admin` with a smaller seat picked, which is what proves a seat never outranks a real account. It then
+  reads lists, a report, an audit trail and the opted-out message preview (all 200), and attempts eight writes: a
+  lead create, `PUT`, a status change, a `DELETE`, a teammate, a workspace setting, an attachment upload and an
+  MCP write tool. Every answer is compared against the same envelope — HTTP 400, `"code":"demo_readonly"`, the
+  Persian notice as `detail`, `نسخه نمایشی` as `title` (the MCP door answering `demo_readonly:` inside `isError`
+  instead). Afterwards it re-reads the lead total, the audit trail and the record it attacked, so a refusal that
+  silently wrote something cannot pass.
+  Last run: **24/24 PASS** (2026-12-12, `1.0.0`, 69 tools listed). The banner, the login notice and the role
+  picker are UI and have no automated coverage at all (§5 is the pass for them), and
+  `deploy/docker-compose.demo.yml` is `docker compose config`-verified only — see
+  `docs/DEPLOYMENT.md` §6.1.
+- The UI (`Orbit.Ui`, `Orbit.Web`, `Orbit.Maui`) has no automated tests at all, and `Orbit.ApiClient` has the two
+  URL-resolution facts of `EndpointSwitchTests` and nothing else: token refresh, the replay-after-refresh path and
+  `AuthEvents` are still exercised only by hand. The responsive checklist below is the only verification for that layer.
 - No CI workflow exists in the repository, so the suite is run by hand.
 - For Telefonchy, the ingestor and the pull mapping are covered against real MySQL, but the gateway is a
   stub in those tests: no test speaks HTTP to `panel.telefonchy.com`, so the envelope handling, the
   60 req/min limit and the recording download are exercised only by hand. `TelefonchyHooksController`
   (constant-time secret compare, 404 while disabled, the 413 body cap, the 204 on the IVR route) sits
   behind the same "no HTTP-level tests" gap as every other controller.
+- Messaging follows the same split. `MessagingTests` replaces both **gateways**, so the sms.ir envelope (the
+  `X-API-KEY` header, the `{status, message, data}` wrapper, a `status: 112` "pack already gone" answer), the
+  Resend request bodies with their `Idempotency-Key`, and the Svix HMAC over a real `whsec_` secret are
+  exercised only by hand. Everything the tests do cover is what Orbit decides *after* a provider answers: the
+  state, the delivery log, the single card entry and the credit note. `MessagingHooksController` (anonymous
+  route, streamed body instead of a bound model, the 128 KB cap) sits behind the same "no HTTP-level tests"
+  gap as every other controller.
 - Same gap for the two web-host pieces added with API keys: `ApiKeyHandler` (the scheme that reads the
   header) and `OrbitRateLimiting` (the 429 partition) live in `Orbit.Api` and cannot be constructed
   without `Microsoft.AspNetCore.App`. Their decision-making half — `ApiKeyAuthenticator` and
@@ -223,3 +295,26 @@ MAUI app renders the same `Orbit.Ui` pages through `BlazorWebView`).
       scroll, and a failed sign-in shows the Persian error text in full.
 - [ ] **Roles**: repeat the ≤833 px pass as `admin` and as `jamie.rivera` — out-of-scope records must
       simply be absent (the API answers 404), not shown and then refused.
+
+### Demo pass (`IS_DEMO=on`)
+
+Same shell, one extra state. Against a scratch database (never the development one):
+
+- [ ] **Login card**: the notice under the form («در نسخه دمو هیچ چیز تغییر نمی‌کند»), no password required,
+      and the seat picker offering the three roles. A name that exists (`admin`, `negin`) opens **that**
+      account regardless of the picked seat.
+- [ ] **Banner**: `نسخه نمایشی` is visible on every screen and covers nothing — at 390 px it must not push the
+      top bar or the bottom nav off screen.
+- [ ] **Every door stays open**: a lead form, a deal dialog, the stage picker, a filter popup, the Kanban drag,
+      an export and a report all open and behave normally. Nothing is hidden or disabled because this is a demo;
+      the refusal belongs to the save, not to the screen.
+- [ ] **Every save is refused**: create, edit, delete, convert, a message send, a settings change, uploading a
+      file — each answers the Persian sentence where the error would have appeared, and reloading shows the
+      record exactly as it was. A failure that leaves a half-written form or a stuck spinner is a bug even
+      though the row never landed.
+- [ ] **Nothing left the box**: no sms.ir or Resend call, no webhook delivery, no rate-feed hit — and no new
+      audit row for the attempts, so **Settings → ثبت رویدادها** shows only the seeded story.
+- [ ] **AI client**: `orbit_DEMOreadonly4f8b2c1a9e7d6053b2c1d4e7f0a3b6c9` against `/api/mcp` lists leads and
+      refuses a write with a tool error whose text starts `demo_readonly:`.
+- [ ] **Production did not get the variable**: a real deployment shows no banner, no notice, and saves —
+      `docs/DEPLOYMENT.md` §7 item 2.

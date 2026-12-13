@@ -149,10 +149,14 @@ public sealed class LeadTools(ICurrentUser current, ILeadService leads) : OrbitM
         => leads.SetFollowUpAsync(RequiredGuid(id, "id"), OptionalUtc(followUpAtUtc, "followUpAtUtc"), ct);
 
     [McpServerTool(Name = "orbit_convert_lead")]
-    [Description("Turns a lead into a customer plus a person and, by default, a deal, in one transaction. " +
-                 "Its calls, tasks, notes and timeline move with it. Reuses accountId/contactId when given.")]
+    [Description("Turns a lead into a customer and/or a deal, in one transaction. createCustomer=false converts " +
+                 "the lead into a deal only (the customer can still be made later with " +
+                 "orbit_convert_deal_to_customer); createOpportunity=false makes the customer only. At least one " +
+                 "of the two must be true. Its calls, tasks, notes and timeline move with it. Reuses " +
+                 "accountId/contactId when given.")]
     public Task<ConvertLeadResult> Convert(
         [Description("Lead id (GUID).")] string id,
+        [Description("Create (or reuse) the customer and its person. Default true.")] bool createCustomer = true,
         [Description("Also open a deal for the new customer. Default true.")] bool createOpportunity = true,
         [Description("Existing customer id (GUID) to reuse instead of creating one.")] string? accountId = null,
         [Description("Existing person id (GUID) to reuse instead of creating one.")] string? contactId = null,
@@ -165,6 +169,7 @@ public sealed class LeadTools(ICurrentUser current, ILeadService leads) : OrbitM
     {
         var request = new ConvertLeadRequest
         {
+            CreateCustomer = createCustomer,
             CreateOpportunity = createOpportunity,
             AccountId = OptionalGuid(accountId, "accountId"),
             ContactId = OptionalGuid(contactId, "contactId"),

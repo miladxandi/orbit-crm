@@ -81,7 +81,8 @@ public class Call : EntityBase, IDisplayable, IOwned
                          DateTime? followUpAtUtc = null, string? followUpNote = null)
     {
         if (durationMinutes < 0) throw new ArgumentOutOfRangeException(nameof(durationMinutes));
-        if (Status == CallStatus.Cancelled) throw new InvalidOperationException("تماس لغو شده قابل تکمیل نیست.");
+        if (Status == CallStatus.Cancelled)
+            throw new BusinessRuleException("تماس لغو شده قابل تکمیل نیست.");
 
         Outcome = outcome;
         DurationMinutes = durationMinutes;
@@ -90,7 +91,7 @@ public class Call : EntityBase, IDisplayable, IOwned
         if (!string.IsNullOrWhiteSpace(notes)) Notes = notes.Trim();
 
         if (followUpAtUtc.HasValue && followUpAtUtc.Value <= utcNow)
-            throw new InvalidOperationException("زمان پیگیری باید بعد از زمان تماس باشد.");
+            throw new BusinessRuleException("زمان پیگیری باید بعد از زمان تماس باشد.");
         FollowUpAtUtc = followUpAtUtc;
         FollowUpNote = string.IsNullOrWhiteSpace(followUpNote) ? null : followUpNote.Trim();
     }

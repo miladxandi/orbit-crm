@@ -1,10 +1,12 @@
 {
-  // Pinned to the 3xx band on purpose: sdk-manifests/10.0.400 is not installed here, so a 4xx SDK
-  // cannot see the android/maui workload packs and Orbit.Maui fails with NETSDK1147. The workload
-  // packs are only installed for band 10.0.100/10.0.300; adding a 4xx version breaks every mobile
-  // build until `dotnet workload install android ios` is run as administrator.
+  // Corrected 2026-12-13: the note here used to say a 4xx SDK cannot see the android/maui workload packs and that
+  // Orbit.Maui therefore needs the 3xx band (NETSDK1147). Measured on this machine, that is no longer true —
+  // `dotnet workload list` reports "Workload version: 10.0.400-manifests.d8d39377" with android 36.1.135,
+  // ios 27.2.10029 and maui 10.0.110 all installed for SDK 10.0.400, and both MAUI clients built green under the
+  // resolved 10.0.404 (builds/android/build-14050922-085622.log, builds/windows/latest-win.log). The pin stays;
+  // the reason it was written no longer applies, so do not "fix" a mobile build by dropping back to 3xx.
   "sdk": {
-    "version": "10.0.301",
-    "rollForward": "latestPatch"
+    "version": "10.0.400",
+    "rollForward": "latestFeature"
   }
 }

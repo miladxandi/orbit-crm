@@ -1,0 +1,49 @@
+/*
+ * Only the delivery log on a record card. Colour, spacing and type come from the shared tokens so the card
+ * follows light/dark themes and the mobile collapse exactly like the activity timeline above it.
+ */
+
+.msg-excerpt {
+    font-size: var(--fs-sm);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.msg-detail {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border-radius: var(--radius);
+    background: var(--surface-hover);
+}
+
+.msg-body {
+    /* The paragraph breaks the operator typed are the message; a collapsed run of spaces is a lie. */
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-sm);
+}
+
+.msg-code {
+    margin: 0;
+    max-height: 220px;
+    overflow: auto;
+    font-size: var(--fs-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.msg-events {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--sp-1);
+}
+
+.msg-events li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+}

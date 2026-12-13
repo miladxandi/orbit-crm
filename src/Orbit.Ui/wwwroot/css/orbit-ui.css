@@ -247,7 +247,16 @@ h1, h2, h3, h4, p { margin: 0; }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  /* The nav list is taller than most viewports, so this box always has a bar, and a native one paints a wide
+     strip on the panel's inner edge — exactly where the shell is meant to read as flat chrome. Only the bar
+     goes away: wheel, keyboard and touch scrolling all still work, and the rows keep their side because the
+     shell column is a fixed width — the list simply gets the ~15px the bar used to reserve. */
+  scrollbar-width: none;
 }
+
+/* Older Chromium and the Android WebView host ignore scrollbar-width; the pseudo-element is the same call
+   there. The drawer renders this same element, so the mobile panel is covered by these two rules too. */
+.orbit-sidenav::-webkit-scrollbar { display: none; }
 
 .orbit-brand {
   display: flex;
@@ -1469,18 +1478,19 @@ select option:disabled:hover { background: none; }
     text-align: center;
 }
 
-/* The hybrid login screen names the server it is about to dial, with the way to change it beside it. */
+/* The native login screen names the server it dials and lets the user move it without leaving the card. */
 .auth-server {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--sp-2) var(--sp-3);
+    display: grid;
+    gap: var(--sp-4);
     margin: var(--sp-4) 0 0;
     padding-top: var(--sp-3);
     border-top: 1px solid var(--line);
     font-size: var(--fs-xs);
     color: var(--muted);
+}
+
+.auth-server-current {
+    margin: 0;
     text-align: center;
 }
 
@@ -1490,9 +1500,9 @@ select option:disabled:hover { background: none; }
     overflow-wrap: anywhere;
 }
 
-.auth-server a {
-    white-space: nowrap;
-    color: var(--brand);
+/* The hint under the default toggle is a bare address, so the surrounding RTL must not reorder it. */
+.auth-server .field-hint {
+    unicode-bidi: plaintext;
 }
 
 /* ---------- inline alerts ---------- */
@@ -1532,4 +1542,74 @@ select option:disabled:hover { background: none; }
     background: var(--success-pale);
     border-color: var(--success-line);
     color: var(--success-ink);
+}
+
+/* ---------- demo mode ---------- */
+/* Not dismissible on purpose: the strip is the contract of the deployment, not a notification somebody can
+   acknowledge away. It sits above the sticky header so every screen opens with it already stated. */
+.demo-strip {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--warning-pale);
+    border-bottom: 1px solid var(--warning-line);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.6;
+}
+
+.demo-strip .icon {
+    flex: none;
+}
+
+.auth-demo-note {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    text-align: start;
+}
+
+.auth-demo-note .icon {
+    flex: none;
+    margin-top: 3px;
+}
+
+/* Three seats in one row rather than a dropdown: the whole point of the picker is that the same records look
+   different from each chair, so the choice has to read as a switch you can see all of at once. */
+.auth-roles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sp-2);
+}
+
+.auth-role {
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+    border-radius: var(--radius-sm);
+    padding: var(--sp-2) var(--sp-1);
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.auth-role:hover {
+    color: var(--ink);
+    border-color: var(--brand-line);
+}
+
+.auth-role:focus-visible {
+    outline: 2px solid var(--brand-ring);
+    outline-offset: 2px;
+}
+
+.auth-role.is-active {
+    background: var(--brand-pale);
+    border-color: var(--brand);
+    color: var(--brand);
 }

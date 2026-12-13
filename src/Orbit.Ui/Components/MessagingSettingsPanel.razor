@@ -1,0 +1,388 @@
+@namespace Orbit.Ui.Components
+@inject IMessagingService MessagingApi
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+@*
+    One panel, two providers. The shape is identical — a switch, a base url, a write-only key, and whatever
+    that particular service needs to know who the message came from — so a single component renders both and
+    the settings page only has to place two tabs. The credential fields stay empty on purpose: the server
+    never sends a key back, only a hint, so «blank» is the only honest way to say «keep what is stored».
+*@
+<Card Title="@(IsSms ? "پیامک با sms.ir" : "ایمیل با Resend")"
+      Subtitle="@(IsSms ? "کلید و شماره خط فقط روی سرور می‌ماند و هرگز به برنامه برنمی‌گردد." : "کلید API فقط روی سرور می‌ماند و وضعیت تحویل از وب‌هوک امضاشده خوانده می‌شود.")">
+    <Actions>
+        <Btn Variant="primary" Icon="check" Busy="@_saving" Disabled="@(_status is null)"
+             OnClick="SaveAsync">ذخیره تنظیمات</Btn>
+        <Btn Variant="outline" Icon="refresh" Busy="@_testing" Disabled="@(_status is null)"
+             OnClick="TestAsync">آزمایش اتصال</Btn>
+    </Actions>
+    <ChildContent>
+        @if (_loading && _status is null)
+        {
+            <div class="col">
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+            </div>
+        }
+        else if (_status is not { } st)
+        {
+            <StatePanel Icon="alert" Title="تنظیمات بارگذاری نشد" Body="@(_error ?? "پاسخی از سرور گرفته نشد.")">
+                <Actions>
+                    <Btn Variant="primary" Icon="refresh" Busy="@_loading" OnClick="LoadAsync">تلاش دوباره</Btn>
+                </Actions>
+            </StatePanel>
+        }
+        else
+        {
+            @if (_error is { Length: > 0 } error)
+            {
+                <div class="alert alert--danger">@error</div>
+            }
+
+            <div class="msg-stack">
+                <SwitchField Label="@(IsSms ? "ارسال پیامک فعال باشد" : "ارسال ایمیل فعال باشد")"
+                             Value="@_enabled" ValueChanged="@(v => _enabled = v)"
+                             Hint="@(IsSms
+                                 ? "با خاموشی، فرستندهٔ پیامک در کارت مخاطبان بسته می‌شود؛ پیامک‌های قدیمی و گزارش وضعیتشان پاک نمی‌شوند."
+                                 : "با خاموشی، فرستندهٔ ایمیل بسته می‌شود و وب‌هوکِ رسیده بی‌اثر می‌ماند.")" />
+
+                <div class="grid-2">
+                    <TextField Label="آدرس سرویس" @bind-Value="@_baseUrl" Required="true" MaxLength="300"
+                               Placeholder="@(IsSms ? "https://api.sms.ir" : "https://api.resend.com")"
+                               Hint="آدرس باید با https شروع شود." />
+                    <TextField Label="کلید API" HtmlType="password" @bind-Value="@_apiKey" MaxLength="500"
+                               Placeholder="@(KeyPlaceholder(st))" AutoComplete="new-password"
+                               Hint="خالی بگذارید تا کلید فعلی حفظ شود." />
+                </div>
+
+                @if (IsSms)
+                {
+                    <TextField Label="شماره خط پیامکی" @bind-Value="@_lineNumber" MaxLength="32"
+                               Placeholder="09110000000" HtmlType="tel"
+                               Hint="همین خط باید زیرِ این کلید فعال باشد؛ پیامک‌ها فقط از همین شماره ارسال می‌شوند." />
+                }
+                else
+                {
+                    <div class="grid-2">
+                        <TextField Label="آدرس فرستنده" @bind-Value="@_emailFrom" MaxLength="200"
+                                   Placeholder="name@yourdomain.ir" HtmlType="email"
+                                   Hint="دامنه باید در Resend تأیید شده باشد." />
+                        <TextField Label="پاسخ به (Reply-To)" @bind-Value="@_emailReplyTo" MaxLength="200"
+                                   HtmlType="email" Placeholder="اختیاری"
+                                   Hint="خالی بگذارید تا پاسخ مستقیماً به همان فرستنده برود." />
+                    </div>
+                }
+
+                <TextField Label="نشانی عمومی Orbit" @bind-Value="@_publicBaseUrl" MaxLength="500"
+                           Placeholder="https://crm.example.ir" HtmlType="url"
+                           Hint="برای ساخت وب‌هوک وضعیت ایمیل و هر لینکی که در پیام می‌گذارید لازم است." />
+
+                <div class="record-card-meta">
+                    <Badge Tone="@(KeySaved(st) ? Tone.Success : Tone.Warning)"
+                           Label="@(KeySaved(st) ? $"کلید ذخیره شده {KeyHint(st)}" : "کلیدی ذخیره نشده")" />
+                    @if (IsSms)
+                    {
+                        <Badge Tone="@(_enabled ? Tone.Info : Tone.Neutral)"
+                               Label="@(_enabled ? "پیامک روشن" : "پیامک خاموش")" />
+                    }
+                    else
+                    {
+                        <Badge Tone="@(_enabled ? Tone.Info : Tone.Neutral)"
+                               Label="@(_enabled ? "ایمیل روشن" : "ایمیل خاموش")" />
+                    }
+                    <span class="tiny muted">آخرین تغییر: <DateText Utc="@st.UpdatedAtUtc" ShowTime="true" /></span>
+                    @if (IsSms && st.LastSmsStatusAtUtc is { } polled)
+                    {
+                        <span class="tiny muted">آخرین بررسی وضعیت: <DateText Utc="@polled" ShowTime="true" Relative="true" /></span>
+                    }
+                </div>
+
+                @if (st.LastError is { Length: > 0 } lastError)
+                {
+                    <div class="alert alert--warning">
+                        <span>آخرین خطای سرویس:</span> @lastError
+                    </div>
+                }
+
+                @if (_test is { } test)
+                {
+                    <div class="@(test.Ok ? "alert alert--success" : "alert alert--danger")" role="status">
+                        <div>@test.Message</div>
+                        @if (test.Details.Count > 0)
+                        {
+                            <div class="chip-row">
+                                @foreach (var detail in test.Details)
+                                {
+                                    <Badge Tone="@(test.Ok ? Tone.Success : Tone.Neutral)" Label="@detail" />
+                                }
+                            </div>
+                        }
+                        @if (test.Error is { Length: > 0 } testError)
+                        {
+                            <p class="tiny muted" style="margin:0">@testError</p>
+                        }
+                    </div>
+                }
+
+                @if (!IsSms)
+                {
+                    @* Resend has no status API, so the webhook is the only thing that can ever move an email
+                       past «sent». Without it the card would freeze on «ارسال شد» forever. *@
+                    <div class="msg-webhook">
+                        <div class="row-between">
+                            <div class="grow">
+                                <h4 class="card-title">وب‌هوک وضعیت ایمیل</h4>
+                                <p class="tiny muted" style="margin:2px 0 0">
+                                    Orbit خودش این آدرس را در Resend ثبت می‌کند و کلید امضای آن را فقط یک بار
+                                    می‌گیرد؛ تا وقتی ساخته نشده، وضعیت تحویل ایمیل به کارت مخاطب نمی‌رسد.
+                                </p>
+                            </div>
+                            <div class="row">
+                                <Btn Variant="outline" Size="sm" Icon="link" Busy="@_syncing"
+                                     Disabled="@(!CanSyncWebhook(st))"
+                                     OnClick="SyncWebhookAsync">@(HasWebhook(st) ? "تازه‌سازی وب‌هوک" : "ساخت وب‌هوک")</Btn>
+                            </div>
+                        </div>
+
+                        @if (HasWebhook(st))
+                        {
+                            <div class="grid-2">
+                                <TextField Label="آدرس وب‌هوک" Value="@st.EmailWebhookUrl" Readonly="true"
+                                           Hint="در پنل Resend زیر بخش Webhooks همین آدرس باید ثبت باشد." />
+                                <TextField Label="کلید امضا" Value="@SecretCaption(st)" Readonly="true"
+                                           Hint="کلید واقعی هرگز به این صفحه برنمی‌گردد." />
+                            </div>
+                            <div class="row">
+                                <Btn Variant="ghost" Size="sm" Icon="copy" Title="کپی آدرس"
+                                     Disabled="@string.IsNullOrEmpty(st.EmailWebhookUrl)"
+                                     OnClick="@(async () => await CopyAsync(st.EmailWebhookUrl))">کپی آدرس</Btn>
+                            </div>
+                        }
+                        else if (WebhookProblem(st) is { } problem)
+                        {
+                            <div class="alert alert--info">@problem</div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <p class="tiny muted" style="margin:0">
+            @if (IsSms)
+            {
+                <text>
+                    sms.ir هیچ وضعیتی را push نمی‌کند؛ Orbit هر دقیقه آن را می‌پرسد. پس «تحویل شد» روی کارت
+                    مخاطب ممکن است یک دقیقه دیرتر از گوشی او ثبت شود.
+                </text>
+            }
+            else
+            {
+                <text>
+                    Resend برعکس عمل می‌کند: هیچ پرس‌وجویی از وضعیت ایمیل وجود ندارد و فقط وب‌هوکِ امضاشده می‌تواند
+                    «تحویل شد» یا «باز شد» را روی کارت مخاطب بنشاند.
+                </text>
+            }
+        </p>
+    </Footer>
+</Card>
+
+@code {
+    [Parameter] public MessageChannel Channel { get; set; } = MessageChannel.Sms;
+
+    private bool IsSms => Channel == MessageChannel.Sms;
+
+    private bool _loading;
+    private bool _saving;
+    private bool _testing;
+    private bool _syncing;
+    private string? _error;
+    private MessagingStatusDto? _status;
+    private MessagingTestResultDto? _test;
+
+    private bool _enabled;
+    private string? _baseUrl;
+    private string? _apiKey;
+    private string? _lineNumber;
+    private string? _emailFrom;
+    private string? _emailReplyTo;
+    private string? _publicBaseUrl;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _status = await MessagingApi.GetStatusAsync();
+            FillForm(_status);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void FillForm(MessagingStatusDto st)
+    {
+        _enabled = IsSms ? st.SmsEnabled : st.EmailEnabled;
+        _baseUrl = IsSms ? st.SmsBaseUrl : st.EmailBaseUrl;
+        _lineNumber = st.SmsLineNumber ?? "";
+        _emailFrom = st.EmailFrom ?? "";
+        _emailReplyTo = st.EmailReplyTo ?? "";
+        _publicBaseUrl = st.PublicBaseUrl ?? "";
+        _apiKey = null;
+        _test = null;
+    }
+
+    /// <summary>
+    /// The other channel is always posted back exactly as it was read: the settings row is single and the
+    /// server treats a blank field as «clear», so a panel that sent only its own half would wipe the other.
+    /// </summary>
+    private UpdateMessagingSettingsRequest BuildRequest(bool syncWebhook)
+    {
+        var st = _status;
+        return new UpdateMessagingSettingsRequest
+        {
+            SmsEnabled = IsSms ? _enabled : st?.SmsEnabled ?? false,
+            SmsBaseUrl = TextOr(IsSms ? _baseUrl : st?.SmsBaseUrl, MessagingSettings.DefaultSmsBaseUrl),
+            SmsApiKey = IsSms ? BlankToNull(_apiKey) : null,
+            SmsLineNumber = IsSms ? _lineNumber : st?.SmsLineNumber,
+            EmailEnabled = IsSms ? st?.EmailEnabled ?? false : _enabled,
+            EmailBaseUrl = TextOr(IsSms ? st?.EmailBaseUrl : _baseUrl, MessagingSettings.DefaultEmailBaseUrl),
+            EmailApiKey = IsSms ? null : BlankToNull(_apiKey),
+            EmailFrom = IsSms ? st?.EmailFrom : _emailFrom,
+            EmailReplyTo = IsSms ? st?.EmailReplyTo : _emailReplyTo,
+            PublicBaseUrl = _publicBaseUrl,
+            SyncEmailWebhook = syncWebhook
+        };
+    }
+
+    private static string? BlankToNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string TextOr(string? value, string fallback) =>
+        string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _error = null;
+        try
+        {
+            _status = await MessagingApi.UpdateAsync(BuildRequest(false));
+            FillForm(_status);
+            Toasts.Success(IsSms ? "تنظیمات پیامک ذخیره شد." : "تنظیمات ایمیل ذخیره شد.");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _testing = true;
+        _error = null;
+        try
+        {
+            _test = IsSms ? await MessagingApi.TestSmsAsync() : await MessagingApi.TestEmailAsync();
+        }
+        catch (Exception ex)
+        {
+            _test = null;
+            _error = ex.Message;
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private async Task SyncWebhookAsync()
+    {
+        _syncing = true;
+        _error = null;
+        try
+        {
+            // Save first, then ask for the receiver: the url Resend is told to call is built from the public
+            // address on this very form, so syncing without saving would register the previous one.
+            _status = await MessagingApi.UpdateAsync(BuildRequest(true));
+            FillForm(_status);
+            Toasts.Success(HasWebhook(_status)
+                ? "وب‌هوک وضعیت ایمیل ساخته و در Resend ثبت شد."
+                : _status?.LastError ?? "ساخت وب‌هوک ایمیل ناموفق بود.");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private static bool HasWebhook(MessagingStatusDto st) => !string.IsNullOrWhiteSpace(st.EmailWebhookUrl);
+
+    /// <summary>The row can exist with an id but without a secret, and then nothing it pushes is verifiable.</summary>
+    private static string SecretCaption(MessagingStatusDto st) => st.HasEmailWebhookSecret
+        ? st.EmailWebhookSecretHint is { Length: > 0 } hint ? $"ذخیره شده: {hint}" : "ذخیره شده"
+        : "ذخیره نشده — وب‌هوک را یک بار تازه‌سازی کنید";
+
+    private bool KeySaved(MessagingStatusDto st) => IsSms ? st.HasSmsApiKey : st.HasEmailApiKey;
+
+    private string KeyHint(MessagingStatusDto st) =>
+        (IsSms ? st.SmsApiKeyHint : st.EmailApiKeyHint) is { Length: > 0 } hint ? $"({hint})" : "";
+
+    private string KeyPlaceholder(MessagingStatusDto st) => KeySaved(st)
+        ? $"ذخیره است {KeyHint(st)}"
+        : "کلید API را وارد کنید";
+
+    /// <summary>Creating the receiver needs a key, a verified sender and an address Resend can reach.</summary>
+    private static bool CanSyncWebhook(MessagingStatusDto st) =>
+        st.HasEmailApiKey && st.EmailFrom is { Length: > 0 };
+
+    private static string? WebhookProblem(MessagingStatusDto st)
+    {
+        if (!st.HasEmailApiKey) return "اول کلید API ایمیل را ذخیره کنید.";
+        if (st.EmailFrom is not { Length: > 0 }) return "اول آدرس فرستنده را ذخیره کنید.";
+        if (st.PublicBaseUrl is not { Length: > 0 })
+        {
+            return "نشانی عمومی Orbit خالی است؛ وب‌هوک به آدرس اینترنتی سرور نیاز دارد.";
+        }
+
+        return null;
+    }
+
+    private async Task CopyAsync(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        bool ok;
+        try
+        {
+            ok = await JS.InvokeAsync<bool>("orbitUi.copy", text);
+        }
+        catch (Exception)
+        {
+            ok = false;
+        }
+
+        if (ok) Toasts.Success("آدرس کپی شد.");
+        else Toasts.Warning("کپی نشد؛ آدرس را خودتان انتخاب کنید.");
+    }
+}

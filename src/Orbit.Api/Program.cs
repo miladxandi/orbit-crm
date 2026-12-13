@@ -7,6 +7,7 @@ using Orbit.Api.Auth;
 using Orbit.Api.Filters;
 using Orbit.Api.Mcp;
 using Orbit.Application;
+using Orbit.Application.Common;
 using Orbit.Domain;
 using Orbit.Infrastructure;
 using Orbit.Infrastructure.Auth;
@@ -17,20 +18,58 @@ using Orbit.Infrastructure.Webhooks;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// The demo switch is read before anything else, because it also decides whether this process is allowed to
+// talk to the outside world at all: a deployment that is only being shown to people must not spend credit on
+// an SMS provider or push events to somebody's webhook.
+var demo = new DemoMode(builder.Configuration);
+builder.Services.AddSingleton<IDemoMode>(demo);
+
 builder.Services.AddOrbitData(builder.Configuration);
 builder.Services.AddOrbit(builder.Configuration);
 
+// The error tracker. Glitchtip speaks the Sentry wire protocol, so the stock SDK is the client and the DSN is
+// the whole configuration; an empty DSN leaves the SDK disabled, and a capture is then a no-op rather than a
+// call out to the network. The same block lives in src/Orbit.Web/Program.cs — change both.
+builder.UseSentry(sentry =>
+{
+    sentry.Dsn = builder.Configuration["Orbit:Sentry:Dsn"] ?? string.Empty;
+    sentry.DefaultTags["component"] = "api";
+    // Errors only. Glitchtip stores events, not performance data, so no spans and no release-health sessions.
+    sentry.TracesSampleRate = null;
+    sentry.AutoSessionTracking = false;
+    // One event per failure, raised deliberately where the failure is decided (ApiErrorFilter). A log line is
+    // a breadcrumb: several loggers seeing one exception must not post several copies of it.
+    sentry.MinimumEventLevel = LogLevel.None;
+    sentry.MinimumBreadcrumbLevel = LogLevel.Information;
+    sentry.MaxBreadcrumbs = 40;
+    // An error report is not the place for an identity — no IP address, no cookies, no user name.
+    sentry.SendDefaultPii = false;
+});
+
 // Pulls call detail records, operator state, pending audio and finished analyses on the stored schedule.
-builder.Services.AddHostedService<TelefonchySyncWorker>();
+// Outbound traffic is off in a demo, so the worker that would produce it is not even registered.
+if (!demo.Enabled)
+{
+    builder.Services.AddHostedService<TelefonchySyncWorker>();
 
-// Drains the outbound webhook queue; idle without an endpoint, gated by Orbit:Integrations:Webhooks:Enabled.
-builder.Services.AddHostedService<WebhookDispatchWorker>();
+    // Drains the outbound webhook queue; idle without an endpoint, gated by Orbit:Integrations:Webhooks:Enabled.
+    builder.Services.AddHostedService<WebhookDispatchWorker>();
 
-// Refreshes the currency rate table for workspaces that switched RatesAutoRefresh on. Nothing happens while
-// that setting is off, so enabling the feature never rewrites money numbers by itself.
-builder.Services.AddHostedService<FxRateWorker>();
+    // Refreshes the currency rate table for workspaces that switched RatesAutoRefresh on. Nothing happens while
+    // that setting is off, so enabling the feature never rewrites money numbers by itself.
+    builder.Services.AddHostedService<FxRateWorker>();
 
-builder.Services.AddControllers(options => options.Filters.Add<ApiErrorFilter>())
+    // Hands queued SMS and email to their providers, and (because sms.ir has no status webhook) goes back for the
+    // delivery report afterwards. Both are idle until the credentials exist in Settings.
+    builder.Services.AddHostedService<MessageDispatchWorker>();
+    builder.Services.AddHostedService<SmsStatusWorker>();
+}
+
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<ApiErrorFilter>();
+    options.Filters.Add<DemoReadOnlyFilter>();
+})
     .AddJsonOptions(json => json.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -144,6 +183,12 @@ app.MapOrbitMcp();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 
 var database = app.Configuration.GetSection("Orbit:Database");
+if (demo.Enabled)
+{
+    app.Logger.LogWarning(
+        "نسخه نمایشی فعال است: هیچ تغییری در پایگاه داده ثبت نمی‌شود و هیچ تماسی با سرویس‌های بیرونی گرفته نمی‌شود.");
+}
+
 if (database.GetValue("MigrateOnStartup", false))
 {
     using var scope = app.Services.CreateScope();
@@ -151,8 +196,14 @@ if (database.GetValue("MigrateOnStartup", false))
 
     if (database.GetValue("SeedOnStartup", false))
     {
-        await scope.ServiceProvider.GetRequiredService<DbSeeder>().RunAsync(
-            database.GetValue("SeedDemoData", true), app.Logger, CancellationToken.None);
+        // A demo without data only shows empty screens, so the switch seeds the fictional dataset by itself: an
+        // operator sets one variable, not two. The seeder is also the one writer a demo deployment performs
+        // itself, so it opens the exception rather than asking the guards to look the other way for the process.
+        using (demo.AllowSystemWrites())
+        {
+            await scope.ServiceProvider.GetRequiredService<DbSeeder>().RunAsync(
+                database.GetValue("SeedDemoData", true) || demo.Enabled, app.Logger, CancellationToken.None);
+        }
     }
 }
 

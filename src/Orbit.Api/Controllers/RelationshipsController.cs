@@ -58,4 +58,23 @@ public class RelationshipsController(IRelationshipService relationships) : Contr
     [ProducesResponseType(typeof(ApiError), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ByContact(Guid contactId, CancellationToken ct)
         => Ok(await relationships.ForContactAsync(contactId, ct));
+
+    /// <summary>
+    /// The map around a company: its people, then the other companies each of them sits at. Far nodes stay inside
+    /// the caller's data scope, and the count dropped by the size cap is reported instead of being hidden.
+    /// </summary>
+    [HttpGet("map/account/{accountId:guid}")]
+    [RequirePermission(Permissions.AccountsView)]
+    [ProducesResponseType(typeof(RelationshipNetworkDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiError), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> MapAccount(Guid accountId, CancellationToken ct)
+        => Ok(await relationships.AccountNetworkAsync(accountId, ct));
+
+    /// <summary>The same map around a person: their companies, then the other people linked to each of those.</summary>
+    [HttpGet("map/contact/{contactId:guid}")]
+    [RequirePermission(Permissions.ContactsView)]
+    [ProducesResponseType(typeof(RelationshipNetworkDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiError), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> MapContact(Guid contactId, CancellationToken ct)
+        => Ok(await relationships.ContactNetworkAsync(contactId, ct));
 }

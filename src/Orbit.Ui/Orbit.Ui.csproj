@@ -7,7 +7,7 @@
 
   <ItemGroup>
     <SupportedPlatform Include="browser" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="$(OrbitLibsSdk)" />
   </ItemGroup>
 
 </Project>

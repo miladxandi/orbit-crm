@@ -21,7 +21,7 @@ namespace Orbit.Infrastructure;
 /// </para>
 /// </summary>
 public class AuditSaveChangesInterceptor(ICurrentUser currentUser, WebhookEndpointDirectory endpoints,
-    ILogger<AuditSaveChangesInterceptor> logger, ISystemEventLog? systemLog = null) : SaveChangesInterceptor
+    ILogger<AuditSaveChangesInterceptor> logger, ISystemEventLog? systemLog = null, IDemoMode? demo = null) : SaveChangesInterceptor
 {
     private static readonly string[] Ignored =
     [
@@ -83,6 +83,12 @@ public class AuditSaveChangesInterceptor(ICurrentUser currentUser, WebhookEndpoi
         // A save that threw never reaches SavedChanges, so its half-built batch is dropped here rather than
         // flushed by whatever succeeds next.
         pending.Clear();
+
+        // A demo has no trail of its own making. The one write a visitor can trigger is a sign-in, and a row
+        // for that would be the only thing the audit log ever contained here; the same holds for the system
+        // scope the first boot seeds the fictional dataset inside, whose few hundred rows would otherwise
+        // bury the history that dataset deliberately carries.
+        if (demo is { Enabled: true }) return;
 
         var now = DateTime.UtcNow;
         var entries = db.ChangeTracker.Entries<EntityBase>()

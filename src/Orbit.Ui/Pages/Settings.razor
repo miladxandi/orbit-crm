@@ -14,7 +14,7 @@
 <div class="orbit-page-head">
     <div>
         <h1 class="orbit-page-title">تنظیمات</h1>
-        <p class="orbit-page-sub">فضای کاری، ارز، خط فروش، منابع سرنخ، کلیدهای API، وب‌هوک‌ها و دسترسی‌ها</p>
+        <p class="orbit-page-sub">فضای کاری، ارز، خط فروش، منابع سرنخ، کلیدهای API، وب‌هوک‌ها، پیامک، ایمیل و دسترسی‌ها</p>
     </div>
 
     @if (_allowed)
@@ -543,6 +543,14 @@ else if (_tab == "webhooks")
         </Card>
     }
 }
+else if (_tab == "sms")
+{
+    <MessagingSettingsPanel Channel="MessageChannel.Sms" />
+}
+else if (_tab == "email")
+{
+    <MessagingSettingsPanel Channel="MessageChannel.Email" />
+}
 else
 {
     <Card Title="دسترسی‌ها" Subtitle="نگاشت پیش‌فرض نقش‌ها به اجازه‌های سامانه — فقط خواندنی">
@@ -815,6 +823,8 @@ else
         new("sources", "منابع سرنخ"),
         new("keys", "کلیدهای API"),
         new("webhooks", "وب‌هوک‌ها"),
+        new("sms", "پیامک"),
+        new("email", "ایمیل"),
         new("access", "دسترسی‌ها")
     ];
 
@@ -850,6 +860,12 @@ else
     private static readonly UserRole[] Roles = Enum.GetValues<UserRole>();
 
     private string _tab = "workspace";
+
+    /// <summary>Landing tab from the address bar, so «/settings?tab=sms» can be linked from the composer when
+    /// a message service is missing. Unknown values fall through to the default tab.</summary>
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+
     private bool _allowed;
     private bool _saving;
     private bool _reordering;
@@ -1053,6 +1069,8 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        if (Tab is { Length: > 0 } requested && _tabs.Any(t => t.Key == requested)) _tab = requested;
+
         try
         {
             await Session.LoadAsync();

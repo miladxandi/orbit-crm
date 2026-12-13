@@ -4,6 +4,7 @@ using Orbit.Application.Common;
 using Orbit.Application.Dtos;
 using Orbit.Domain;
 using Orbit.Domain.Crm;
+using Orbit.Domain.Common;
 
 namespace Orbit.Tests;
 
@@ -234,7 +235,9 @@ public sealed class CallFollowUpTests : IAsyncLifetime
         var call = await ScheduleAsync(contact, DateTime.UtcNow.AddDays(1));
         await Admin().CancelAsync(call.Id, new CancelCallRequest { Reason = "لغو" });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Admin().CompleteAsync(call.Id,
+        // A refusal the domain wrote for a person, so it is the type that may travel to a screen — an ordinary
+        // InvalidOperationException from a library would be a bug and would answer with the generic 500 instead.
+        await Assert.ThrowsAsync<BusinessRuleException>(() => Admin().CompleteAsync(call.Id,
             new CompleteCallRequest
             {
                 Outcome = CallOutcome.Connected,

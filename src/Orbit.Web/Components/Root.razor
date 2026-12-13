@@ -1,0 +1,21 @@
+@namespace Orbit.Web.Components
+@*
+    The interactive root of every screen, and the reason the boundary is written here instead of in App.razor:
+    a component that carries a render mode is the seam between the static pass and the circuit, so its
+    parameters have to survive serialization — and a RenderFragment is arbitrary code that cannot. The mode
+    therefore belongs on this component, which takes no parameters at all, and the boundary sits inside the
+    circuit where it can actually catch something.
+*@
+
+<CrashBoundary>
+    <ChildContent>
+        <Routes />
+    </ChildContent>
+    <ErrorContent>
+        <StatePanel Icon="alert" Title="صفحه از کار افتاد" Body="یک خطای غیرمنتظره مانع ادامه این صفحه شد. گزارش کامل آن برای ما ارسال شده؛ با بازگشت به داشبورد ادامه دهید.">
+            <Actions>
+                <a class="btn btn-primary" href="/">بازگشت به داشبورد</a>
+            </Actions>
+        </StatePanel>
+    </ErrorContent>
+</CrashBoundary>

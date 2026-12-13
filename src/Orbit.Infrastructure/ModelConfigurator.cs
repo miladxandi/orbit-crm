@@ -23,6 +23,7 @@ public static class ModelConfigurator
         Work(b);
         Telefonchy(b);
         Webhooks(b);
+        Messaging(b);
         Fx(b);
         System(b);
     }
@@ -430,6 +431,91 @@ public static class ModelConfigurator
             e.Property(x => x.CreatedAtUtc).HasColumnType(Stamp);
             e.Property(x => x.SentAtUtc).HasColumnType(Stamp);
             e.Property(x => x.NextAttemptAtUtc).HasColumnType(Stamp);
+        });
+    }
+
+    /// <summary>
+    /// Messaging keeps its own rows for the same reason Telefonchy does: the provider id is the identity a
+    /// status lookup keys on, and a delivery report that arrives after its record was deleted still has to be
+    /// readable. Every CRM link is therefore SetNull, and only the event log cascades — an event without the
+    /// message it describes means nothing.
+    /// </summary>
+    private static void Messaging(ModelBuilder b)
+    {
+        b.Entity<MessagingSettings>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.UpdatedAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.LastSmsStatusAtUtc).HasColumnType(Stamp);
+        });
+
+        b.Entity<OutboundMessage>(e =>
+        {
+            e.Property(x => x.Channel).HasConversion<int>();
+            e.Property(x => x.State).HasConversion<int>();
+            // A Persian message with markup in the HTML part does not fit a varchar column.
+            e.Property(x => x.Body).HasColumnType("text");
+            e.Property(x => x.Html).HasColumnType("text");
+            e.Property(x => x.Recipient).HasMaxLength(120);
+            e.Property(x => x.RecipientName).HasMaxLength(200);
+            e.Property(x => x.Subject).HasMaxLength(300);
+            e.Property(x => x.Sender).HasMaxLength(200);
+            e.Property(x => x.ProviderMessageId).HasMaxLength(100);
+            e.Property(x => x.ProviderBatchId).HasMaxLength(100);
+            e.Property(x => x.ProviderStateName).HasMaxLength(60);
+            e.Property(x => x.LastErrorCode).HasMaxLength(60);
+            e.Property(x => x.LastError).HasMaxLength(1000);
+            // Per-message price: a fraction of a rial is a real figure here, unlike a deal total.
+            e.Property(x => x.Cost).HasColumnType("decimal(18,4)");
+            e.Property(x => x.CreatedAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.SubmittedAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.ScheduledAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.DeliveredAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.UpdatedAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.NextAttemptAtUtc).HasColumnType(Stamp);
+
+            // The dispatch worker drains by due time and the status worker by provider id.
+            e.HasIndex(x => new { x.State, x.NextAttemptAtUtc });
+            e.HasIndex(x => new { x.Channel, x.State });
+            e.HasIndex(x => x.ProviderMessageId);
+            e.HasIndex(x => x.BatchId);
+            // One index per timeline entry point, matching how a card is opened.
+            e.HasIndex(x => new { x.LeadId, x.CreatedAtUtc });
+            e.HasIndex(x => new { x.AccountId, x.CreatedAtUtc });
+            e.HasIndex(x => new { x.ContactId, x.CreatedAtUtc });
+            e.HasIndex(x => new { x.OpportunityId, x.CreatedAtUtc });
+            e.HasIndex(x => new { x.OwnerId, x.CreatedAtUtc });
+
+            e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Contact).WithMany().HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Opportunity).WithMany().HasForeignKey(x => x.OpportunityId)
+                .OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedById)
+                .OnDelete(DeleteBehavior.SetNull);
+            // Named explicitly so the convention does not invent a cascade from a deleted timeline entry.
+            e.HasOne<Activity>().WithMany().HasForeignKey(x => x.ActivityId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<OutboundMessageEvent>(e =>
+        {
+            e.Property(x => x.Source).HasConversion<int>();
+            e.Property(x => x.State).HasConversion<int>();
+            e.Property(x => x.EventName).HasMaxLength(60);
+            e.Property(x => x.Detail).HasMaxLength(500);
+            e.Property(x => x.DedupKey).HasMaxLength(120);
+            e.Property(x => x.Payload).HasColumnType("text");
+            e.Property(x => x.OccurredAtUtc).HasColumnType(Stamp);
+            e.Property(x => x.ReceivedAtUtc).HasColumnType(Stamp);
+
+            e.HasIndex(x => new { x.MessageId, x.ReceivedAtUtc });
+            // Resend delivers at least once, so a re-push has to be recognisable. MySQL keeps every null.
+            e.HasIndex(x => x.DedupKey).IsUnique();
+
+            e.HasOne(x => x.Message).WithMany().HasForeignKey(x => x.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

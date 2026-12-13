@@ -1,0 +1,497 @@
+@namespace Orbit.Ui.Components
+@inject IMessagingService MessagingApi
+@inject ToastService Toasts
+@inject OrbitSession Session
+
+@*
+    A campaign from a list screen: one text, many cards. Every recipient still becomes its own row with its own
+    delivery report, because a person who was never reached has to be visible on their own card rather than
+    hidden inside the count of a bulk call.
+*@
+<Modal IsOpen="@IsOpen" Title="@(Title ?? "ارسال گروهی")" Wide="true" Dismissable="@(!_busy)" OnClose="CloseAsync">
+    <ChildContent>
+        @if (!Session.Can(Permissions.MessagesSend))
+        {
+            <StatePanel Icon="alert" Title="اجازهٔ ارسال پیام ندارید"
+                        Body="برای کمپین پیامکی یا ایمیلی به اجازهٔ «ارسال پیام» نیاز دارید." />
+        }
+        else if (_loading)
+        {
+            <div class="col">
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+            </div>
+        }
+        else if (_availability is null)
+        {
+            <StatePanel Icon="alert" Title="وضعیت سرویس پیام خوانده نشد" Body="@(_error ?? "پاسخی از سرور نگرفتیم.")">
+                <Actions>
+                    <Btn Variant="primary" Icon="refresh" Busy="@_loading" OnClick="LoadAvailabilityAsync">تلاش دوباره</Btn>
+                </Actions>
+            </StatePanel>
+        }
+        else if (!AnyReady)
+        {
+            <StatePanel Icon="message" Title="هیچ سرویس پیامی راه نیفتاده"
+                        Body="@string.Join(" · ", _availability.Notices)">
+                <Actions>
+                    <Btn Variant="outline" Icon="settings" OnClick="GoSettings">تنظیمات پیام</Btn>
+                </Actions>
+            </StatePanel>
+        }
+        else
+        {
+            <div class="col">
+                @if (SmsReady && EmailReady)
+                {
+                    <Tabs Items="_channelTabs" Active="@ChannelKey" ActiveChanged="PickChannelAsync" />
+                }
+
+                @if (Options.Count > 0)
+                {
+                    <Tabs Items="_modeTabs" Active="@ModeKey" ActiveChanged="SetModeAsync" />
+                }
+
+                @if (ByRecords)
+                {
+                    <TextField Label="جستجو در گیرنده‌ها" @bind-Value="@_query" Placeholder="نام…" />
+                    <div class="row" style="justify-content:space-between">
+                        <div class="row">
+                            <Btn Variant="ghost" Size="sm" Icon="check" OnClick="SelectVisible">همهٔ نمایش‌داده‌شده</Btn>
+                            <Btn Variant="ghost" Size="sm" Icon="close" OnClick="ClearSelection">هیچ‌کدام</Btn>
+                        </div>
+                        <Badge Tone="Tone.Info" Label="@($"{OrbitFormat.Digits(RecipientTotal.ToString())} گیرنده")" />
+                    </div>
+
+                    <div class="bulk-picker">
+                        @if (VisibleOptions.Count == 0)
+                        {
+                            <p class="tiny muted" style="margin:0">موردی با این جستجو در فهرست نیست.</p>
+                        }
+                        @foreach (var option in VisibleOptions)
+                        {
+                            <CheckboxField Label="@option.Name" Hint="@option.Detail"
+                                           Value="@_chosen.Contains(option.Id)"
+                                           ValueChanged="@(on => Toggle(option, on))" />
+                        }
+                    </div>
+
+                    @if (OverCapacity)
+                    {
+                        <div class="alert alert--info">
+                            هر دسته حداکثر @OrbitFormat.Digits(PackSize) گیرنده دارد؛ پیام شما به
+                            @OrbitFormat.Digits(PackCount.ToString()) دسته تقسیم و پشت‌سرهم ارسال می‌شود.
+                        </div>
+                    }
+                }
+                else
+                {
+                    <TextAreaField Label="فهرست گیرنده‌ها" Rows="6" MaxLength="8000" @bind-Value="@_manual"
+                                   Placeholder="@($"09120000000{Environment.NewLine}09350000000")"
+                                   Hint="هر شماره یا نشانی در یک خط؛ شماره‌های تکراری خودکار حذف می‌شوند." />
+                    <div class="record-card-meta">
+                        <Badge Tone="Tone.Info" Label="@($"{OrbitFormat.Digits(RecipientTotal.ToString())} گیرنده")" />
+                    </div>
+                }
+
+                @if (!IsSms)
+                {
+                    <TextField Label="موضوع ایمیل" @bind-Value="@_subject" MaxLength="300"
+                               Placeholder="موضوعی که در اینباکس پیدا شود" />
+                }
+
+                <TextAreaField Label="متن پیام" @bind-Value="@_body" Rows="9" MaxLength="4000" Required="true"
+                               Placeholder="@BodyPlaceholder"
+                               Hint="خطِ خالیِ میان پاراگراف‌ها دقیقاً همان‌طور که نوشته‌اید حفظ می‌شود." />
+
+                @if (!IsSms)
+                {
+                    <TextAreaField Label="نسخهٔ HTML (اختیاری)" @bind-Value="@_html" Rows="6" MaxLength="20000"
+                                   Placeholder="&lt;p&gt;متن&lt;/p&gt;"
+                                   Hint="اگر پر کنید همین کد نمایش داده می‌شود و متنِ بالا نسخهٔ ساده‌اش است." />
+                }
+
+                <JalaliDateField Label="ارسال در زمان دلخواه (اختیاری)" Value="@_schedule"
+                                 ValueChanged="@(v => _schedule = v)" ShowTime="true" Hint="@ScheduleHint" />
+
+                @if (_error is { Length: > 0 } error)
+                {
+                    <div class="alert alert--danger">@error</div>
+                }
+
+                @if (_preview is { } preview)
+                {
+                    <div class="record-card-meta">
+                        <Badge Tone="Tone.Neutral" Label="@($"{OrbitFormat.Digits(preview.CharacterCount.ToString())} نویسه")" />
+                        @if (IsSms)
+                        {
+                            <Badge Tone="@(preview.SegmentCount > 1 ? Tone.Warning : Tone.Success)"
+                                   Label="@($"{OrbitFormat.Digits((preview.SegmentCount * PackCount).ToString())} پیامک")" />
+                        }
+                    </div>
+                    @if (preview.Warning is { Length: > 0 } warning)
+                    {
+                        <div class="alert alert--warning">@warning</div>
+                    }
+                }
+
+                @if (_summary is { } summary)
+                {
+                    <div class="alert alert--success">
+                        <div>
+                            @OrbitFormat.Digits(summary.Messages.ToString()) پیام در
+                            @OrbitFormat.Digits(summary.Packs.ToString()) دسته ثبت شد —
+                            @OrbitFormat.Digits(summary.Immediate.ToString()) فوری،
+                            @OrbitFormat.Digits(summary.Scheduled.ToString()) زمان‌بندی‌شده.
+                            وضعیت هر کدام روی کارت مخاطب خودش پیگیری می‌شود.
+                        </div>
+                        @if (summary.Rejected.Count > 0)
+                        {
+                            <ul class="tiny" style="margin:6px 0 0">
+                                @foreach (var rejected in summary.Rejected.Take(12))
+                                {
+                                    <li>@rejected</li>
+                                }
+                                @if (summary.Rejected.Count > 12)
+                                {
+                                    <li>
+                                        و @OrbitFormat.Digits((summary.Rejected.Count - 12).ToString()) مورد دیگر…
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" Size="sm" Icon="eye" Busy="@_previewing" Disabled="@(!HasBody)"
+                 OnClick="PreviewAsync">پیش‌نمایش و شمارش</Btn>
+            <div class="row">
+                <Btn Variant="ghost" OnClick="CloseAsync">بستن</Btn>
+                <Btn Variant="primary" Icon="send" Busy="@_sending" Disabled="@(!CanSend)"
+                     OnClick="SendAsync">@SendLabel</Btn>
+            </div>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    /// <summary>One candidate line of the list the dialog was opened from.</summary>
+    public sealed record Recipient(Guid Id, string Name, string? Detail = null);
+
+    /// <summary>The host opens the sheet by flipping this; pair it with <c>@bind-IsOpen</c>.</summary>
+    [Parameter] public bool IsOpen { get; set; }
+
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+
+    [Parameter] public string? Title { get; set; }
+
+    /// <summary>Which id bucket the chosen rows go into: lead, account, contact or opportunity.</summary>
+    [Parameter] public string Target { get; set; } = "lead";
+
+    /// <summary>The rows on screen. With none, the dialog offers only the manual list.</summary>
+    [Parameter] public IReadOnlyList<Recipient> Options { get; set; } = [];
+
+    [Parameter] public MessageChannel Channel { get; set; } = MessageChannel.Sms;
+
+    [Parameter] public EventCallback OnSent { get; set; }
+
+    /// <summary>sms.ir refuses a pack larger than this, so a bigger selection is split instead of rejected.</summary>
+    private const int PackSize = MessagingSettings.SmsRecipientsPerPack;
+
+    private readonly HashSet<Guid> _chosen = [];
+
+    private readonly List<Tabs.TabItem> _channelTabs =
+    [
+        new("sms", "پیامک"),
+        new("email", "ایمیل")
+    ];
+
+    private readonly List<Tabs.TabItem> _modeTabs =
+    [
+        new("records", "از همین فهرست"),
+        new("manual", "فهرست دستی")
+    ];
+
+    private bool _opened;
+    private bool _loading;
+    private bool _previewing;
+    private bool _sending;
+    private string? _error;
+    private MessagingAvailabilityDto? _availability;
+    private MessagePreviewDto? _preview;
+    private BulkSummary? _summary;
+
+    private MessageChannel _channel;
+    private bool _byRecords;
+    private string? _query;
+    private string? _manual;
+    private string? _subject;
+    private string? _body;
+    private string? _html;
+    private DateTime? _schedule;
+
+    private bool IsSms => _channel == MessageChannel.Sms;
+    private string ChannelKey => IsSms ? "sms" : "email";
+    private string ModeKey => _byRecords ? "records" : "manual";
+    private bool ByRecords => _byRecords && Options.Count > 0;
+    private bool SmsReady => _availability?.SmsReady ?? false;
+    private bool EmailReady => _availability?.EmailReady ?? false;
+    private bool AnyReady => SmsReady || EmailReady;
+    private bool HasBody => !string.IsNullOrWhiteSpace(_body);
+    private bool _busy => _previewing || _sending || _loading;
+    private bool OverCapacity => ByRecords && _chosen.Count > PackSize;
+
+    private IReadOnlyList<Recipient> VisibleOptions => string.IsNullOrWhiteSpace(_query)
+        ? Options
+        : Options.Where(o => o.Name.Contains(_query, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private List<string> ManualRecipients => (ByRecords ? Array.Empty<string>() : ParseManual(_manual)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private int RecipientTotal => ByRecords ? _chosen.Count : ManualRecipients.Count;
+
+    private int PackCount => Math.Max(1, (int)Math.Ceiling(RecipientTotal / (double)PackSize));
+
+    private bool CanSend => AnyReady && HasBody && RecipientTotal > 0 && !_busy;
+
+    private string SendLabel => RecipientTotal > 1
+        ? $"{OrbitFormat.Digits(RecipientTotal.ToString())} گیرنده را بفرست"
+        : IsSms ? "ارسال پیامک" : "ارسال ایمیل";
+
+    private string BodyPlaceholder => IsSms
+        ? "سلام ...\n\nاین متن دقیقاً با همان پاراگراف‌ها به گوشی‌ها می‌رسد."
+        : "متن ساده؛ اگر نسخهٔ HTML بنویسید، همان نمایش داده می‌شود.";
+
+    private string ScheduleHint => IsSms
+        ? "sms.ir زمان‌بندی را خودش نگه می‌دارد؛ بین یک ساعت تا یک سال پیش از ارسال."
+        : "ایمیل را خود Orbit تا همان ساعت نگه می‌دارد و سپس به Resend می‌سپارد.";
+
+    /// <summary>
+    /// A fresh campaign every time it opens: the text must not survive the previous one, and the candidate
+    /// rows have to be read again because the list behind the dialog has probably been filtered since.
+    /// </summary>
+    protected override Task OnParametersSetAsync()
+    {
+        if (!IsOpen)
+        {
+            _opened = false;
+            return Task.CompletedTask;
+        }
+
+        if (_opened) return Task.CompletedTask;
+        _opened = true;
+        return StartAsync();
+    }
+
+    private async Task StartAsync()
+    {
+        _byRecords = Options.Count > 0;
+        _chosen.Clear();
+        _query = null;
+        _manual = null;
+        _subject = null;
+        _body = null;
+        _html = null;
+        _schedule = null;
+        _preview = null;
+        _summary = null;
+        _error = null;
+        // Read the services first, then choose the tab: a page may ask for email, but if only the SMS line
+        // is configured the dialog has to open on the channel that can actually send.
+        await LoadAvailabilityAsync();
+        _channel = PickInitialChannel();
+    }
+
+    private MessageChannel PickInitialChannel() => Channel switch
+    {
+        MessageChannel.Sms when !SmsReady && EmailReady => MessageChannel.Email,
+        MessageChannel.Email when !EmailReady && SmsReady => MessageChannel.Sms,
+        _ => Channel
+    };
+
+    private async Task LoadAvailabilityAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _availability = await MessagingApi.AvailabilityAsync();
+        }
+        catch (Exception ex)
+        {
+            _availability = null;
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task PickChannelAsync(string key)
+    {
+        _channel = key == "email" ? MessageChannel.Email : MessageChannel.Sms;
+        _preview = null;
+        _summary = null;
+        _error = null;
+        await Task.CompletedTask;
+    }
+
+    private async Task SetModeAsync(string key)
+    {
+        _byRecords = key == "records";
+        _preview = null;
+        _error = null;
+        await Task.CompletedTask;
+    }
+
+    private void Toggle(Recipient option, bool on)
+    {
+        if (on) _chosen.Add(option.Id);
+        else _chosen.Remove(option.Id);
+        _preview = null;
+    }
+
+    private void SelectVisible()
+    {
+        foreach (var option in VisibleOptions) _chosen.Add(option.Id);
+        _preview = null;
+    }
+
+    private void ClearSelection()
+    {
+        _chosen.Clear();
+        _preview = null;
+    }
+
+    private static string[] ParseManual(string? value) => (value ?? string.Empty)
+        .Split(['\r', '\n', ',', ';', '\t'], StringSplitOptions.RemoveEmptyEntries)
+        // Spaces inside a line belong to the number, not to the separator: pasting «0912 333 4455»
+        // should reach one recipient, not three invalid ones.
+        .Select(x => x.Replace(" ", "").Trim())
+        .Where(x => x.Length > 0)
+        .ToArray();
+
+    /// <summary>
+    /// The preview runs without recipients on purpose: counting segments is a property of the text, while
+    /// resolving a hundred addresses would be a database round-trip the operator has not asked for yet.
+    /// </summary>
+    private async Task PreviewAsync()
+    {
+        _previewing = true;
+        _error = null;
+        try
+        {
+            _preview = await MessagingApi.PreviewAsync(new SendMessageRequest
+            {
+                Channel = _channel,
+                Body = _body ?? string.Empty,
+                Subject = IsSms ? null : NullIfBlank(_subject),
+                Html = IsSms ? null : NullIfBlank(_html)
+            });
+        }
+        catch (Exception ex)
+        {
+            _preview = null;
+            _error = ex.Message;
+        }
+        finally
+        {
+            _previewing = false;
+        }
+    }
+
+    private async Task SendAsync()
+    {
+        _sending = true;
+        _error = null;
+        var messages = new List<OutboundMessageDto>();
+        var rejected = new List<string>();
+        var immediate = 0;
+        var scheduled = 0;
+        decimal? cost = null;
+        var packs = 0;
+
+        try
+        {
+            // Chunked rather than refused: the ceiling belongs to one provider call, not to the campaign,
+            // and an operator who selected three hundred leads should not have to count them.
+            foreach (var chunk in GetChunks())
+            {
+                var result = await MessagingApi.SendBulkAsync(BuildRequest(chunk));
+                packs++;
+                messages.AddRange(result.Messages);
+                rejected.AddRange(result.Rejected);
+                immediate += result.SentImmediately;
+                scheduled += result.Scheduled;
+                cost = cost.GetValueOrDefault(0) + (result.EstimatedCost ?? 0);
+                _summary = new BulkSummary(packs, messages.Count, rejected, immediate, scheduled,
+                    cost == 0 ? null : cost);
+            }
+
+            if (packs == 0) throw new DomainRuleException("گیرنده‌ای انتخاب نشده است.");
+
+            _preview = null;
+            _body = null;
+            _html = null;
+            _subject = null;
+            _schedule = null;
+            _manual = null;
+            _chosen.Clear();
+            Toasts.Success("پیام‌ها ثبت شدند و وضعیت هر کدام روی کارت مخاطب لاگ می‌شود.");
+            if (OnSent.HasDelegate) await OnSent.InvokeAsync();
+        }
+        catch (DomainRuleException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            _error = $"{ex.Message} (دسته‌های ارسال‌شده: {OrbitFormat.Digits(packs.ToString())})";
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+
+    private IEnumerable<IReadOnlyList<Guid>> GetChunks() => ByRecords
+        ? _chosen.Chunk(PackSize).Select(x => (IReadOnlyList<Guid>)x)
+        : new IReadOnlyList<Guid>[] { Array.Empty<Guid>() };
+
+    private SendBulkMessageRequest BuildRequest(IReadOnlyList<Guid> chunk)
+    {
+        var ids = chunk.ToList();
+        return new SendBulkMessageRequest
+        {
+            Channel = _channel,
+            LeadIds = Target == "lead" ? ids : [],
+            AccountIds = Target == "account" ? ids : [],
+            ContactIds = Target == "contact" ? ids : [],
+            OpportunityIds = Target == "opportunity" ? ids : [],
+            Recipients = ByRecords ? [] : ManualRecipients,
+            Subject = IsSms ? null : NullIfBlank(_subject),
+            Body = _body ?? string.Empty,
+            Html = IsSms ? null : NullIfBlank(_html),
+            ScheduledAtUtc = _schedule
+        };
+    }
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private async Task CloseAsync()
+    {
+        if (_busy) return;
+        _opened = false;
+        if (IsOpenChanged.HasDelegate) await IsOpenChanged.InvokeAsync(false);
+    }
+
+    private void GoSettings() => Nav.NavigateTo("/settings?tab=sms");
+
+    private sealed record BulkSummary(int Packs, int Messages, IReadOnlyList<string> Rejected,
+        int Immediate, int Scheduled, decimal? Cost);
+}

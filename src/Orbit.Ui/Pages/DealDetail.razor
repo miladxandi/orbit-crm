@@ -4,6 +4,7 @@
 @inject ISettingsService Settings
 @inject ITeamService Team
 @inject IContactService Contacts
+@inject IAccountService AccountApi
 @inject INoteService Notes
 @inject IAttachmentService Attachments
 @inject IActivityService Activities
@@ -61,6 +62,10 @@ else
             </div>
         </div>
         <div class="row">
+            @if (_deal.AccountId is null && Session.Can(Permissions.DealsEdit))
+            {
+                <Btn Variant="primary" Icon="customers" OnClick="OpenConvert">تبدیل به مشتری</Btn>
+            }
             @if (_deal.Status == OpportunityStatus.Open && Session.Can(Permissions.DealsClose))
             {
                 <Btn Variant="success" Icon="check" OnClick="OpenWon">بستن: برد</Btn>
@@ -171,6 +176,13 @@ else
                             }
                         </span>
                     </div>
+                    @if (_deal.AccountId is null)
+                    {
+                        <p class="small muted" style="margin-block-start:var(--sp-3)">
+                            این فرصت هنوز به هیچ مشتری وصل نیست. با «تبدیل به مشتری» می‌توانید مشتری تازه بسازید یا
+                            فرصت را به مشتری موجود پیوند بدهید.
+                        </p>
+                    }
                 </ChildContent>
             </Card>
 
@@ -265,7 +277,7 @@ else
                         }
                         else if (_deal.AccountId is null)
                         {
-                            <p class="tiny muted">برای افزودن کمیته، ابتدا یک مشتری متصل کنید. مخاطبان مشتری اینجا فهرست می‌شوند.</p>
+                            <p class="tiny muted">برای افزودن کمیته، ابتدا یک مشتری متصل کنید؛ از دکمهٔ «تبدیل به مشتری» در بالای صفحه استفاده کنید. مخاطبان مشتری اینجا فهرست می‌شوند.</p>
                         }
                     </ChildContent>
                     <Footer>
@@ -460,6 +472,13 @@ else
                     <Timeline Items="_timeline" />
                 </ChildContent>
             </Card>
+
+            @if (Session.Can(Permissions.MessagesView))
+            {
+                <MessageHistory Title="پیامک‌ها و ایمیل‌ها"
+                                OpportunityId="@_deal.Id"
+                                RecipientName="@(_deal.AccountName ?? _deal.LeadName)" />
+            }
         </div>
     </div>
 }
@@ -534,6 +553,130 @@ else
     </Footer>
 </Modal>
 
+<Modal IsOpen="_convertOpen" Title="تبدیل فرصت به مشتری" Wide="true" Dismissable="@(!_converting)"
+       OnClose="CloseConvert">
+    <ChildContent>
+        <div class="alert alert--info" role="status">
+            مخاطبان کمیتهٔ خرید، یادداشت‌ها، تماس‌ها، کارها و فعالیت‌های این فرصت به مشتری منتقل می‌شوند.
+        </div>
+
+        <dl class="dl">
+            <dt>فرصت</dt>
+            <dd>@_deal?.Title</dd>
+
+            @if (!string.IsNullOrWhiteSpace(_deal?.LeadName))
+            {
+                <dt>سرنخ</dt>
+                <dd>@_deal?.LeadName</dd>
+            }
+        </dl>
+
+        @if (!_canCreateAccount)
+        {
+            <div class="alert alert--warning" role="status">
+                مجوز ساخت مشتری تازه ندارید؛ فقط پیوند دادن به مشتری موجود ممکن است.
+            </div>
+        }
+
+        <SwitchField Label="لینک به مشتری موجود" Hint="برای جلوگیری از ساخت مشتری تکراری."
+                     Value="@_cvtLinkExisting" ValueChanged="ToggleLinkExistingAsync"
+                     Disabled="@(!_canCreateAccount)" />
+
+        @if (_cvtLinkExisting)
+        {
+            @if (_similarAccounts.Count > 0)
+            {
+                <div class="alert alert--warning" role="status">
+                    مشتری مشابهی قبلاً ثبت شده است؛ پیوند دادن بهتر از ساخت رکورد تکراری است.
+                </div>
+                <div class="chip-row">
+                    @foreach (var similar in _similarAccounts)
+                    {
+                        <button type="button" class="chip @(_cvtAccountId == similar.Id ? "active" : "")"
+                                @onclick="() => PickAccount(similar)">@similar.Name</button>
+                    }
+                </div>
+            }
+
+            <TextField Label="جستجوی مشتری" Value="@_accountQuery"
+                       ValueChanged="@(v => _accountQuery = v ?? "")" OnEnter="SearchAccountsAsync"
+                       Placeholder="نام مشتری را بنویسید و Enter بزنید" />
+
+            @if (_accountsBusy)
+            {
+                <Loading Rows="2" />
+            }
+            else if (_accountHits.Count > 0)
+            {
+                <div class="record-list">
+                    @foreach (var account in _accountHits)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title">@account.Name</span>
+                                @if (_cvtAccountId == account.Id)
+                                {
+                                    <Badge Tone="Tone.Success" Label="انتخاب شده" />
+                                }
+                            </div>
+                            <div class="record-card-meta">
+                                <StatusBadge Value="@account.Status" />
+                                <span>@account.OwnerName</span>
+                            </div>
+                            <div class="record-card-foot">
+                                <Btn Variant="outline" Size="sm" OnClick="() => PickAccount(account)">
+                                    پیوند به این مشتری
+                                </Btn>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            <p class="small" style="color:var(--danger)">@ConvertError("Account")</p>
+        }
+        else
+        {
+            <TextField Label="نام مشتری" MaxLength="200" Value="@_cvtAccountName"
+                       ValueChanged="@(v => _cvtAccountName = v ?? "")" Error="@ConvertError("AccountName")"
+                       Hint="خالی یعنی نام شرکت سرنخ، سپس نام سرنخ و در نهایت عنوان فرصت." />
+
+            <SelectField TValue="AccountType?" Label="نوع مشتری" Items="_accountTypeOptions"
+                         Value="@_cvtAccountType" ValueChanged="@(v => _cvtAccountType = v)"
+                         Placeholder="خودکار از سرنخ"
+                         TextField="@(t => OrbitLabels.AccountTypeLabel(t ?? AccountType.Corporate))" />
+
+            <TextField Label="ایمیل" HtmlType="email" MaxLength="160" Value="@_cvtEmail"
+                       ValueChanged="@(v => _cvtEmail = v)" Hint="خالی یعنی ایمیل ثبت‌شده در سرنخ." />
+
+            <TextField Label="تلفن" HtmlType="tel" MaxLength="40" Value="@_cvtPhone"
+                       ValueChanged="@(v => _cvtPhone = v)" Hint="خالی یعنی تلفن ثبت‌شده در سرنخ." />
+
+            <TextField Label="شهر" MaxLength="120" Value="@_cvtCity" ValueChanged="@(v => _cvtCity = v)" />
+
+            <TextAreaField Label="یادداشت مشتری" Rows="3" MaxLength="2000" Value="@_cvtNotes"
+                           ValueChanged="@(v => _cvtNotes = v)" />
+        }
+
+        <div class="divider"></div>
+
+        <SelectField TValue="RelationshipType" Label="نقش مخاطب اصلی در مشتری" Items="_relationshipOptions"
+                     Value="@_cvtRelationship" ValueChanged="@(v => _cvtRelationship = v)"
+                     TextField="@(r => OrbitLabels.RelationshipTypeLabel(r))" />
+
+        <TextField Label="سمت مخاطب" MaxLength="120" Value="@_cvtJobTitle" ValueChanged="@(v => _cvtJobTitle = v)"
+                   Hint="خالی یعنی سمت ثبت‌شده در سرنخ یا نقش فرد در کمیتهٔ خرید." />
+
+        <p class="small" style="color:var(--danger)">@ConvertError("Conversion")</p>
+    </ChildContent>
+    <Footer>
+        <div class="row">
+            <Btn Variant="primary" Busy="_converting" Icon="check" OnClick="ConvertAsync">تبدیل کن</Btn>
+            <Btn Variant="ghost" Disabled="_converting" OnClick="CloseConvert">انصراف</Btn>
+        </div>
+    </Footer>
+</Modal>
+
 @code {
     [Parameter] public Guid Id { get; set; }
 
@@ -549,6 +692,14 @@ else
     private IReadOnlyList<TaskDto> _tasks = [];
     private IReadOnlyList<ActivityDto> _timeline = [];
     private static readonly Priority[] _priorities = Enum.GetValues<Priority>();
+
+    private static readonly AccountType?[] _accountTypeOptions = [AccountType.Individual, AccountType.Corporate];
+
+    private static readonly RelationshipType[] _relationshipOptions =
+    [
+        RelationshipType.PrimaryContact, RelationshipType.DecisionMaker, RelationshipType.TechnicalEvaluator,
+        RelationshipType.Procurement, RelationshipType.Influencer, RelationshipType.Champion, RelationshipType.User
+    ];
 
     private string _defaultCurrency = Currencies.Default;
     private bool _loading = true;
@@ -592,6 +743,25 @@ else
     private string? _lostReason;
     private string? _lostReasonError;
     private PipelineStageDto? _moveLostStage;
+
+    private bool _convertOpen;
+    private bool _converting;
+    private bool _canCreateAccount;
+    private bool _cvtLinkExisting;
+    private Guid? _cvtAccountId;
+    private IReadOnlyList<AccountListItemDto> _similarAccounts = [];
+    private IReadOnlyList<AccountListItemDto> _accountHits = [];
+    private string _accountQuery = "";
+    private bool _accountsBusy;
+    private string _cvtAccountName = "";
+    private AccountType? _cvtAccountType;
+    private string? _cvtEmail;
+    private string? _cvtPhone;
+    private string? _cvtCity;
+    private string? _cvtNotes;
+    private RelationshipType _cvtRelationship = RelationshipType.PrimaryContact;
+    private string? _cvtJobTitle;
+    private readonly Dictionary<string, string> _convertErrors = [];
 
     private IReadOnlyList<PipelineStageDto> _activeStages => _stages.Where(s => s.IsActive).ToList();
 
@@ -1078,6 +1248,138 @@ else
         finally
         {
             _saving = false;
+        }
+    }
+
+    private string? ConvertError(string key) => _convertErrors.GetValueOrDefault(key);
+
+    private void OpenConvert()
+    {
+        if (_deal is not { } deal || deal.AccountId is not null) return;
+
+        _convertErrors.Clear();
+        _canCreateAccount = Session.Can(Permissions.AccountsCreate);
+        // Without the create permission the only way through is linking an existing customer.
+        _cvtLinkExisting = !_canCreateAccount;
+        _cvtAccountId = null;
+        _similarAccounts = [];
+        _accountHits = [];
+        _accountQuery = "";
+        _cvtAccountName = "";
+        _cvtAccountType = null;
+        _cvtEmail = null;
+        _cvtPhone = null;
+        _cvtCity = null;
+        _cvtNotes = null;
+        _cvtRelationship = RelationshipType.PrimaryContact;
+        _cvtJobTitle = null;
+        _convertOpen = true;
+
+        _ = LoadConvertRefsAsync();
+    }
+
+    private async Task LoadConvertRefsAsync()
+    {
+        if (_deal is not { } deal) return;
+
+        try
+        {
+            _similarAccounts = await AccountApi.FindSimilarAsync(deal.LeadName ?? deal.Title, null, null);
+            if (_cvtLinkExisting) await SearchAccountsAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+    }
+
+    private async Task ToggleLinkExistingAsync(bool on)
+    {
+        _cvtLinkExisting = on;
+        _convertErrors.Remove("Account");
+        if (on && _accountHits.Count == 0) await SearchAccountsAsync();
+    }
+
+    private async Task SearchAccountsAsync()
+    {
+        if (_accountsBusy) return;
+
+        _accountsBusy = true;
+        try
+        {
+            var page = await AccountApi.ListAsync(new AccountFilters
+            {
+                Q = string.IsNullOrWhiteSpace(_accountQuery) ? null : _accountQuery.Trim(),
+                PageSize = 8
+            });
+            _accountHits = page.Items;
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+        finally
+        {
+            _accountsBusy = false;
+        }
+    }
+
+    private void PickAccount(AccountListItemDto account)
+    {
+        _cvtAccountId = account.Id;
+        _convertErrors.Remove("Account");
+    }
+
+    private void CloseConvert()
+    {
+        if (_converting) return;
+        _convertOpen = false;
+    }
+
+    private async Task ConvertAsync()
+    {
+        if (_deal is not { } deal || _converting) return;
+
+        _convertErrors.Clear();
+        if (_cvtLinkExisting && _cvtAccountId is null)
+            _convertErrors["Account"] = "برای پیوند دادن، یک مشتری را از فهرست انتخاب کنید.";
+        if (_convertErrors.Count > 0) return;
+
+        _converting = true;
+        try
+        {
+            var result = await Opportunities.ConvertToCustomerAsync(deal.Id, new ConvertOpportunityRequest
+            {
+                AccountId = _cvtLinkExisting ? _cvtAccountId : null,
+                AccountName = _cvtLinkExisting || string.IsNullOrWhiteSpace(_cvtAccountName)
+                    ? null
+                    : _cvtAccountName.Trim(),
+                Type = _cvtLinkExisting ? null : _cvtAccountType,
+                Email = _cvtLinkExisting ? null : _cvtEmail,
+                Phone = _cvtLinkExisting ? null : _cvtPhone,
+                City = _cvtLinkExisting ? null : _cvtCity,
+                Notes = _cvtLinkExisting ? null : _cvtNotes,
+                RelationshipType = _cvtRelationship,
+                JobTitle = _cvtJobTitle
+            });
+
+            var moved =
+                $"{OrbitFormat.Number(result.NotesMoved)} یادداشت، {OrbitFormat.Number(result.CallsMoved)} تماس و {OrbitFormat.Number(result.ActivitiesMoved)} فعالیت منتقل گردید.";
+            Toasts.Success(result.AccountCreated
+                ? $"مشتری «{result.AccountName}» ساخته شد و این فرصت به آن وصل شد؛ {moved}"
+                : $"این فرصت به مشتری «{result.AccountName}» وصل شد؛ {moved}");
+
+            _convertOpen = false;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _convertErrors["Conversion"] = ex.Message;
+        }
+        finally
+        {
+            _converting = false;
         }
     }
 }

@@ -11,9 +11,22 @@ namespace Orbit.Api.Controllers;
 [Produces("application/json")]
 public class AuthController(IAuthService auth, ILogger<AuthController> log) : ControllerBase
 {
+    /// <summary>
+    /// What a client may ask before it has a session: today, whether this deployment is the read-only demo.
+    /// </summary>
+    [HttpGet("info")]
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(AuthInfoDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Info(CancellationToken ct) => Ok(await auth.InfoAsync(ct));
+
     /// <summary>Exchanges credentials for an access token plus a rotating refresh token.</summary>
+    /// <remarks>
+    /// Allowed through the demo guard: while <c>IS_DEMO</c> is on, any name opens a seat and no password is
+    /// checked. The only row it writes is the session itself, which the save guard exempts.
+    /// </remarks>
     [HttpPost("login")]
     [AllowAnonymous]
+    [DemoWritesAllowed]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiError), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken ct)
@@ -26,13 +39,16 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
     /// <summary>Rotates a refresh token. Reuse of an old token ends the whole session family.</summary>
     [HttpPost("refresh")]
     [AllowAnonymous]
+    [DemoWritesAllowed]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiError), StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest request, CancellationToken ct)
         => Ok(await auth.RefreshAsync(request.RefreshToken, Ip(), ct));
 
+    /// <summary>Ends a session. A visitor must be able to leave, so the demo guard lets this through too.</summary>
     [HttpPost("logout")]
     [Authorize(Policy = Policies.SignIn)]
+    [DemoWritesAllowed]
     public async Task<IActionResult> Logout([FromBody] RefreshRequest request, CancellationToken ct)
     {
         await auth.LogoutAsync(request.RefreshToken, ct);

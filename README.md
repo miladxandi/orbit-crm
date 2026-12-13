@@ -132,13 +132,14 @@ explained in the field's `Hint` instead.
 
 | Concern | Pinned in the repo |
 |---|---|
-| SDK | `global.json` → version `10.0.301`, `rollForward: latestPatch` (3xx band: the only band here with android/maui workload manifests — `docs/DEPLOYMENT.md` §1) |
+| SDK | `global.json` → version `10.0.400`, `rollForward: latestFeature` (resolves `10.0.404` here). The android/maui/ios workloads are installed for this band — `dotnet workload list` reports `Workload version: 10.0.400-manifests.d8d39377` with `android 36.1.135`, `ios 27.2.10029`, `maui 10.0.110` — and both MAUI clients build under `10.0.404` (`docs/DEPLOYMENT.md` §1.1, §1.4) |
 | Target framework | `net10.0` for every project except `Orbit.Maui` (`net10.0-android`, `net10.0-ios`, `net10.0-windows10.0.19041.0`) |
 | Build strictness | `Directory.Build.props`: `Nullable=enable`, `WarningsAsErrors=nullable`, `ImplicitUsings=enable`, `InvariantGlobalization=false` (needed for `fa-IR`) |
-| API host | `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.15, `Swashbuckle.AspNetCore` 9.0.6 |
-| Persistence | EF Core `$(EFCoresdk)` = 10.0.15, `MySql.EntityFrameworkCore` 10.0.12 |
+| Runtime band shipped | `Directory.Build.props` `$(OrbitLibsSdk)` = 10.0.16, handed to the linux server publishes as `-p:RuntimeFrameworkVersion` (the only place it is both honoured and load-bearing — a self-contained bundle embeds the runtime *inside* the binary, so the SDK on the build box decides nothing). MAUI ignores it: the clients ship in-box 10.0.15 while `Microsoft.Extensions.Validation` there is 10.0.16 (§1.0.1 and §1.1 of `docs/DEPLOYMENT.md`) |
+| API host | `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.16, `Swashbuckle.AspNetCore` 9.0.6 |
+| Persistence | EF Core `$(EFCoresdk)` = 10.0.16, `MySql.EntityFrameworkCore` 10.0.12 |
 | Tokens | `Microsoft.IdentityModel.JsonWebTokens` 8.25.0 |
-| Web UI | Blazor Web App, `Microsoft.AspNetCore.Components.Web` 10.0.15, interactive server render mode with prerender disabled |
+| Web UI | Blazor Web App, `Microsoft.AspNetCore.Components.Web` 10.0.16, interactive server render mode with prerender disabled |
 | Installed web app | the same `Orbit.Web` host ships a PWA: `manifest.webmanifest`, a network-first `sw.js` shell cache and `offline.html`, with the install card on `/profile` (§1.3 of `docs/DEPLOYMENT.md`) |
 | Mobile/desktop | `Microsoft.Maui.Controls` + `Microsoft.AspNetCore.Components.WebView.Maui` (`$(MauiVersion)`), bundle id `ir.admetrix.orbit` on Android/Windows and `anardoni.export.orbit` on iPhone, title `اوربیت` |
 | Tests | xunit 2.9.2, `Microsoft.NET.Test.Sdk` 17.12.0, `xunit.runner.visualstudio` 2.8.2 |
@@ -147,7 +148,9 @@ explained in the field's `Hint` instead.
 
 ## Prerequisites
 
-- .NET 10 SDK matching `global.json` (a `10.0.3xx` patch — the band whose workload manifests are installed).
+- .NET 10 SDK satisfying `global.json` (`10.0.400` with `latestFeature`; `10.0.404` resolves here). The
+  `10.0.400-manifests.d8d39377` workload set is installed for this band, so no `NETSDK1147` and no elevation are
+  needed to build the MAUI targets — measured by building `1.0-15` and `1.0.15` with it on 2026-12-13.
 - A MySQL server the app user can create/alter databases on (EF Core migrations run at boot).
 - For `Orbit.Maui` only: the MAUI workloads. `net10.0-windows10.0.19041.0` builds with the workloads
   Visual Studio already registers; the Android and iOS targets additionally need the `android` and `ios`
@@ -249,7 +252,30 @@ email, case-insensitively.
 
 The baseline also seeds the workspace (`فضای کاری اوربیت`, time zone `Asia/Tehran`, default currency
 `IRR`, week starting Saturday), 6 currencies, 8 pipeline stages and 8 lead sources. With
-`SeedDemoData=true` the seeder additionally writes the fictional CRM dataset the design screens show.
+`SeedDemoData=true` the seeder additionally writes the fictional CRM dataset the design screens show —
+arranged as scenario threads rather than a pile of random rows: a campaign with its delivery reports, a phone
+day with its raw webhook traffic, the outbound webhook queue with three API keys, and the access rules plus
+the exchange-rate history behind them, so every screen has a story in it instead of an empty table.
+
+## Demo mode (`IS_DEMO=on`)
+
+The same build can be a showroom. Set `IS_DEMO=on` (or `Orbit:Demo:Enabled=true`) and the deployment:
+
+- lets **anybody** in — the password is not checked, and the role picker on the login screen decides which of
+  the three seeded seats the visitor takes. A name that matches a real account opens that account instead,
+  which is how the same page is shown under three data scopes.
+- refuses **every** create, update and delete with «این نسخه نمایشی است؛ در نسخه دمو هیچ چیز تغییر
+  نمی‌کند.» — over REST, from the web and mobile apps, and from MCP tools alike, all carrying the
+  `demo_readonly` tag ([`docs/API.md` §1.2](docs/API.md)).
+- changes nothing else: forms, dialogs, pickers, boards and exports stay exactly as they are in production,
+  because a demo is meant to be clicked through. Only persistence is refused — and it is refused before a
+  controller is built, so nothing is half-written or left in the audit trail.
+- stays home: the webhook dispatcher, both messaging queues, the exchange-rate timer and the phone sync
+  worker do not run, so a demo cannot spend SMS credit or push events at somebody's receiver.
+
+`IS_DEMO=on` turns `SeedDemoData` on by itself — a showroom with empty screens shows nothing. The separate
+stack in [`deploy/docker-compose.demo.yml`](deploy/docker-compose.demo.yml) runs it against its own database
+and its own port, 1422 ([`docs/DEPLOYMENT.md` §6.1](docs/DEPLOYMENT.md)).
 
 ## Multi-currency
 

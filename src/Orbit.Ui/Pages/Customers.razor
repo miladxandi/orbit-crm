@@ -19,11 +19,20 @@
             }
         </p>
     </div>
-    @if (Session.Can(Permissions.AccountsCreate))
-    {
-        <Btn Variant="primary" OnClick="OpenCreate">مشتری جدید</Btn>
-    }
+    <div class="row">
+        @if (Session.Can(Permissions.MessagesSend))
+        {
+            <Btn Variant="outline" Icon="send" OnClick="OpenBulkAsync">ارسال گروهی</Btn>
+        }
+        @if (Session.Can(Permissions.AccountsCreate))
+        {
+            <Btn Variant="primary" OnClick="OpenCreate">مشتری جدید</Btn>
+        }
+    </div>
 </div>
+
+<BulkMessageDialog @bind-IsOpen="_bulkOpen" Target="account" Channel="MessageChannel.Email"
+                   Title="ارسال گروهی برای مشتریان" Options="_bulkOptions" OnSent="LoadAsync" />
 
 @if (!Session.Can(Permissions.AccountsView))
 {
@@ -227,6 +236,8 @@ else
     private IReadOnlyList<LeadSourceDto>? _sources;
 
     private PagedResult<AccountListItemDto>? _result;
+    private bool _bulkOpen;
+    private IReadOnlyList<BulkMessageDialog.Recipient> _bulkOptions = [];
     private AccountTabCounts? _counts;
     private string? _error;
     private bool _loading;
@@ -480,6 +491,14 @@ else
     {
         _page = page;
         await LoadAsync();
+    }
+
+    private void OpenBulkAsync()
+    {
+        _bulkOptions = (_result?.Items ?? [])
+            .Select(a => new BulkMessageDialog.Recipient(a.Id, a.Name, a.Phone ?? a.Email))
+            .ToList();
+        _bulkOpen = true;
     }
 
     private void OpenCreate()

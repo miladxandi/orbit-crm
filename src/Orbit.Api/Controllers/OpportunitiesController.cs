@@ -93,4 +93,17 @@ public class OpportunitiesController(IOpportunityService opportunities) : Contro
     public async Task<IActionResult> SetCommittee(Guid id, [FromBody] UpdateCommitteeRequest request,
         CancellationToken ct)
         => Ok(await opportunities.SetCommitteeAsync(id, request, ct));
+
+    /// <summary>
+    /// Gives a deal that has no customer one: creates or links the account, attaches the deal's people to it
+    /// and moves the deal's history over. The service itself demands the create permissions when it makes records.
+    /// </summary>
+    [HttpPost("{id:guid}/convert")]
+    [RequirePermission(Permissions.DealsEdit)]
+    [ProducesResponseType(typeof(ConvertOpportunityResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiError), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiError), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ConvertToCustomer(Guid id, [FromBody] ConvertOpportunityRequest request,
+        CancellationToken ct)
+        => Ok(await opportunities.ConvertToCustomerAsync(id, request, ct));
 }

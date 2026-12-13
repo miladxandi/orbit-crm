@@ -122,7 +122,10 @@ public enum ActivityType
     Conversion = 9,
     RelationshipChange = 10,
     File = 11,
-    Created = 12
+    Created = 12,
+
+    /// <summary>An SMS sent through the sms.ir line. Email already exists as 4.</summary>
+    Sms = 13
 }
 
 public enum ReminderChannel
@@ -199,4 +202,151 @@ public enum TelefonchyRecordingState
 
     /// <summary>A fetch was attempted and failed.</summary>
     Failed = 4
+}
+
+/// <summary>Which provider an outbound message goes out through.</summary>
+public enum MessageChannel
+{
+    Sms = 1,
+    Email = 2
+}
+
+/// <summary>
+/// Where one message stands, across both providers. The two services report status in opposite
+/// directions: sms.ir has no push webhook at all, so an SMS can only advance when the status worker
+/// polls it; Resend has no status API at all, so an email can only advance when the signed webhook
+/// arrives. Both vocabularies fold into this one so a card renders a single badge.
+/// </summary>
+public enum MessageState
+{
+    /// <summary>Persisted locally; the dispatch worker has not handed it to the provider yet.</summary>
+    Queued = 1,
+
+    /// <summary>The provider accepted a future send time and will release it without help.</summary>
+    Scheduled = 2,
+
+    /// <summary>The provider accepted the payload and is on its way. Awaits delivery confirmation.</summary>
+    Submitted = 3,
+
+    /// <summary>The provider reports it is still working: carrier processing or a delayed mailbox.</summary>
+    Pending = 4,
+
+    /// <summary>Confirmed at the handset or in the mailbox.</summary>
+    Delivered = 5,
+
+    /// <summary>Email only, and only after Delivered: the recipient opened it.</summary>
+    Opened = 6,
+
+    /// <summary>Accepted by the provider but it will never arrive: bounce, blacklist, carrier error.</summary>
+    Undeliverable = 7,
+
+    /// <summary>Never handed over: the provider refused it or the request itself failed.</summary>
+    Failed = 8,
+
+    /// <summary>Withdrawn from a provider-side queue before it went out.</summary>
+    Cancelled = 9
+}
+
+/// <summary>What moved a message into a new state.</summary>
+public enum MessageEventSource
+{
+    /// <summary>One of Orbit's own dispatch attempts: submitted, refused, retried.</summary>
+    Dispatch = 1,
+
+    /// <summary>A deliveryState polled from sms.ir, which never pushes one.</summary>
+    SmsStatus = 2,
+
+    /// <summary>A signed webhook pushed by Resend.</summary>
+    EmailWebhook = 3,
+
+    /// <summary>An operator acted on the row directly.</summary>
+    Manual = 4
+}
+
+/// <summary>
+/// The sms.ir deliveryState codes, verbatim. This is the only delivery feedback the service gives:
+/// there is no inbound status webhook, so a value here arrives exclusively through polling.
+/// </summary>
+public enum SmsIrDeliveryState
+{
+    /// <summary>رسیده به گوشی</summary>
+    DeliveredToHandset = 1,
+
+    /// <summary>نرسیده به گوشی</summary>
+    NotDeliveredToHandset = 2,
+
+    /// <summary>پردازش در مخابرات</summary>
+    ProcessingAtCarrier = 3,
+
+    /// <summary>نرسیده به مخابرات</summary>
+    NotReachedCarrier = 4,
+
+    /// <summary>رسیده به مخابرات</summary>
+    ReachedCarrier = 5,
+
+    /// <summary>خطا</summary>
+    Error = 6,
+
+    /// <summary>لیست سیاه</summary>
+    Blacklisted = 7
+}
+
+public static class MessageStates
+{
+    /// <summary>Persian label used on the card and in the timeline.</summary>
+    public static string Label(MessageState state) => state switch
+    {
+        MessageState.Queued => "در صف ارسال",
+        MessageState.Scheduled => "زمان‌بندی‌شده",
+        MessageState.Submitted => "ارسال شد",
+        MessageState.Pending => "در حال پردازش",
+        MessageState.Delivered => "تحویل شد",
+        MessageState.Opened => "باز شد",
+        MessageState.Undeliverable => "تحویل نشد",
+        MessageState.Failed => "ارسال نشد",
+        MessageState.Cancelled => "لغو شد",
+        _ => state.ToString()
+    };
+
+    /// <summary>No provider report can move a row out of these, so polling may stop looking at it.</summary>
+    public static bool IsFinal(MessageState state) => state switch
+    {
+        MessageState.Delivered or MessageState.Opened or MessageState.Undeliverable
+            or MessageState.Failed or MessageState.Cancelled => true,
+        _ => false
+    };
+
+    /// <summary>
+    /// A row still owes the provider a request: either Orbit has not submitted it, or it went out and the
+    /// delivery outcome has not landed yet. Nothing in this set is safe to forget about.
+    /// </summary>
+    public static bool IsOpen(MessageState state) => !IsFinal(state);
+
+    /// <summary>
+    /// sms.ir hands back a deliveryState code and nothing else. The mapping is deliberately conservative:
+    /// «رسیده به مخابرات» means the carrier has it, not that the handset does, so it is not Delivered.
+    /// </summary>
+    public static MessageState FromSmsDelivery(int? deliveryState) => deliveryState switch
+    {
+        (int)SmsIrDeliveryState.DeliveredToHandset => MessageState.Delivered,
+        (int)SmsIrDeliveryState.ProcessingAtCarrier => MessageState.Pending,
+        (int)SmsIrDeliveryState.ReachedCarrier => MessageState.Pending,
+        (int)SmsIrDeliveryState.NotDeliveredToHandset => MessageState.Undeliverable,
+        (int)SmsIrDeliveryState.NotReachedCarrier => MessageState.Undeliverable,
+        (int)SmsIrDeliveryState.Error => MessageState.Undeliverable,
+        (int)SmsIrDeliveryState.Blacklisted => MessageState.Undeliverable,
+        _ => MessageState.Submitted
+    };
+
+    public static string Label(SmsIrDeliveryState? deliveryState) => deliveryState switch
+    {
+        SmsIrDeliveryState.DeliveredToHandset => "رسیده به گوشی",
+        SmsIrDeliveryState.NotDeliveredToHandset => "نرسیده به گوشی",
+        SmsIrDeliveryState.ProcessingAtCarrier => "پردازش در مخابرات",
+        SmsIrDeliveryState.NotReachedCarrier => "نرسیده به مخابرات",
+        SmsIrDeliveryState.ReachedCarrier => "رسیده به مخابرات",
+        SmsIrDeliveryState.Error => "خطا در ارسال",
+        SmsIrDeliveryState.Blacklisted => "لیست سیاه",
+        _ => "نامشخص"
+    };
 }

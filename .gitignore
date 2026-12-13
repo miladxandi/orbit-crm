@@ -5,6 +5,8 @@ obj/
 .vs/
 .vscode/
 .idea/
+## Assistant cache: generated wiki, plugin indexes and pasted blobs — never a source of truth.
+.qoder/
 
 ## Local secrets and developer settings
 src/Orbit.Api/appsettings.Development.json
@@ -12,6 +14,7 @@ src/Orbit.Web/appsettings.Development.json
 **/*.Developer.json
 .env
 .env.local
+.env.demo
 
 ## Logs and scratch
 *.log

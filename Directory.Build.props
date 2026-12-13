@@ -12,7 +12,12 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <WarningsAsErrors>nullable</WarningsAsErrors>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <EFCoresdk>10.0.15</EFCoresdk>
+    <EFCoresdk>10.0.16</EFCoresdk>
+    <!-- The out-of-band Microsoft.Extensions/AspNetCore libraries. Same number as the runtime band the
+         publish targets (see RuntimeFrameworkVersion in builds/chain-drawer-fix.ps1): GHSA-jhxf-6qff-p2jg and
+         GHSA-rqwp-67g9-2w53 are both fixed in 10.0.16, and because the linux bundles are self-contained the
+         vulnerable runtime ships *inside* the binary — a host-side update fixes nothing on its own. -->
+    <OrbitLibsSdk>10.0.16</OrbitLibsSdk>
   </PropertyGroup>
 
 </Project>

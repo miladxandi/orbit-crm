@@ -150,6 +150,17 @@ else
             @switch (_tab)
             {
                 case "people":
+                    @* The map first: it answers "do we already know this company through somebody?" before the
+                       list answers "who is on the inside". It stays hidden until there is a link to draw. *@
+                    @if (_map is { Edges.Count: > 0 })
+                    {
+                        <Card Title="نقشه روابط"
+                              Subtitle="این مشتری، مخاطبانش، و شرکت‌های دیگری که همان افراد در آن‌ها نقش دارند.">
+                            <ChildContent>
+                                <RelationshipGraph Network="_map" />
+                            </ChildContent>
+                        </Card>
+                    }
                     <Card Title="مخاطبان و ارتباطات"
                           Subtitle="هر فرد با سمتش در همین سازمان نمایش داده می‌شود؛ مخاطب اصلی و تصمیم‌گیرنده می‌توانند افراد متفاوتی باشند."
                           Padded="false">
@@ -370,6 +381,13 @@ else
                             }
                         </ChildContent>
                     </Card>
+                    break;
+
+                case "messages":
+                    <MessageHistory Title="پیامک‌ها و ایمیل‌ها"
+                                    AccountId="@Id"
+                                    DefaultTo="@(_account?.Phone ?? _account?.Email)"
+                                    RecipientName="@_account?.Name" />
                     break;
 
                 case "notes":
@@ -709,6 +727,7 @@ else
 
     private IReadOnlyList<RelationshipDto> _people = [];
     private bool _peopleLoading;
+    private RelationshipNetworkDto? _map;
     private IReadOnlyList<CallListItemDto>? _calls;
     private IReadOnlyList<TaskDto>? _tasks;
     private IReadOnlyList<ActivityDto>? _timeline;
@@ -756,16 +775,22 @@ else
         await LoadAccountAsync();
     }
 
-    private IReadOnlyList<Tabs.TabItem> TabItems() =>
-    [
-        new("people", "مخاطبان و ارتباطات", _people.Count),
-        new("deals", "فرصت‌های فروش", _account?.Opportunities.Count),
-        new("calls", "تماس‌ها", _calls?.Count),
-        new("tasks", "کارها", _tasks?.Count),
-        new("activity", "فعالیت‌ها", _timeline?.Count),
-        new("notes", "یادداشت‌ها", _notes?.Count),
-        new("files", "فایل‌ها", _files?.Count)
-    ];
+    private IReadOnlyList<Tabs.TabItem> TabItems()
+    {
+        var items = new List<Tabs.TabItem>
+        {
+            new("people", "مخاطبان و ارتباطات", _people.Count),
+            new("deals", "فرصت‌های فروش", _account?.Opportunities.Count),
+            new("calls", "تماس‌ها", _calls?.Count),
+            new("tasks", "کارها", _tasks?.Count),
+            new("activity", "فعالیت‌ها", _timeline?.Count),
+            new("notes", "یادداشت‌ها", _notes?.Count),
+            new("files", "فایل‌ها", _files?.Count)
+        };
+        // The message history card loads itself, so the tab needs no counterpart in LoadTabAsync.
+        if (Session.Can(Permissions.MessagesView)) items.Add(new("messages", "پیام‌ها"));
+        return items;
+    }
 
     private string RelationshipModalTitle => _relMode switch
     {
@@ -829,7 +854,19 @@ else
         _peopleLoading = true;
         try
         {
-            _people = await Relationships.ForAccountAsync(Id);
+            var people = Relationships.ForAccountAsync(Id);
+            var map = Relationships.AccountNetworkAsync(Id);
+            _people = await people;
+            try
+            {
+                _map = await map;
+            }
+            catch (Exception)
+            {
+                // The list below carries every link, so a map that failed to build stays silent instead of
+                // turning the whole tab into an error for a reading aid.
+                _map = null;
+            }
         }
         catch (Exception ex)
         {

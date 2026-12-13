@@ -25,11 +25,20 @@
             }
         </p>
     </div>
-    @if (Session.Can(Permissions.DealsCreate))
-    {
-        <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">فرصت جدید</Btn>
-    }
+    <div class="row">
+        @if (Session.Can(Permissions.MessagesSend))
+        {
+            <Btn Variant="outline" Icon="send" OnClick="OpenBulkAsync">ارسال گروهی</Btn>
+        }
+        @if (Session.Can(Permissions.DealsCreate))
+        {
+            <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">فرصت جدید</Btn>
+        }
+    </div>
 </div>
+
+<BulkMessageDialog @bind-IsOpen="_bulkOpen" Target="opportunity"
+                   Title="ارسال گروهی برای فرصت‌های فروش" Options="_bulkOptions" OnSent="LoadAsync" />
 
 @if (_error is not null)
 {
@@ -249,6 +258,8 @@ else
 
 @code {
     private List<OpportunityListItemDto> _items = [];
+    private bool _bulkOpen;
+    private IReadOnlyList<BulkMessageDialog.Recipient> _bulkOptions = [];
     private OpportunityTabCounts? _counts;
     private IReadOnlyList<PipelineStageDto> _stages = [];
     private IReadOnlyList<TeamMemberDto> _owners = [];
@@ -504,6 +515,16 @@ else
         _closeFrom = _closeTo = null;
         _page = 1;
         await LoadAsync();
+    }
+
+    private void OpenBulkAsync()
+    {
+        // A deal has no address of its own, so the line under each row says whose people will be reached;
+        // the server resolves the attached contacts when the campaign is sent.
+        _bulkOptions = _items
+            .Select(d => new BulkMessageDialog.Recipient(d.Id, d.Title, d.AccountName ?? d.LeadName))
+            .ToList();
+        _bulkOpen = true;
     }
 
     private void OpenCreate()

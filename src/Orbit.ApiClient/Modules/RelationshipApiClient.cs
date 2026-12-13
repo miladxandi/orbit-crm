@@ -27,4 +27,10 @@ public sealed class RelationshipApiClient(OrbitHttpClient api) : IRelationshipSe
 
     public Task<IReadOnlyList<RelationshipDto>> ForContactAsync(Guid contactId, CancellationToken ct = default)
         => api.GetAsync<IReadOnlyList<RelationshipDto>>($"{Root}/by-contact/{contactId}", ct);
+
+    public Task<RelationshipNetworkDto> AccountNetworkAsync(Guid accountId, CancellationToken ct = default)
+        => api.GetAsync<RelationshipNetworkDto>($"{Root}/map/account/{accountId}", ct);
+
+    public Task<RelationshipNetworkDto> ContactNetworkAsync(Guid contactId, CancellationToken ct = default)
+        => api.GetAsync<RelationshipNetworkDto>($"{Root}/map/contact/{contactId}", ct);
 }

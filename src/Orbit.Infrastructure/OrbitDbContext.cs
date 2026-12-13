@@ -47,6 +47,10 @@ public class OrbitDbContext(DbContextOptions<OrbitDbContext> options, ICurrentUs
     public DbSet<WebhookEndpoint> WebhookEndpoints => Set<WebhookEndpoint>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
 
+    public DbSet<MessagingSettings> MessagingSettings => Set<MessagingSettings>();
+    public DbSet<OutboundMessage> OutboundMessages => Set<OutboundMessage>();
+    public DbSet<OutboundMessageEvent> OutboundMessageEvents => Set<OutboundMessageEvent>();
+
     public DbSet<CurrencyRate> CurrencyRates => Set<CurrencyRate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

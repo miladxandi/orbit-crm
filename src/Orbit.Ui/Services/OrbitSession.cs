@@ -13,10 +13,20 @@ public sealed class OrbitSession(IAuthService auth, ICurrentUser currentUser, IS
 {
     private AuthUserDto? _profile;
     private Guid? _profileFor;
+    private AuthInfoDto? _info;
 
     public event Action? Changed;
 
     public bool IsSignedIn => currentUser.IsAuthenticated;
+
+    /// <summary>
+    /// Whether the server refuses every write. The banner in the shell and the wording on the sign-in card
+    /// both come from this, so a deployment never has to be told twice which mode it is in.
+    /// </summary>
+    public bool IsDemo => _info?.Demo ?? false;
+
+    /// <summary>The sentence the server answers a refused write with, shown as-is wherever it is needed.</summary>
+    public string? DemoNotice => _info?.DemoNotice;
 
     /// <summary>The caller's identity and permissions as the API token reports them.</summary>
     public ICurrentUser CurrentUser => currentUser;
@@ -57,7 +67,30 @@ public sealed class OrbitSession(IAuthService auth, ICurrentUser currentUser, IS
 
         _profile = await auth.MeAsync(id.Value, ct);
         _profileFor = id;
+        await InfoAsync(ct);
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Asks the server whether this is the read-only demo. Safe before a session exists — that is exactly when
+    /// the sign-in card needs the answer — and cached on both sides, so calling it from every screen is free.
+    /// </summary>
+    public async Task<AuthInfoDto> InfoAsync(CancellationToken ct = default)
+    {
+        if (_info is not null) return _info;
+
+        try
+        {
+            _info = await auth.InfoAsync(ct);
+        }
+        catch (Exception)
+        {
+            // A question about the deployment is never a reason to fail a sign-in.
+            _info = new AuthInfoDto(false, null);
+        }
+
+        Changed?.Invoke();
+        return _info;
     }
 
     /// <summary>

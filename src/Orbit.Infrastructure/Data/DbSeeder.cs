@@ -1,9 +1,16 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Orbit.Application;
 using Orbit.Domain;
+using Orbit.Domain.Common;
 using Orbit.Domain.Crm;
 using Orbit.Domain.Identity;
+using Orbit.Infrastructure.Auth;
+using Orbit.Infrastructure.Webhooks;
 
 namespace Orbit.Infrastructure.Data;
 
@@ -37,7 +44,8 @@ public sealed class DbSeeder(OrbitDbContext db)
         var now = DateTime.UtcNow;
 
         db.WorkspaceSettings.Add(Settings(now));
-        db.Currencies.AddRange(Currencies());
+        var currencies = Currencies();
+        db.Currencies.AddRange(currencies);
         var stages = Stages();
         db.PipelineStages.AddRange(stages);
         var sources = LeadSources();
@@ -70,6 +78,11 @@ public sealed class DbSeeder(OrbitDbContext db)
             db.Notes.AddRange(notes);
             db.Reminders.AddRange(reminders);
             db.Activities.AddRange(activities);
+
+            MessagingScenario(db, users, accounts, contacts, leads, opportunities, now);
+            TelefonchyScenario(db, users, accounts, contacts, leads, opportunities, now);
+            IntegrationScenario(db, users, accounts, contacts, leads, stages, opportunities, calls, tasks, now);
+            AccessScenario(db, users, accounts, leads, opportunities, currencies, now);
         }
 
         await db.SaveChangesAsync(ct);
@@ -1038,4 +1051,1188 @@ public sealed class DbSeeder(OrbitDbContext db)
 
         return list;
     }
+
+    // ---------------------------------------------------------------- demo: scenarios
+    //
+    // Everything above is a catalogue: at least one row of every kind, so no screen opens empty. What follows is
+    // a plot. Four threads that together are one week of selling — a campaign that went out and what came back,
+    // a phone system with a morning in it, an integration that a customer's automation is quietly pulling from,
+    // and the access rules that decide who of the three people below is allowed to see which half of it.
+    // A catalogue answers «چه چیزی ذخیره می‌شود»; only a story answers «چطور کار می‌کند».
+
+    /// <summary>Fictional sending line. It cannot authenticate anywhere on purpose.</summary>
+    private const string DemoSmsLine = "50002100001";
+
+    /// <summary>
+    /// Thread one: the messages. One campaign to a buying committee — one submit action, four rows, four
+    /// fates — plus a proposal that was read, an address that bounced, a carrier that refused, and a thank-you
+    /// already scheduled for tomorrow. Every state a message can reach appears exactly once, and on a different
+    /// record, so the history screen and the card of each person tell the same story without repeating it.
+    /// </summary>
+    private static void MessagingScenario(OrbitDbContext db, List<User> users, List<Account> accounts,
+        List<Contact> contacts, List<Lead> leads, List<Opportunity> opps, DateTime now)
+    {
+        db.MessagingSettings.Add(new MessagingSettings
+        {
+            Id = 1,
+            SmsEnabled = true,
+            SmsBaseUrl = MessagingSettings.DefaultSmsBaseUrl,
+            // Placeholders that cannot authenticate: the demo never dials a provider, and while IS_DEMO is on the
+            // dispatch and status workers are not even registered. The composer still has to look configured,
+            // otherwise there is nothing to show on the messaging screens.
+            SmsApiKey = "demo-placeholder-key",
+            SmsLineNumber = DemoSmsLine,
+            EmailEnabled = true,
+            EmailBaseUrl = MessagingSettings.DefaultEmailBaseUrl,
+            EmailApiKey = "re_demo_placeholder",
+            EmailFrom = "اوربیت <demo@orbit.example>",
+            EmailReplyTo = "demo@orbit.example",
+            EmailWebhookId = "wh_demo_orbit_email",
+            EmailWebhookSecret = "whsec_demo_placeholder",
+            EmailWebhookUrl = "https://demo.orbit.example/api/messaging/email-webhook",
+            PublicBaseUrl = "https://demo.orbit.example",
+            LastSmsStatusAtUtc = now.AddMinutes(-7),
+            UpdatedAtUtc = now
+        });
+
+        var jamie = users[3];
+        var taylor = users[4];
+        var sam = users[5];
+
+        // Times are stored in UTC; the hours below are Tehran mornings, because that is when a rep actually
+        // sends. A timeline that only ever shows midnight looks machine-made.
+        var campaignAt = now.AddDays(-2).Date.AddHours(7);      // ۱۰:۳۰ تهران
+        var proposalAt = now.AddDays(-1).Date.AddHours(6);      // ۰۹:۳۰ تهران
+
+        static string Mobile(Contact contact) => "+98" + (contact.Mobile ?? "9120000000").TrimStart('0');
+
+        var committee = Guid.NewGuid();
+        var proposal = Guid.NewGuid();
+
+        // ---- کمپین: یک ارسال به کمیته خرید آسمان پارس، سه سرنوشت
+        var toNegar = Send(Sms(contacts[0], committee,
+            "نگار خانم سلام، پیش‌فاکتور پشتیبانی ناوگان ارسال شد. مبلغ و مدت قرارداد در فایل هست؛ " +
+            "تا پایان هفته برای بازخورد تماس می‌گیرم. — جیمی",
+            MessageState.Delivered, jamie, campaignAt, accountId: accounts[0].Id, opportunityId: opps[8].Id,
+            providerId: "34881024", code: 1, stateName: "رسیده به گوشی", cost: 4_800m));
+
+        var toReza = Send(Sms(contacts[1], committee,
+            "جناب محمدی، پیش‌فاکتور پشتیبانی ناوگان به ایمیل شما هم ارسال شد. برای هماهنگی جلسه امروز در خدمتم.",
+            MessageState.Delivered, jamie, campaignAt.AddMinutes(4), accountId: accounts[0].Id,
+            opportunityId: opps[8].Id, providerId: "34881025", code: 1, stateName: "رسیده به گوشی", cost: 4_800m));
+
+        // Still inside the operator window: sms.ir accepted it, the handset has not answered yet.
+        var toSara = Send(Sms(contacts[2], committee,
+            "سرپرست گرامی، ارسال پیش‌فاکتور پشتیبانی — آسمان پارس. در صورت نیاز به توضیح فنی تماس بگیرید.",
+            MessageState.Pending, jamie, campaignAt.AddMinutes(9), accountId: accounts[0].Id,
+            opportunityId: opps[8].Id, providerId: "34881026", code: 3, stateName: "در حال ارسال به اپراتور",
+            cost: 4_800m));
+
+        // A second campaign the same week, another account, and the one number the carrier refuses. The card
+        // has to say «مسدود اپراتور» rather than pretending the bulk call reported success.
+        var toMaryam = Send(Sms(contacts[3], Guid.NewGuid(),
+            "همکار محترم، پیشنهاد همکاری این فصل را برای شما ارسال کرده‌ایم.",
+            MessageState.Undeliverable, taylor, now.AddDays(-3).Date.AddHours(7), accountId: accounts[1].Id,
+            providerId: "34881031", code: 7, stateName: "مسدود اپراتور",
+            error: "شماره در لیست سیاه اپراتور است.", errorCode: "2004"));
+
+        // ---- پیشنهاد: همان کمیته، این بار ایمیل، و باز شده در گوشی دوم
+        var proposalEmail = Send(Email(contacts[0], "پیش‌فاکتور پشتیبانی ناوگان — آسمان پارس", proposal,
+            "نگار خانم،\n\nپیوست پیش‌فاکتور دوره پشتیبانی ناوگان است: ۱۲ ماه خدمات، شامل بازدیدهای دوره‌ای " +
+            "و پشتیبانی تلفنی در ساعات اداری.\n\nبا احترام\nجیمی ریورا",
+            "<p>نگار خانم،</p><p>پیش‌فاکتور دوره پشتیبانی ناوگان به پیوست ارسال شد: <strong>۱۲ ماه خدمات</strong>، " +
+            "شامل بازدیدهای دوره‌ای و پشتیبانی تلفنی در ساعات اداری.</p><p>با احترام،<br>جیمی ریورا</p>",
+            MessageState.Opened, jamie, proposalAt, accountId: accounts[0].Id, opportunityId: opps[8].Id,
+            providerId: "eml_9f31c0a7"));
+
+        // Accepted by the provider, nothing back yet: Resend has no status API, so this row stays Submitted
+        // until its webhook arrives. Exactly the state that makes the webhook worth having.
+        var trialEmail = Send(Email(contacts[6], "پیش‌فاکتور نوسازی سرورها — ورتکس گروپ", Guid.NewGuid(),
+            "جناب رستمی، پیش‌فاکتور نوسازی سرورها به پیوست. اجرای مرحله‌ای را در فایل توضیح داده‌ام.",
+            null, MessageState.Submitted, jamie, now.AddHours(-5), accountId: accounts[2].Id,
+            opportunityId: opps[11].Id, providerId: "eml_4be71d02"));
+
+        // A hard bounce: the mailbox moved, and the card has to say so instead of pretending it was delivered.
+        var bounceEmail = Send(Email(contacts[8], "گزارش ماهانه عملکرد — کلوآر تک", Guid.NewGuid(),
+            "بهروز جان، گزارش ماه گذشته به پیوست. سه مورد از شاخص‌ها نسبت به فصل قبل بهتر شده است.",
+            null, MessageState.Undeliverable, sam, now.AddDays(-4).Date.AddHours(8), accountId: accounts[6].Id,
+            providerId: "eml_10cd93fe", error: "550 5.1.1 Address not found", eventName: "email.bounced"));
+
+        // ---- فردا، از پیش رزرو شده: امشب نوشته شده، سرویس فردا صبح ارسال می‌کند
+        var reminder = Send(Sms(contacts[13], Guid.NewGuid(),
+            "سرکار خانم سلطانی، یادآوری جلسه بازدید از تجهیزات ایمنی — فردا ساعت ۱۰ صبح. سومیت انرژی",
+            MessageState.Scheduled, jamie, now.AddHours(-1), accountId: accounts[7].Id, opportunityId: opps[14].Id,
+            providerBatch: "pack_77120",
+            scheduledAtUtc: now.AddDays(1).Date.AddHours(6).AddMinutes(30)));
+
+        // A message to a lead that has no contact record yet — the thread lives on the lead card only.
+        var leadSms = Send(SmsToLead(leads[4], "+989123004455", Guid.NewGuid(),
+            "سلام سینا جان، زمان دموی سامانه راهبران داده را قطعی کردیم. جزئیات را ایمیل می‌کنم.",
+            MessageState.Delivered, jamie, now.AddHours(-3), providerId: "34881440", code: 1,
+            stateName: "رسیده به گوشی", cost: 4_800m));
+
+        // سه تلاش، هیچ‌کدام به سرویس نرسید: زمان‌بندی درخواست. چیزی که صف ارسال واقعاً تولید می‌کند.
+        var failedSms = Send(Sms(contacts[12], Guid.NewGuid(),
+            "آرش جان، فایل پیشنهاد بسته تبلیغاتی آماده است؛ امروز ارسال می‌کنم.",
+            MessageState.Failed, jamie, now.AddHours(-6), accountId: accounts[5].Id, attempts: 3,
+            error: "سرویس پیامک در سه تلاش پاسخ نداد (خطای شبکه).", errorCode: "network"));
+
+        // لغوشده: زمان‌بندی‌شد و پیش از رسیدن به نوبت پس گرفته شد. بدون این ردیف، صفحه تاریخچه هیچ‌وقت
+        // «لغو شد» را نشان نمی‌دهد.
+        var cancelledEmail = Send(Email(contacts[15], "پیشنهاد همکاری — لومن دیزاین", Guid.NewGuid(),
+            "سرکار خانم امینی، پیش‌نویس پیشنهاد همکاری برای بررسی شما.",
+            null, MessageState.Cancelled, jamie, now.AddHours(-8), accountId: accounts[10].Id,
+            providerBatch: "pack_cancelled_1", eventName: "email.cancelled",
+            scheduledAtUtc: now.AddDays(2).Date.AddHours(5)));
+
+        // The trail behind each row. This is the part a provider API cannot show afterwards, and the reason the
+        // events table exists: «تحویل نشد» is the answer, the sequence below is the explanation.
+        Event(toNegar, MessageEventSource.Dispatch, MessageState.Submitted, "submitted",
+            "بسته به سرویس ارسال شد؛ شناسه پیام ۳۴۸۸۱۰۲۴.", toNegar.CreatedAtUtc);
+        Event(toNegar, MessageEventSource.SmsStatus, MessageState.Delivered, "Delivered to handset",
+            "رسیده به گوشی — گزارش اپراتور.", toNegar.CreatedAtUtc.AddMinutes(41), 1);
+
+        Event(toReza, MessageEventSource.Dispatch, MessageState.Submitted, "submitted",
+            "بسته به سرویس ارسال شد؛ شناسه پیام ۳۴۸۸۱۰۲۵.", toReza.CreatedAtUtc);
+        Event(toReza, MessageEventSource.SmsStatus, MessageState.Delivered, "Delivered to handset",
+            "رسیده به گوشی — گزارش اپراتور.", toReza.CreatedAtUtc.AddMinutes(52), 1);
+
+        Event(toSara, MessageEventSource.Dispatch, MessageState.Submitted, "submitted",
+            "بسته به سرویس ارسال شد؛ منتظر گزارش اپراتور.", toSara.CreatedAtUtc);
+        Event(toSara, MessageEventSource.SmsStatus, MessageState.Pending, "Sending",
+            "اپراتور هنوز گزارش نهایی را نفرستاده.", toSara.CreatedAtUtc.AddMinutes(18), 3);
+
+        Event(toMaryam, MessageEventSource.Dispatch, MessageState.Submitted, "submitted",
+            "ارسال به سرویس پیامک سپاری شد.", toMaryam.CreatedAtUtc);
+        Event(toMaryam, MessageEventSource.SmsStatus, MessageState.Undeliverable, "Blacklist",
+            "شماره در لیست سیاه است؛ ارسال از سمت اپراتور مسدود شد.", toMaryam.CreatedAtUtc.AddMinutes(6), 7);
+
+        Event(proposalEmail, MessageEventSource.Dispatch, MessageState.Submitted, "email.queued",
+            "سرویس ایمیل پیام را پذیرفت.", proposalEmail.CreatedAtUtc);
+        Event(proposalEmail, MessageEventSource.EmailWebhook, MessageState.Delivered, "email.delivered",
+            "به صندوق دریافت تحویل شد.", proposalEmail.CreatedAtUtc.AddMinutes(46),
+            dedup: "evt_demo_delivered_1");
+        Event(proposalEmail, MessageEventSource.EmailWebhook, MessageState.Opened, "email.opened",
+            "دریافت‌کننده ایمیل را باز کرد.", proposalEmail.CreatedAtUtc.AddHours(27),
+            dedup: "evt_demo_opened_1");
+
+        Event(trialEmail, MessageEventSource.Dispatch, MessageState.Submitted, "email.queued",
+            "سرویس ایمیل پیام را پذیرفت؛ در انتظار رویداد وب‌هوک.", trialEmail.CreatedAtUtc);
+
+        Event(bounceEmail, MessageEventSource.Dispatch, MessageState.Submitted, "email.queued",
+            "سرویس ایمیل پیام را پذیرفت.", bounceEmail.CreatedAtUtc);
+        Event(bounceEmail, MessageEventSource.EmailWebhook, MessageState.Undeliverable, "email.bounced",
+            "صندوق دریافت وجود ندارد (550 5.1.1)؛ ایمیل برگشت خورد.", bounceEmail.CreatedAtUtc.AddMinutes(9),
+            dedup: "evt_demo_bounced_1");
+
+        Event(reminder, MessageEventSource.Dispatch, MessageState.Scheduled, "scheduled",
+            "ارسال برای فردا ساعت ۱۰ صبح زمان‌بندی شد؛ شناسه بسته pack_77120.", reminder.CreatedAtUtc);
+
+        Event(leadSms, MessageEventSource.Dispatch, MessageState.Submitted, "submitted",
+            "بسته به سرویس ارسال شد؛ شناسه پیام ۳۴۸۸۱۴۴۰.", leadSms.CreatedAtUtc);
+        Event(leadSms, MessageEventSource.SmsStatus, MessageState.Delivered, "Delivered to handset",
+            "رسیده به گوشی — گزارش اپراتور.", leadSms.CreatedAtUtc.AddMinutes(37), 1);
+
+        Event(failedSms, MessageEventSource.Dispatch, MessageState.Failed, "request-timeout",
+            "تلاش ۱ از ۳: سرویس پیامک پاسخ نداد.", failedSms.CreatedAtUtc.AddMinutes(1));
+        Event(failedSms, MessageEventSource.Dispatch, MessageState.Failed, "request-timeout",
+            "تلاش ۲ از ۳: همان خطا، صف ارسال دوباره امتحان می‌کند.", failedSms.CreatedAtUtc.AddMinutes(6));
+        Event(failedSms, MessageEventSource.Dispatch, MessageState.Failed, "request-timeout",
+            "تلاش ۳ از ۳: ناموفق — پیام به وضعیت «ناموفق» رفت.", failedSms.CreatedAtUtc.AddMinutes(14));
+
+        Event(cancelledEmail, MessageEventSource.Dispatch, MessageState.Scheduled, "email.scheduled",
+            "ایمیل برای ارسال فردا زمان‌بندی شد.", cancelledEmail.CreatedAtUtc);
+        Event(cancelledEmail, MessageEventSource.Manual, MessageState.Cancelled, "email.cancelled",
+            "کارشناس پیش از ارسال از صفحه لغو کرد.", cancelledEmail.CreatedAtUtc.AddMinutes(22));
+
+        OutboundMessage Sms(Contact to, Guid batch, string body, MessageState state, User owner, DateTime at,
+            Guid? accountId = null, Guid? opportunityId = null, string? providerId = null,
+            string? providerBatch = null, int? code = null, string? stateName = null, decimal? cost = null,
+            string? error = null, string? errorCode = null, DateTime? scheduledAtUtc = null, int attempts = 1)
+            => Build(MessageChannel.Sms, Mobile(to), to.FullName, batch, body, state, owner, at,
+                accountId: accountId, contactId: to.Id, opportunityId: opportunityId, providerId: providerId,
+                providerBatch: providerBatch, code: code, stateName: stateName, cost: cost, error: error,
+                errorCode: errorCode, scheduledAtUtc: scheduledAtUtc, attempts: attempts);
+
+        // A message to someone who is still only a lead: no contact row, so the thread hangs on the lead.
+        OutboundMessage SmsToLead(Lead to, string mobile, Guid batch, string body, MessageState state, User owner,
+            DateTime at, string? providerId = null, int? code = null, string? stateName = null, decimal? cost = null)
+            => Build(MessageChannel.Sms, mobile, to.FullName, batch, body, state, owner, at, leadId: to.Id,
+                providerId: providerId, code: code, stateName: stateName, cost: cost);
+
+        OutboundMessage Email(Contact to, string subject, Guid batch, string body, string? html,
+            MessageState state, User owner, DateTime at, Guid? accountId = null, Guid? opportunityId = null,
+            string? providerId = null, string? providerBatch = null, string? error = null,
+            string? eventName = null, DateTime? scheduledAtUtc = null)
+            => Build(MessageChannel.Email, to.Email ?? string.Empty, to.FullName, batch, body, state, owner, at,
+                subject: subject, html: html, accountId: accountId, contactId: to.Id, opportunityId: opportunityId,
+                providerId: providerId, providerBatch: providerBatch,
+                stateName: eventName is null ? null : state.ToString(), error: error,
+                errorCode: error is null ? null : "bounce", scheduledAtUtc: scheduledAtUtc);
+
+        // The single place a row is shaped, so a seeded message and one the dispatch worker writes really are
+        // the same record: same derived timestamps, same sender capture, same retry bookkeeping.
+        OutboundMessage Build(MessageChannel channel, string recipient, string toName, Guid batch, string body,
+            MessageState state, User owner, DateTime at, string? subject = null, string? html = null,
+            Guid? accountId = null, Guid? contactId = null, Guid? leadId = null, Guid? opportunityId = null,
+            string? providerId = null, string? providerBatch = null, int? code = null, string? stateName = null,
+            decimal? cost = null, string? error = null, string? errorCode = null, DateTime? scheduledAtUtc = null,
+            int attempts = 1)
+        {
+            var reached = state is MessageState.Delivered or MessageState.Opened;
+            var notSent = state is MessageState.Queued or MessageState.Scheduled or MessageState.Cancelled;
+
+            return new OutboundMessage
+            {
+                BatchId = batch,
+                Channel = channel,
+                State = state,
+                Recipient = recipient,
+                RecipientName = toName,
+                Subject = subject,
+                Body = body,
+                Html = html,
+                // Captured per row rather than read back from settings, because the line and the sender are
+                // things an administrator changes underneath already-sent messages.
+                Sender = channel == MessageChannel.Sms ? DemoSmsLine : "اوربیت <demo@orbit.example>",
+                ProviderMessageId = providerId,
+                ProviderBatchId = providerBatch ?? (providerId is null ? null : "pack_" + providerId),
+                ProviderStateCode = code,
+                ProviderStateName = stateName,
+                Cost = cost,
+                ScheduledAtUtc = scheduledAtUtc,
+                CreatedAtUtc = at,
+                SubmittedAtUtc = notSent ? null : at,
+                DeliveredAtUtc = reached ? at.AddMinutes(channel == MessageChannel.Sms ? 41 : 46) : null,
+                UpdatedAtUtc = reached
+                    ? at.AddMinutes(channel == MessageChannel.Sms ? 41 : 46)
+                    : at.AddMinutes(channel == MessageChannel.Sms ? 45 : 60),
+                Attempts = attempts,
+                NextAttemptAtUtc = at,
+                LastError = error,
+                LastErrorCode = errorCode,
+                LeadId = leadId,
+                AccountId = accountId,
+                ContactId = contactId,
+                OpportunityId = opportunityId,
+                OwnerId = owner.Id,
+                CreatedById = owner.Id
+            };
+        }
+
+        void Event(OutboundMessage message, MessageEventSource source, MessageState state, string name,
+            string detail, DateTime at, int? code = null, string? dedup = null) =>
+            db.OutboundMessageEvents.Add(new OutboundMessageEvent
+            {
+                MessageId = message.Id,
+                Source = source,
+                State = state,
+                EventName = name,
+                ProviderStateCode = code,
+                Detail = detail,
+                OccurredAtUtc = at,
+                ReceivedAtUtc = at,
+                DedupKey = dedup,
+                Payload = $"{{\"messageId\":\"{message.ProviderMessageId}\",\"event\":\"{name}\"}}"
+            });
+
+        OutboundMessage Send(OutboundMessage message)
+        {
+            // One timeline entry per message, rewritten as the state moves — the same rule MessagingStore
+            // follows, so a seeded card and a card built by a real send are indistinguishable.
+            var label = MessageStates.Label(message.State);
+            var kind = message.Channel == MessageChannel.Sms ? "پیامک" : "ایمیل";
+            var activity = Activity.Create(
+                message.Channel == MessageChannel.Sms ? ActivityType.Sms : ActivityType.Email,
+                $"{kind} {message.RecipientName} — {label}",
+                message.CreatedAtUtc, message.OwnerId, message.Body,
+                leadId: message.LeadId, accountId: message.AccountId, contactId: message.ContactId,
+                opportunityId: message.OpportunityId,
+                metadata: new
+                {
+                    messageId = message.Id, batchId = message.BatchId, channel = message.Channel.ToString(),
+                    state = message.State.ToString(), stateLabel = label, recipient = message.Recipient,
+                    providerMessageId = message.ProviderMessageId, providerState = message.ProviderStateName,
+                    deliveredAtUtc = message.DeliveredAtUtc
+                });
+
+            db.Activities.Add(activity);
+            message.ActivityId = activity.Id;
+            db.OutboundMessages.Add(message);
+            return message;
+        }
+    }
+
+    /// <summary>
+    /// Thread two: the phone system. One answered morning — an inbound call that screen-popped the right
+    /// contact, became a CRM call, and came back with a written summary; a call nobody recognised; an
+    /// extension-only match; a duplicate webhook the dedupe key swallowed; and a click-to-call that failed.
+    /// The rows are written exactly as <c>TelefonchyWriter</c> would write them, so a seeded card and a card
+    /// built by a real call cannot be told apart.
+    /// </summary>
+    private static void TelefonchyScenario(OrbitDbContext db, List<User> users, List<Account> accounts,
+        List<Contact> contacts, List<Lead> leads, List<Opportunity> opps, DateTime now)
+    {
+        const string Service = "orbit-tehran-sales";
+        var jamie = users[3];
+        var taylor = users[4];
+        var sam = users[5];
+        var admin = users[0];
+
+        db.TelefonchySettings.Add(new TelefonchySettings
+        {
+            Id = 1,
+            Enabled = true,
+            BaseUrl = TelefonchySettings.DefaultBaseUrl,
+            // A placeholder token that cannot authenticate. While IS_DEMO is on the sync worker is not even
+            // registered, and the screen still needs to look like a configured integration.
+            Token = "demo-placeholder-webservice-token",
+            ServiceId = Service,
+            WebhookSecret = "demosecret0000000000000000000000",
+            TimeZoneId = "Asia/Tehran",
+            AutoLogCalls = true,
+            AutoMatchByPhone = true,
+            AutoAnalysis = true,
+            // Deliberately off, and the reason matters: downloading audio needs a file on disk, and the demo
+            // has none. A row claiming «Stored» would offer a player that answers with an error.
+            FetchRecordings = false,
+            DefaultOwnerId = admin.Id,
+            SyncIntervalMinutes = 10,
+            LastCallSyncAtUtc = now.AddMinutes(-6),
+            LastOperatorSyncAtUtc = now.AddMinutes(-41),
+            LastWebhookAtUtc = now.AddMinutes(-23),
+            UpdatedAtUtc = now
+        });
+
+        db.TelefonchyLines.AddRange(
+            new TelefonchyLine { ServiceId = Service, Number = "02191002233", TrunkId = "trunk-1", CreditValue = 482_000,
+                CreditExpiresAt = "۱۴۰۵/۱۰/۰۷ ۱۱:۳۰", RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyLine { ServiceId = Service, Number = "02188770044", TrunkId = "trunk-2", CreditValue = 63_500,
+                CreditExpiresAt = "۱۴۰۴/۱۲/۲۲ ۲۰:۰۰", RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyLine { ServiceId = Service, Number = "09120001122", TrunkId = "trunk-3",
+                RefreshedAtUtc = now.AddMinutes(-41) });
+
+        db.TelefonchyExtensions.AddRange(
+            new TelefonchyExtension { ServiceId = Service, Number = "100", Name = "الکس مورگان", UserId = users[1].Id,
+                RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyExtension { ServiceId = Service, Number = "101", Name = "جیمی ریورا", UserId = jamie.Id,
+                RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyExtension { ServiceId = Service, Number = "102", Name = "تیلور بروکس", UserId = taylor.Id,
+                RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyExtension { ServiceId = Service, Number = "103", Name = "سم ویلسون", UserId = sam.Id,
+                RefreshedAtUtc = now.AddMinutes(-41) });
+
+        db.TelefonchyOperators.AddRange(
+            new TelefonchyOperator { ServiceId = Service, Exten = "100", Name = "الکس مورگان", State = "Idle",
+                StateLabel = "Idle", IsOnline = true, StateChangedAtUtc = now.AddMinutes(-12),
+                RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyOperator { ServiceId = Service, Exten = "101", Name = "جیمی ریورا", State = "InUse",
+                StateLabel = "In use", IsOnline = true, StateChangedAtUtc = now.AddMinutes(-3),
+                RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyOperator { ServiceId = Service, Exten = "102", Name = "تیلور بروکس", State = "Pause",
+                StateLabel = "On break", IsOnline = true, StateChangedAtUtc = now.AddMinutes(-27),
+                RefreshedAtUtc = now.AddMinutes(-41) },
+            new TelefonchyOperator { ServiceId = Service, Exten = "103", Name = "سم ویلسون", State = "Unavailable",
+                StateLabel = "Logged out", IsOnline = false, StateChangedAtUtc = now.AddHours(-3),
+                RefreshedAtUtc = now.AddMinutes(-41) });
+
+        // ---- the call that carried the whole story: incoming, answered, recognised, summarised
+        var negar = contacts[0];
+        var answeredAt = now.AddHours(-3);
+
+        var mainCall = new TelefonchyCall
+        {
+            Cuid = "cuid-demo-0001", RowId = "48210", ObjectId = "obj-demo-01", ServiceId = Service,
+            ServerNode = "node-1", DirectionRaw = "incoming", StatusRaw = "ANSWERED",
+            SourceNumber = negar.Mobile, DestNumber = "02191002233", TrunkNumber = "02191002233", TrunkId = "trunk-1",
+            ExtenNumber = "101", ExtenName = "جیمی ریورا", WaitSeconds = 12, TalkSeconds = 428,
+            RingAtUtc = answeredAt.AddSeconds(-19), StartedAtUtc = answeredAt,
+            EndedAtUtc = answeredAt.AddSeconds(428), SourceContactName = negar.FullName,
+            FileName = string.Empty, Origin = TelefonchyCallOrigin.Webhook, ReceivedAtUtc = answeredAt.AddSeconds(431),
+            UpdatedAtUtc = answeredAt.AddSeconds(431),
+            MatchState = TelefonchyMatchState.MatchedByPhone, MatchedAtUtc = answeredAt.AddSeconds(431),
+            OwnerId = jamie.Id, AccountId = accounts[0].Id, ContactId = negar.Id, OpportunityId = opps[8].Id,
+            RecordingState = TelefonchyRecordingState.NotAvailable,
+            AnalysisState = TelefonchyAnalysisState.Completed, AnalysisStatusRaw = "done", AnalysisProgress = 100,
+            AnalysisSummary = "مشتری وضعیت پیش‌فاکتور پشتیبانی ناوگان را پرسید و مدت قرارداد را ۱۲ ماه تأیید کرد؛ " +
+                              "خواهان بازدید فنی در هفته آینده شد.",
+            AnalysisOutcome = "جلسه بازدید فنی برای هفته آینده هماهنگ شد؛ پیش‌فاکتور نهایی تا پایان هفته ارسال می‌شود.",
+            AnalysisSentiment = "مثبت",
+            AnalysisRequestedAtUtc = answeredAt.AddMinutes(2), AnalysisCompletedAtUtc = answeredAt.AddMinutes(9)
+        };
+        mainCall.RawJson = ProviderPayload(mainCall.Cuid, "incoming", "ANSWERED", negar.Mobile, "02191002233",
+            "101", 12, 428);
+        db.TelefonchyCalls.Add(mainCall);
+
+        var logged = LogCall(mainCall, "پیش‌فاکتور را دریافت کردند؛ سؤال اصلی درباره پوشش قطعات بود.");
+
+        // The summary also lands on the record as a note, keyed by Cuid — the same rule ApplyAnalysisToCall
+        // follows, so the card shows it without anyone opening the phone screen.
+        var analysisSection = string.Join('\n',
+            Orbit.Application.Dtos.CallAnalysisText.Marker,
+            $"خلاصه: {mainCall.AnalysisSummary}",
+            $"پیامد: {mainCall.AnalysisOutcome}",
+            $"لحن: {mainCall.AnalysisSentiment}");
+        logged.Notes = $"{logged.Notes}\n\n{analysisSection}";
+
+        var analysisNote = new Note
+        {
+            Id = Guid.NewGuid(), Body = $"تحلیل تماس {mainCall.Cuid}\n{analysisSection}", AuthorId = jamie.Id,
+            AccountId = accounts[0].Id, ContactId = negar.Id, OpportunityId = opps[8].Id,
+            CreatedAtUtc = mainCall.AnalysisCompletedAtUtc!.Value, CreatedById = jamie.Id
+        };
+        db.Notes.Add(analysisNote);
+        db.Activities.Add(Activity.Create(ActivityType.Note, "خلاصهٔ هوشمند تماس ثبت شد",
+            mainCall.AnalysisCompletedAtUtc!.Value, jamie.Id, analysisSection, accountId: accounts[0].Id,
+            contactId: negar.Id, opportunityId: opps[8].Id, callId: logged.Id, noteId: analysisNote.Id,
+            metadata: new { source = "telefonchy", cuid = mainCall.Cuid }));
+
+        // ---- a call the rep made from the deal card
+        var outbound = new TelefonchyCall
+        {
+            Cuid = "cuid-demo-0002", RowId = "48244", ServiceId = Service, DirectionRaw = "outgoing",
+            StatusRaw = "ANSWERED", SourceNumber = "02191002233", DestNumber = contacts[6].Mobile,
+            DestContactName = contacts[6].FullName, TrunkId = "trunk-1", ExtenNumber = "101",
+            ExtenName = "جیمی ریورا", WaitSeconds = 3, TalkSeconds = 196,
+            RingAtUtc = now.AddDays(-1).Date.AddHours(8), StartedAtUtc = now.AddDays(-1).Date.AddHours(8).AddSeconds(3),
+            EndedAtUtc = now.AddDays(-1).Date.AddHours(8).AddSeconds(199),
+            Origin = TelefonchyCallOrigin.Api, ReceivedAtUtc = now.AddDays(-1).Date.AddHours(9),
+            UpdatedAtUtc = now.AddDays(-1).Date.AddHours(9),
+            MatchState = TelefonchyMatchState.MatchedByPhone, MatchedAtUtc = now.AddDays(-1).Date.AddHours(9),
+            OwnerId = jamie.Id, AccountId = accounts[2].Id, ContactId = contacts[6].Id, OpportunityId = opps[11].Id,
+            RecordingState = TelefonchyRecordingState.NotAvailable,
+            AnalysisState = TelefonchyAnalysisState.Requested, AnalysisStatusRaw = "queued",
+            AnalysisRequestedAtUtc = now.AddDays(-1).Date.AddHours(9).AddMinutes(2)
+        };
+        outbound.RawJson = ProviderPayload(outbound.Cuid, "outgoing", "ANSWERED", "02191002233",
+            contacts[6].Mobile, "101", 3, 196);
+        db.TelefonchyCalls.Add(outbound);
+        LogCall(outbound, null);
+
+        // ---- nobody in the CRM owns this number: the row waits in the phone history, unlogged
+        var stranger = new TelefonchyCall
+        {
+            Cuid = "cuid-demo-0003", RowId = "48261", ServiceId = Service, DirectionRaw = "incoming",
+            StatusRaw = "NO ANSWER", SourceNumber = "09351122334", DestNumber = "02191002233", ExtenNumber = "103",
+            WaitSeconds = 22, TalkSeconds = 0, RingAtUtc = now.AddHours(-5),
+            EndedAtUtc = now.AddHours(-5).AddSeconds(25), Origin = TelefonchyCallOrigin.Webhook,
+            ReceivedAtUtc = now.AddHours(-5).AddSeconds(26), UpdatedAtUtc = now.AddHours(-5).AddSeconds(26),
+            MatchState = TelefonchyMatchState.MatchedByExtension, MatchedAtUtc = now.AddHours(-5).AddSeconds(26),
+            // The extension answered, so the rep owns the row even though no customer does.
+            OwnerId = sam.Id, RecordingState = TelefonchyRecordingState.None
+        };
+        stranger.RawJson = ProviderPayload(stranger.Cuid, "incoming", "NO ANSWER", "09351122334", "02191002233",
+            "103", 22, 0);
+        db.TelefonchyCalls.Add(stranger);
+
+        // ---- someone decided by hand that this call belongs to a deal, and the link survived the next sync
+        var manual = new TelefonchyCall
+        {
+            Cuid = "cuid-demo-0004", RowId = "48102", ServiceId = Service, DirectionRaw = "incoming",
+            StatusRaw = "ANSWERED", SourceNumber = "07143200000", DestNumber = "02188770044", ExtenNumber = "102",
+            ExtenName = "تیلور بروکس", WaitSeconds = 7, TalkSeconds = 315,
+            RingAtUtc = now.AddDays(-2).Date.AddHours(9), StartedAtUtc = now.AddDays(-2).Date.AddHours(9).AddSeconds(7),
+            EndedAtUtc = now.AddDays(-2).Date.AddHours(9).AddSeconds(322),
+            Origin = TelefonchyCallOrigin.Api, ReceivedAtUtc = now.AddDays(-2).Date.AddHours(10),
+            UpdatedAtUtc = now.AddDays(-2).Date.AddHours(11),
+            MatchState = TelefonchyMatchState.Manual, MatchedAtUtc = now.AddDays(-2).Date.AddHours(11),
+            OwnerId = taylor.Id, AccountId = accounts[4].Id, ContactId = contacts[9].Id, OpportunityId = opps[10].Id,
+            RecordingState = TelefonchyRecordingState.Failed
+        };
+        manual.RawJson = ProviderPayload(manual.Cuid, "incoming", "ANSWERED", "07143200000", "02188770044",
+            "102", 7, 315);
+        db.TelefonchyCalls.Add(manual);
+        LogCall(manual, "شماره در سیستم ثبت نبود؛ تیلور دستی آن را به مریدین سلامت وصل کرد.");
+
+        // ---- a call that was refused, and one the provider never sent a CDR for
+        db.TelefonchyCalls.Add(new TelefonchyCall
+        {
+            Cuid = "cuid-demo-0005", RowId = "48298", ServiceId = Service, DirectionRaw = "outgoing",
+            StatusRaw = "BUSY", SourceNumber = "02191002233", DestNumber = leads[0].Phone,
+            TrunkId = "trunk-2", ExtenNumber = "101", ExtenName = "جیمی ریورا", WaitSeconds = 0, TalkSeconds = 0,
+            RingAtUtc = now.AddHours(-22), EndedAtUtc = now.AddHours(-22).AddSeconds(18),
+            Origin = TelefonchyCallOrigin.Api, ReceivedAtUtc = now.AddHours(-21), UpdatedAtUtc = now.AddHours(-21),
+            MatchState = TelefonchyMatchState.MatchedByPhone, MatchedAtUtc = now.AddHours(-21),
+            OwnerId = jamie.Id, LeadId = leads[0].Id, RecordingState = TelefonchyRecordingState.None,
+            // Deliberately never turned into a CRM call: an unanswerd ring is phone history, not work history.
+            AnalysisState = TelefonchyAnalysisState.None
+        });
+
+        db.TelefonchyCalls.Add(new TelefonchyCall
+        {
+            Cuid = "cuid-demo-0006", ServiceId = Service, DirectionRaw = "incoming", StatusRaw = "ringing",
+            SourceNumber = contacts[13].Mobile, SourceContactName = contacts[13].FullName,
+            DestNumber = "02191002233", ExtenNumber = "100", WaitSeconds = 0,
+            RingAtUtc = now.AddMinutes(-23), Origin = TelefonchyCallOrigin.Event, ReceivedAtUtc = now.AddMinutes(-23),
+            UpdatedAtUtc = now.AddMinutes(-23), MatchState = TelefonchyMatchState.MatchedByText,
+            MatchedAtUtc = now.AddMinutes(-23), OwnerId = users[1].Id, AccountId = accounts[7].Id,
+            ContactId = contacts[13].Id, RecordingState = TelefonchyRecordingState.None,
+            AnalysisState = TelefonchyAnalysisState.None
+        });
+
+        // ---- the raw webhook traffic.
+        //
+        // No row here carries TelefonchyEventState.Duplicate, even though the screen offers it as a filter: a
+        // repeat delivery never becomes a second row. The ingestor looks the dedupe key up first and answers
+        // with the row it already has, the duplicate being a flag on that response rather than a stored state,
+        // and the unique index behind it is what makes a second insert impossible. A demo that showed one would
+        // be showing a record the /telefonchy screen can never receive.
+        db.TelefonchyEvents.AddRange(
+            new TelefonchyEvent
+            {
+                Id = Guid.NewGuid(), Kind = TelefonchyEventKind.CallEvent, DedupeKey = "demo:ringing:cuid-demo-0001",
+                EventName = "ringing", Cuid = "cuid-demo-0001", SourceNumber = negar.Mobile,
+                DestNumber = "02191002233", PayloadJson = ProviderEvent("ringing", "cuid-demo-0001",
+                    negar.Mobile),
+                ReceivedAtUtc = answeredAt.AddSeconds(-19), State = TelefonchyEventState.Processed,
+                RemoteIp = "5.160.8.24", CallRowId = mainCall.Id, ContactId = negar.Id, AccountId = accounts[0].Id
+            },
+            new TelefonchyEvent
+            {
+                Id = Guid.NewGuid(), Kind = TelefonchyEventKind.CallEvent, DedupeKey = "demo:hangup:cuid-demo-0001",
+                EventName = "hangup", Cuid = "cuid-demo-0001", SourceNumber = negar.Mobile,
+                DestNumber = "02191002233", PayloadJson = ProviderEvent("hangup", "cuid-demo-0001", negar.Mobile),
+                ReceivedAtUtc = answeredAt.AddSeconds(430), State = TelefonchyEventState.Processed,
+                RemoteIp = "5.160.8.24", CallRowId = mainCall.Id, ContactId = negar.Id, AccountId = accounts[0].Id
+            },
+            new TelefonchyEvent
+            {
+                Id = Guid.NewGuid(), Kind = TelefonchyEventKind.Cdr, DedupeKey = "demo:cdr:cuid-demo-0001",
+                Cuid = "cuid-demo-0001", SourceNumber = negar.Mobile, DestNumber = "02191002233",
+                PayloadJson = mainCall.RawJson ?? "{}", ReceivedAtUtc = answeredAt.AddSeconds(431),
+                State = TelefonchyEventState.Processed, RemoteIp = "5.160.8.24", CallRowId = mainCall.Id,
+                ContactId = negar.Id, AccountId = accounts[0].Id
+            },
+            new TelefonchyEvent
+            {
+                Id = Guid.NewGuid(), Kind = TelefonchyEventKind.IvrInput,
+                DedupeKey = "demo:ivr:cuid-demo-0003", Cuid = "cuid-demo-0003", IvrDigits = "02144120002",
+                SourceNumber = "09351122334", PayloadJson = "{\"cuid\":\"cuid-demo-0003\",\"digits\":\"02144120002\"}",
+                ReceivedAtUtc = now.AddHours(-5).AddSeconds(40), State = TelefonchyEventState.Processed,
+                RemoteIp = "5.160.8.24"
+            },
+            new TelefonchyEvent
+            {
+                Id = Guid.NewGuid(), Kind = TelefonchyEventKind.Unknown, DedupeKey = "demo:unknown:48301",
+                PayloadJson = "{\"event_type\":\"support_ticket\",\"id\":\"48301\"}",
+                ReceivedAtUtc = now.AddDays(-1).AddHours(-4), State = TelefonchyEventState.Ignored,
+                RemoteIp = "5.160.8.24"
+            },
+            new TelefonchyEvent
+            {
+                Id = Guid.NewGuid(), Kind = TelefonchyEventKind.Cdr, DedupeKey = "demo:cdr:cuid-demo-broken",
+                Cuid = "cuid-demo-broken", PayloadJson = "{\"cuid\":\"cuid-demo-broken\",\"started_at\":\"۱۴۰۴/۰۹/۲۱\"}",
+                ReceivedAtUtc = now.AddHours(-9), State = TelefonchyEventState.Failed,
+                Error = "تاریخ payload با هیچ قالب شناخته‌شدهٔ سرویس هم‌خوانی نداشت؛ صف تطبیق متوقف شد.",
+                RemoteIp = "5.160.8.24"
+            });
+
+        // ---- click to call: one that connected, one the provider refused
+        db.TelefonchySmartCalls.AddRange(
+            new TelefonchySmartCall
+            {
+                Id = Guid.NewGuid(), RequestId = "req-demo-9001", OriginatedCallId = "orig-9001",
+                Cuid = "cuid-demo-0002", ServiceId = Service, Exten = "101", Destination = contacts[6].Mobile!,
+                CallStatus = "answered", CreatedById = jamie.Id, AccountId = accounts[2].Id,
+                ContactId = contacts[6].Id, CreatedAtUtc = now.AddDays(-1).Date.AddHours(8).AddSeconds(-4),
+                UpdatedAtUtc = now.AddDays(-1).Date.AddHours(8).AddSeconds(3)
+            },
+            new TelefonchySmartCall
+            {
+                Id = Guid.NewGuid(), RequestId = "req-demo-9002", ServiceId = Service, Exten = "103",
+                Destination = leads[2].Phone ?? "05137700000", CallStatus = "failed",
+                FailureReason = "داخلی ۱۰۳ در دسترس نبود؛ سرویس تماس را به صف بازگشت نفرستاد.",
+                CreatedById = sam.Id, LeadId = leads[2].Id, CreatedAtUtc = now.AddHours(-7),
+                UpdatedAtUtc = now.AddHours(-7).AddSeconds(9)
+            });
+
+        return;
+
+        // Mirrors TelefonchyWriter.LogToCrmAsync: the CRM call, the timeline entry that points back at it, and
+        // the link on the provider row. Anything the integration would refuse to write, the demo refuses too.
+        Call LogCall(TelefonchyCall row, string? extraNote)
+        {
+            var inbound = string.Equals(row.DirectionRaw, "incoming", StringComparison.OrdinalIgnoreCase);
+            var label = (inbound ? row.SourceContactName : row.DestContactName) ??
+                        (inbound ? row.SourceNumber : row.DestNumber) ?? "شماره ناشناس";
+            var talk = row.TalkSeconds ?? 0;
+            var answered = talk > 0 || row.IsAnswered;
+            var at = row.StartedAtUtc ?? row.RingAtUtc ?? row.ReceivedAtUtc;
+
+            var notes = new List<string>();
+            if (extraNote is not null) notes.Add(extraNote);
+            notes.Add($"ثبت خودکار از تلفنچی — Cuid: {row.Cuid}");
+            if (talk > 0) notes.Add($"گفتگو {talk} ثانیه");
+            if (row.WaitSeconds is > 0) notes.Add($"انتظار {row.WaitSeconds} ثانیه");
+            if (row.StatusRaw is { } status) notes.Add($"وضعیت: {status}");
+
+            var call = new Call
+            {
+                Id = Guid.NewGuid(),
+                Purpose = inbound ? $"تماس ورودی از {label}" : $"تماس با {label}",
+                ScheduledAtUtc = at,
+                Direction = inbound ? CallDirection.Inbound : CallDirection.Outbound,
+                Status = answered ? CallStatus.Completed : CallStatus.Missed,
+                Outcome = answered ? CallOutcome.Connected : CallOutcome.NoAnswer,
+                DurationMinutes = talk <= 0 ? 0 : (int)Math.Ceiling(talk / 60d),
+                Notes = string.Join(" | ", notes),
+                CompletedAtUtc = answered ? row.EndedAtUtc ?? at : null,
+                ReminderSent = true,
+                ReminderMinutesBefore = 0,
+                LeadId = row.LeadId,
+                AccountId = row.AccountId,
+                ContactId = row.ContactId,
+                OpportunityId = row.OpportunityId,
+                OwnerId = row.OwnerId,
+                CreatedAtUtc = at,
+                CreatedById = row.OwnerId
+            };
+
+            db.Calls.Add(call);
+            db.Activities.Add(Activity.Create(ActivityType.Call,
+                inbound ? "تماس ورودی ثبت شد" : "تماس خروجی ثبت شد", at, row.OwnerId, call.Purpose,
+                leadId: call.LeadId, accountId: call.AccountId, contactId: call.ContactId,
+                opportunityId: call.OpportunityId, callId: call.Id,
+                metadata: new
+                {
+                    source = "telefonchy", cuid = row.Cuid, waitSeconds = row.WaitSeconds,
+                    talkSeconds = row.TalkSeconds, status = row.StatusRaw
+                }));
+
+            row.CallId = call.Id;
+            return call;
+        }
+    }
+
+    /// <summary>A CDR body in the shape the provider posts, so the raw-payload panel on the screen shows real JSON.</summary>
+    private static string ProviderPayload(string cuid, string direction, string status, string? from, string? to,
+        string? exten, int wait, int talk)
+        => $"{{\"cuid\":\"{cuid}\",\"direction\":\"{direction}\",\"status\":\"{status}\"," +
+           $"\"srcnum\":\"{from}\",\"destnum\":\"{to}\",\"exten\":\"{exten}\"," +
+           $"\"waitsec\":{wait},\"talksec\":{talk},\"date\":\"۱۴۰۴/۰۹/۲۱ ۱۱:۳۲\"}}";
+
+    private static string ProviderEvent(string name, string cuid, string? from)
+        => $"{{\"event\":\"{name}\",\"cuid\":\"{cuid}\",\"srcnum\":\"{from}\"}}";
+
+    /// <summary>
+    /// Thread three: the outside world reading from Orbit. A marketing hub that wants every fresh lead, a
+    /// production ERP that only cares when money moves, and one URL that was switched off but kept its history.
+    /// Every body here is the exact envelope <see cref="WebhookOutbox"/> serialises — same fields, same camelCase,
+    /// same dedup digest — and every failed row carries the retry clock <see cref="WebhookDispatch"/> would have
+    /// written, so the JSON a presenter expands on screen is the JSON a receiver actually gets. The dead and
+    /// still-queued rows are on purpose: an outbox that is only ever green explains nothing about an outbox.
+    /// </summary>
+    private static void IntegrationScenario(OrbitDbContext db, List<User> users, List<Account> accounts,
+        List<Contact> contacts, List<Lead> leads, List<PipelineStage> stages, List<Opportunity> opps,
+        List<Call> calls, List<TaskItem> tasks, DateTime now)
+    {
+        var admin = users[0];
+        var jamie = users[3];
+        var taylor = users[4];
+        var sam = users[5];
+
+        // Derived from the endpoint name rather than random: restarting the demo stack must not rotate a secret a
+        // presenter may have pasted into another screen, and the signature shown in the docs stays true.
+        static string DemoSecret(string seed) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"orbit-demo:{seed}"))).ToLowerInvariant();
+
+        var marketing = new WebhookEndpoint
+        {
+            Id = Guid.NewGuid(),
+            Url = "https://hooks.marketly.example/orbit",
+            Secret = DemoSecret("marketly"),
+            Description = "همگام‌سازی سرنخ‌های تازه و مشتری‌های قطعی با سامانه بازاریابی",
+            EventsCsv = WebhookEvents.Join([
+                WebhookEvents.LeadCreated, WebhookEvents.LeadQualified, WebhookEvents.ContactCreated,
+                WebhookEvents.CustomerCreated, WebhookEvents.CallCompleted]),
+            IsActive = true,
+            CreatedAtUtc = now.AddDays(-46), CreatedById = admin.Id,
+            UpdatedAtUtc = now.AddDays(-46), UpdatedById = admin.Id
+        };
+
+        var erp = new WebhookEndpoint
+        {
+            Id = Guid.NewGuid(),
+            Url = "https://erp.nordsetlab.example/api/orbit/inbox",
+            Secret = DemoSecret("erp"),
+            Description = "صدور پیش‌فاکتور در سامانه تولید وقتی قرارداد جابه‌جا یا بسته می‌شود",
+            EventsCsv = WebhookEvents.Join([
+                WebhookEvents.DealStageMoved, WebhookEvents.DealWon,
+                WebhookEvents.DealLost, WebhookEvents.TaskCompleted]),
+            IsActive = true,
+            CreatedAtUtc = now.AddDays(-31), CreatedById = admin.Id,
+            UpdatedAtUtc = now.AddDays(-19), UpdatedById = admin.Id
+        };
+
+        var legacy = new WebhookEndpoint
+        {
+            Id = Guid.NewGuid(),
+            Url = "https://legacy.azmoon-trade.example.net/orbit-callback",
+            Secret = DemoSecret("azmoon"),
+            Description = "سامانه‌ای که جایگزین شد؛ غیرفعال، فقط تاریخچه‌اش نگه داشته شده",
+            EventsCsv = WebhookEvents.Join([WebhookEvents.DealWon]),
+            IsActive = false,
+            CreatedAtUtc = now.AddDays(-120), CreatedById = admin.Id,
+            UpdatedAtUtc = now.AddDays(-25), UpdatedById = admin.Id
+        };
+
+        db.WebhookEndpoints.AddRange(marketing, erp, legacy);
+
+        db.AuditLogs.AddRange(
+            // The interceptor diffs every EntityBase, so opening an outbound pipe left a mark. Secret is on its
+            // ignore list, which is exactly what the row below shows.
+            AuditRow(admin, "create", marketing, new()
+            {
+                ["Url"] = marketing.Url,
+                ["Description"] = marketing.Description,
+                ["IsActive"] = true,
+                ["EventsCsv"] = marketing.EventsCsv
+            }, now.AddDays(-46), "10.0.4.9"),
+            AuditRow(admin, "create", erp, new()
+            {
+                ["Url"] = erp.Url,
+                ["Description"] = erp.Description,
+                ["IsActive"] = true,
+                ["EventsCsv"] = erp.EventsCsv
+            }, now.AddDays(-31), "10.0.4.9"),
+            // Switching an outbound pipe off is a change worth a trail — this is the row that answers
+            // «چرا این آدرس غیرفعال است» without anybody having to remember.
+            AuditRow(admin, "update", legacy, new()
+            {
+                ["IsActive"] = FromTo(true, false),
+                ["Description"] = FromTo("سامانه قبلی ثبت سفارش", legacy.Description)
+            }, now.AddDays(-25), "10.0.4.9"));
+
+        var connected = calls.First(c => c.Status == CallStatus.Completed && c.CompletedAtUtc is not null);
+        var finished = tasks.First(t => t.Status == TaskItemStatus.Completed && t.CompletedAtUtc is not null);
+
+        // Sent, then the whole failure ladder. Each row is what one save would have queued for one endpoint.
+        Send(marketing, WebhookEvents.LeadCreated, leads[9], LeadData(leads[9]), leads[9].CreatedAtUtc, jamie,
+            WebhookDeliveryStatus.Sent, 201);
+        Send(marketing, WebhookEvents.CustomerCreated, accounts[0], AccountData(accounts[0]),
+            now.AddDays(-40), jamie, WebhookDeliveryStatus.Sent, 201);
+        Send(marketing, WebhookEvents.ContactCreated, contacts[0], ContactData(contacts[0]),
+            contacts[0].CreatedAtUtc, jamie, WebhookDeliveryStatus.Sent, 201);
+        Send(erp, WebhookEvents.DealWon, opps[15], DealData(opps[15], stages[5].Id), opps[15].ClosedAtUtc!.Value,
+            jamie, WebhookDeliveryStatus.Sent, 200);
+        Send(marketing, WebhookEvents.CallCompleted, connected, CallData(connected), connected.CompletedAtUtc!.Value,
+            users.Single(u => u.Id == connected.OwnerId), WebhookDeliveryStatus.Sent, 200);
+        Send(erp, WebhookEvents.DealLost, opps[19], DealData(opps[19], stages[5].Id), opps[19].ClosedAtUtc!.Value,
+            sam, WebhookDeliveryStatus.Sent, 204);
+        Send(erp, WebhookEvents.DealStageMoved, opps[12], DealData(opps[12], stages[4].Id), now.AddDays(-5), taylor,
+            WebhookDeliveryStatus.Sent, 200);
+        Send(marketing, WebhookEvents.LeadCreated, leads[1], LeadData(leads[1]), leads[1].CreatedAtUtc, taylor,
+            WebhookDeliveryStatus.Sent, 200);
+        Send(erp, WebhookEvents.DealWon, opps[16], DealData(opps[16], stages[5].Id), opps[16].ClosedAtUtc!.Value,
+            taylor, WebhookDeliveryStatus.Sent, 200, attempts: 2);
+
+        // A receiver that kept answering 500 through the whole ladder. Dead is a state the operator has to be
+        // able to see, and «دوباره ارسال کن» has to have something to point at.
+        Send(erp, WebhookEvents.TaskCompleted, finished, TaskData(finished), finished.CompletedAtUtc!.Value, jamie,
+            WebhookDeliveryStatus.Dead, 500, attempts: WebhookDispatch.MaxAttempts,
+            error: "سامانه ERP هر پنج بار پاسخ ۵۰۰ داد؛ رویداد مرده شد تا مقصد را بررسی کنید.");
+
+        // Mid-retry: three POSTs refused with 503, the fourth waiting for its +30 minute slot.
+        Send(marketing, WebhookEvents.LeadCreated, leads[8], LeadData(leads[8]), leads[8].CreatedAtUtc, taylor,
+            WebhookDeliveryStatus.Failed, 503, attempts: 3,
+            error: "مقصد ۵۰۳ برگرداند؛ تلاش بعدی پس از پنجره بازگشت انجام می‌شود.");
+
+        // The head of the queue: queued three minutes ago, first POST due in under a minute.
+        Send(erp, WebhookEvents.DealStageMoved, opps[13], DealData(opps[13], stages[4].Id), now.AddMinutes(-3),
+            jamie, WebhookDeliveryStatus.Pending, null);
+
+        // A dead row on the switched-off URL, with the configuration reason rather than a receiver's answer.
+        Send(legacy, WebhookEvents.DealWon, opps[17], DealData(opps[17], stages[5].Id), now.AddDays(-26), sam,
+            WebhookDeliveryStatus.Dead, null, attempts: 0, error: "این آدرس وب‌هوک غیرفعال است.");
+
+        Ping(marketing, now.AddDays(-46), admin, WebhookDeliveryStatus.Sent, 200);
+        Ping(legacy, now.AddDays(-120), admin, WebhookDeliveryStatus.Failed, null,
+            "اتصال برقرار نشد — میزبان پاسخ نمی‌دهد.");
+
+        // ---------------------------------------------------------------- api keys
+        //
+        // Three keys, three truths: one published value a presenter can type into any client, one whose secret
+        // left the building the moment it was created (exactly like a real key), and one revoked.
+        const string DemoKey = "orbit_DEMOreadonly4f8b2c1a9e7d6053b2c1d4e7f0a3b6c9";
+
+        var demoRow = new ApiKey
+        {
+            Id = Guid.NewGuid(), UserId = admin.Id, Name = "کلید نمایشی — فقط خواندنی",
+            TokenHash = ApiKeyAuthenticator.Hash(DemoKey), Prefix = DemoKey[..12],
+            LastUsedAtUtc = now.AddHours(-20), CreatedByIp = "127.0.0.1",
+            CreatedAtUtc = now.AddDays(-14), CreatedById = admin.Id
+        };
+
+        var erpKey = new ApiKey
+        {
+            Id = Guid.NewGuid(), UserId = jamie.Id, Name = "همگام‌ساز ERP",
+            // Handed out once at creation and never stored, so the demo keeps only the fingerprint — the same
+            // thing a production key keeps. The raw value is unrecoverable here on purpose.
+            TokenHash = ApiKeyAuthenticator.Hash("orbit_c2f6aa9e13b74d508e4c06ad9b73f21e5c8a04d7"),
+            Prefix = "orbit_c2f6aa", ExpiresAtUtc = now.AddDays(196), LastUsedAtUtc = now.AddMinutes(-14),
+            CreatedByIp = "10.0.4.21", CreatedAtUtc = now.AddDays(-31), CreatedById = admin.Id
+        };
+
+        var retiredKey = new ApiKey
+        {
+            Id = Guid.NewGuid(), UserId = taylor.Id, Name = "اسکریپت داخلی (لغو شده)",
+            TokenHash = ApiKeyAuthenticator.Hash("orbit_7d1c93be58af20e6c4d91b7fa30e5842cc61d9f0"),
+            Prefix = "orbit_7d1c93", ExpiresAtUtc = now.AddDays(40), RevokedAtUtc = now.AddDays(-9),
+            LastUsedAtUtc = now.AddDays(-12), CreatedByIp = "10.0.4.21",
+            CreatedAtUtc = now.AddDays(-80), CreatedById = taylor.Id
+        };
+
+        db.ApiKeys.AddRange(demoRow, erpKey, retiredKey);
+
+        db.AuditLogs.AddRange(
+            AuditRow(admin, "create", demoRow, new()
+            {
+                ["Name"] = demoRow.Name,
+                ["Prefix"] = demoRow.Prefix,
+                ["LastUsedAtUtc"] = demoRow.LastUsedAtUtc,
+                ["CreatedByIp"] = demoRow.CreatedByIp
+            }, now.AddDays(-14), "127.0.0.1"),
+            AuditRow(admin, "update", retiredKey, new()
+            {
+                ["RevokedAtUtc"] = FromTo(null, retiredKey.RevokedAtUtc)
+            }, now.AddDays(-9), "10.0.4.9"));
+
+        return;
+
+        // The envelope of WebhookOutbox, byte for byte: delivery id first, then the event, the record it speaks
+        // of, who moved it, and the allow-listed fields — serialised with the same options so the dedup digest
+        // matches the one the real outbox would have produced for this row.
+        void Deliver(WebhookEndpoint endpoint, string eventName, EntityBase entity, object data, DateTime at,
+            WebhookDeliveryStatus status, int? responseCode, int attempts, string? error, User actor)
+        {
+            var id = Guid.NewGuid();
+            var dataJson = JsonSerializer.Serialize(data, WebhookOutbox.Json);
+            using var document = JsonDocument.Parse(dataJson);
+            var payload = JsonSerializer.Serialize(new
+            {
+                id,
+                @event = eventName,
+                entityType = entity.GetType().Name,
+                entityId = entity.Id,
+                occurredAtUtc = at,
+                actor = new { id = actor.Id, name = actor.DisplayName },
+                data = document.RootElement.Clone()
+            }, WebhookOutbox.Json);
+
+            db.WebhookDeliveries.Add(new WebhookDelivery
+            {
+                Id = id,
+                EndpointId = endpoint.Id,
+                Event = eventName,
+                Payload = payload,
+                DedupKey = WebhookOutbox.DedupKey(eventName, entity, dataJson),
+                Status = status,
+                Attempts = attempts,
+                // The same clock AttemptAsync writes: a failed row waits one rung of the ladder, a terminal one
+                // stops where it fell.
+                NextAttemptAtUtc = status switch
+                {
+                    WebhookDeliveryStatus.Pending => at.AddMinutes(1),
+                    WebhookDeliveryStatus.Failed => at + WebhookDispatch.Backoff[
+                        Math.Min(Math.Max(attempts - 1, 0), WebhookDispatch.Backoff.Count - 1)],
+                    _ => at
+                },
+                CreatedAtUtc = at,
+                SentAtUtc = status == WebhookDeliveryStatus.Sent ? at.AddSeconds(1) : null,
+                ResponseCode = responseCode,
+                LastError = error
+            });
+        }
+
+        void Send(WebhookEndpoint endpoint, string eventName, EntityBase entity, object data, DateTime at,
+            User actor, WebhookDeliveryStatus status, int? responseCode, int attempts = 1, string? error = null)
+            => Deliver(endpoint, eventName, entity, data, at, status, responseCode, attempts, error, actor);
+
+        void Ping(WebhookEndpoint endpoint, DateTime at, User actor, WebhookDeliveryStatus status,
+            int? responseCode, string? error = null)
+        {
+            var id = Guid.NewGuid();
+            var payload = JsonSerializer.Serialize(new
+            {
+                id,
+                @event = WebhookEvents.Ping,
+                occurredAtUtc = at,
+                data = new
+                {
+                    endpointId = endpoint.Id,
+                    message = "آزمون اتصال از Orbit. این بدنه با کلید همین آدرس امضا شده است.",
+                    events = endpoint.Events
+                }
+            }, WebhookOutbox.Json);
+
+            db.WebhookDeliveries.Add(new WebhookDelivery
+            {
+                Id = id,
+                EndpointId = endpoint.Id,
+                Event = WebhookEvents.Ping,
+                Payload = payload,
+                DedupKey = $"{WebhookEvents.Ping}:{endpoint.Id}:{id:N}",
+                Status = status,
+                Attempts = status == WebhookDeliveryStatus.Sent ? 1 : 0,
+                NextAttemptAtUtc = at,
+                CreatedAtUtc = at,
+                SentAtUtc = status == WebhookDeliveryStatus.Sent ? at.AddSeconds(1) : null,
+                ResponseCode = responseCode,
+                LastError = error
+            });
+        }
+
+        // The allow-list of WebhookEvents.EventsFor, copied field for field. If a payload here and a payload the
+        // outbox produces ever disagree, the demo is showing a contract that does not exist.
+
+        static object LeadData(Lead x) => new
+        {
+            id = x.Id,
+            fullName = x.FullName,
+            type = x.Type.ToString(),
+            companyName = x.CompanyName,
+            jobTitle = x.JobTitle,
+            email = x.Email,
+            phone = x.Phone,
+            city = x.City,
+            channel = x.Channel,
+            status = x.Status.ToString(),
+            qualification = x.Qualification.ToString(),
+            priority = x.Priority.ToString(),
+            estimatedValue = x.EstimatedValue,
+            currencyCode = x.CurrencyCode,
+            ownerId = x.OwnerId,
+            followUpAtUtc = x.FollowUpAtUtc,
+            createdAtUtc = x.CreatedAtUtc
+        };
+
+        static object ContactData(Contact x) => new
+        {
+            id = x.Id,
+            firstName = x.FirstName,
+            lastName = x.LastName,
+            email = x.Email,
+            phone = x.Phone,
+            mobile = x.Mobile,
+            city = x.City,
+            ownerId = x.OwnerId,
+            createdAtUtc = x.CreatedAtUtc
+        };
+
+        static object AccountData(Account x) => new
+        {
+            id = x.Id,
+            name = x.Name,
+            type = x.Type.ToString(),
+            status = x.Status.ToString(),
+            industry = x.Industry,
+            city = x.City,
+            phone = x.Phone,
+            email = x.Email,
+            website = x.Website,
+            ownerId = x.OwnerId,
+            customerSinceUtc = x.CustomerSinceUtc,
+            createdAtUtc = x.CreatedAtUtc
+        };
+
+        static object DealData(Opportunity x, Guid? previousStageId) => new
+        {
+            id = x.Id,
+            title = x.Title,
+            accountId = x.AccountId,
+            leadId = x.LeadId,
+            stageId = x.StageId,
+            previousStageId,
+            status = x.Status.ToString(),
+            ownerId = x.OwnerId,
+            amount = x.Amount,
+            currencyCode = x.CurrencyCode,
+            probability = x.Probability,
+            priority = x.Priority.ToString(),
+            expectedCloseDateUtc = x.ExpectedCloseDateUtc,
+            lostReason = x.LostReason,
+            closedAtUtc = x.ClosedAtUtc,
+            createdAtUtc = x.CreatedAtUtc
+        };
+
+        static object CallData(Call x) => new
+        {
+            id = x.Id,
+            purpose = x.Purpose,
+            direction = x.Direction.ToString(),
+            status = x.Status.ToString(),
+            outcome = x.Outcome?.ToString(),
+            durationMinutes = x.DurationMinutes,
+            scheduledAtUtc = x.ScheduledAtUtc,
+            completedAtUtc = x.CompletedAtUtc,
+            followUpAtUtc = x.FollowUpAtUtc,
+            leadId = x.LeadId,
+            accountId = x.AccountId,
+            contactId = x.ContactId,
+            opportunityId = x.OpportunityId,
+            ownerId = x.OwnerId,
+            createdAtUtc = x.CreatedAtUtc
+        };
+
+        static object TaskData(TaskItem x) => new
+        {
+            id = x.Id,
+            title = x.Title,
+            priority = x.Priority.ToString(),
+            status = x.Status.ToString(),
+            dueAtUtc = x.DueAtUtc,
+            completedAtUtc = x.CompletedAtUtc,
+            leadId = x.LeadId,
+            accountId = x.AccountId,
+            contactId = x.ContactId,
+            opportunityId = x.OpportunityId,
+            callId = x.CallId,
+            ownerId = x.OwnerId,
+            createdAtUtc = x.CreatedAtUtc
+        };
+    }
+
+    /// <summary>
+    /// Thread four: the rules that decide which half of the week above a given login can see, and the numbers
+    /// behind every total. Five permission overrides, chosen so that logging in as <c>taylor.brooks</c> and then
+    /// as <c>sam.wilson</c> visibly changes the interface — one loses the send button, the other gains a menu.
+    /// Then the audit trail of the business changes those two people made during the week, and last the rate
+    /// history behind every total: it ends on a manual row equal to the live rate, so the money table can
+    /// explain where its own number came from.
+    /// </summary>
+    private static void AccessScenario(OrbitDbContext db, List<User> users, List<Account> accounts,
+        List<Lead> leads, List<Opportunity> opps, List<Currency> currencies, DateTime now)
+    {
+        var alex = users[1];
+        var jordan = users[2];
+        var jamie = users[3];
+        var taylor = users[4];
+        var sam = users[5];
+
+        // Role defaults are one thing; what a manager decided about a person is another. Both directions are
+        // seeded, because «why can't this rep delete a deal» and «why can this rep see the audit log» are the
+        // same feature seen from two seats.
+        var samAudit = Grant(sam, Permissions.AuditView, true);
+        var samExport = Grant(sam, Permissions.ReportsExport, true);
+        var jamiePipeline = Grant(jamie, Permissions.PipelineManage, true);
+        var taylorSend = Grant(taylor, Permissions.MessagesSend, false);
+        var jordanTeam = Grant(jordan, Permissions.TeamManage, false);
+        db.UserPermissions.AddRange(samAudit, samExport, jamiePipeline, taylorSend, jordanTeam);
+
+        static UserPermission Grant(User user, string code, bool granted) =>
+            new() { Id = Guid.NewGuid(), UserId = user.Id, Code = code, Granted = granted };
+
+        var fleet = opps[8];      // پشتیبانی ناوگان — آسمان پارس
+        var clinic = opps[19];    // تأمین تجهیزات مطب — مریدین سلامت
+
+        db.AuditLogs.AddRange(
+            // Deliberately nothing about the five rows above: UserPermission is not an EntityBase, so the
+            // interceptor never sees it and a real deployment leaves no trail for a permission change. Inventing
+            // one here would put an event on the audit screen that no amount of clicking can reproduce.
+            //
+            // What is left is the three rows a curious visitor actually clicks: a move on the board, a customer
+            // switched on, a deal written off. Bookkeeping columns are absent because the interceptor never
+            // diffs them, and so are foreign keys.
+            AuditRow(jamie, "update", fleet, new()
+            {
+                ["Amount"] = FromTo(2_100_000_000m, fleet.Amount),
+                ["Probability"] = FromTo(40, fleet.Probability),
+                ["NextAction"] = FromTo("پیگیری تأیید لیست قطعات", "هماهنگی بازدید فنی")
+            }, now.AddDays(-6), "10.0.4.23"),
+            AuditRow(alex, "update", accounts[0], new()
+            {
+                ["Status"] = FromTo(AccountStatus.Prospect, accounts[0].Status),
+                ["CustomerSinceUtc"] = FromTo(null, accounts[0].CustomerSinceUtc)
+            }, accounts[0].CustomerSinceUtc!.Value, "10.0.4.11"),
+            AuditRow(taylor, "update", leads[8], new()
+            {
+                ["Qualification"] = FromTo(LeadQualification.Unknown, leads[8].Qualification),
+                ["FollowUpAtUtc"] = FromTo(null, leads[8].FollowUpAtUtc)
+            }, now.AddDays(-4), "10.0.4.31"),
+            AuditRow(sam, "update", clinic, new()
+            {
+                ["Status"] = FromTo(OpportunityStatus.Open, OpportunityStatus.Lost),
+                ["Probability"] = FromTo(70, 0),
+                ["LostReason"] = FromTo(null, clinic.LostReason),
+                ["ClosedAtUtc"] = FromTo(null, clinic.ClosedAtUtc)
+            }, clinic.ClosedAtUtc!.Value, "10.0.4.44"));
+
+        // ---------------------------------------------------------------- currency rates
+        //
+        // The history the settings screen shows next to «آخرین به‌روزرسانی»: the feed moving for weeks, then an
+        // operator correcting the rial by hand. The last row of every series equals Currency.ToDefaultRate, so
+        // the table and the live rate never disagree.
+        var history = new Dictionary<string, (int DaysBack, decimal Rate)[]>
+        {
+            ["USD"] = [(28, 1_085_000m), (21, 1_102_000m), (14, 1_126_000m), (7, 1_141_000m), (2, 1_150_000m)],
+            ["EUR"] = [(21, 1_198_000m), (7, 1_226_000m), (2, 1_240_000m)],
+            ["AED"] = [(21, 302_000m), (7, 309_000m), (2, 313_000m)],
+            ["GBP"] = [(21, 1_402_000m), (7, 1_438_000m), (2, 1_460_000m)],
+            ["CNY"] = [(21, 152_000m), (7, 157_500m), (2, 160_000m)]
+        };
+
+        foreach (var currency in currencies.Where(c => history.ContainsKey(c.Code)))
+        {
+            var points = history[currency.Code];
+            decimal? previous = null;
+
+            for (var i = 0; i < points.Length; i++)
+            {
+                // The newest point is the operator's correction, not a fetch: FxRateSync writes «دستی» for a
+                // typed-in rate so history never reads like a machine did it.
+                var last = i == points.Length - 1;
+                var readAt = now.AddDays(-points[i].DaysBack).Date.AddHours(6).AddMinutes(40 + i * 7);
+
+                db.CurrencyRates.Add(new CurrencyRate
+                {
+                    Id = Guid.NewGuid(),
+                    CurrencyCode = currency.Code,
+                    ToDefaultRate = points[i].Rate,
+                    PreviousRate = previous is { } before && before != points[i].Rate ? before : null,
+                    Source = last ? FxRateProviders.Manual : "open.er-api.com (USD)",
+                    SourceNote = last
+                        ? "ثبت دستی توسط مدیر سیستم — هم‌تراز با فاکتورهای صادرشده این ماه"
+                        : RateNote(readAt),
+                    FetchedAtUtc = readAt
+                });
+
+                previous = points[i].Rate;
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="FxRateSync"/>'s own note format, invariant on purpose: the string is stored next to the word
+    /// UTC, and under a Persian server profile a locale-aware date would write a Solar year there.
+    /// </summary>
+    private static string RateNote(DateTime readAt)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var quoted = readAt.AddMinutes(-14);
+        return $"زمان نرخِ منبع {quoted.ToString("yyyy-MM-dd HH:mm", culture)} UTC · " +
+               $"خوانده‌شده {readAt.ToString("yyyy-MM-dd HH:mm", culture)} UTC";
+    }
+
+    /// <summary>One side of a diff exactly as <c>AuditSaveChangesInterceptor</c> writes it.</summary>
+    private static object FromTo(object? from, object? to) => new { from, to };
+
+    /// <summary>
+    /// A trail row in the interceptor's own shape: the actor's user name rather than display name, the CLR type
+    /// name as the entity type, and a JSON dictionary built the same way — which is why the enum values below
+    /// arrive as numbers, because that is what a default serialiser does with a boxed enum and the demo is not
+    /// going to disagree with production about how a diff looks.
+    /// </summary>
+    private static AuditLog AuditRow(User actor, string action, EntityBase entity,
+        Dictionary<string, object?> changes, DateTime at, string? ip) => new()
+    {
+        Id = Guid.NewGuid(),
+        UserId = actor.Id,
+        UserName = actor.UserName,
+        Action = action,
+        EntityType = entity.GetType().Name,
+        EntityId = entity.Id,
+        ChangesJson = JsonSerializer.Serialize(changes),
+        IpAddress = ip,
+        CreatedAtUtc = at
+    };
 }

@@ -52,6 +52,13 @@ public static class Permissions
     public const string TelefonchyView = "telefonchy.view";
     public const string TelefonchyManage = "telefonchy.manage";
 
+    /// <summary>
+    /// Read the message history on a record card; send covers composing new SMS/email, including campaigns.
+    /// Separate because a team may be allowed to read what colleagues sent without being allowed to send.
+    /// </summary>
+    public const string MessagesView = "messages.view";
+    public const string MessagesSend = "messages.send";
+
     public static readonly string[] All =
     [
         LeadsView, LeadsCreate, LeadsEdit, LeadsDelete, LeadsAssign, LeadsConvert, LeadsImport,
@@ -60,7 +67,8 @@ public static class Permissions
         DealsView, DealsCreate, DealsEdit, DealsDelete, DealsClose, PipelineManage,
         CallsView, CallsManage, TasksView, TasksManage, ActivitiesView,
         ReportsView, ReportsExport, SettingsManage, TeamManage, AuditView,
-        TelefonchyView, TelefonchyManage
+        TelefonchyView, TelefonchyManage,
+        MessagesView, MessagesSend
     ];
 
     private static readonly string[] RepresentativePermissions =
@@ -70,7 +78,8 @@ public static class Permissions
         ContactsView, ContactsCreate, ContactsEdit, RelationshipsManage,
         DealsView, DealsCreate, DealsEdit,
         CallsView, CallsManage, TasksView, TasksManage, ActivitiesView,
-        ReportsView, TelefonchyView
+        ReportsView, TelefonchyView,
+        MessagesView, MessagesSend
     ];
 
     private static readonly string[] ManagerPermissions =

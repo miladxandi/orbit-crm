@@ -1,0 +1,130 @@
+# Orbit CRM — the demo stack. A self-contained, read-only instance with its own database, so it can sit on
+# the same host as the production deployment without touching it:
+#
+#   cd deploy
+#   cp compose.demo.env.example .env.demo
+#   docker compose --env-file .env.demo -f docker-compose.demo.yml up -d --build
+#   open http://localhost:1422          # any name and any password gets you in
+#
+#   docker compose --env-file .env.demo -f docker-compose.demo.yml down -v   # wipe it; next up reseeds
+#
+# Unlike docker-compose.yml this file runs its own database and uses a bridge network with service names, so
+# it behaves identically on Linux and on Docker Desktop for Windows/macOS. Nothing here is bound to a
+# production address; the only published port is the web host.
+#
+# IS_DEMO=on is the whole feature: every create, update and delete is refused with «در نسخه دمو هیچ چیز
+# تغییر نمی‌کند», while the forms, dialogs, pickers and exports stay open to look at. Login accepts any
+# credentials and hands out one of the seeded seats, the outbound integrations never dial a provider, and
+# the first boot fills the empty database with the scenario-driven dataset the seeder carries.
+name: orbit-demo
+
+services:
+  db:
+    # mysql:9 and not mariadb:11, for the reason §6 of docs/DEPLOYMENT.md gives: Connector/NET has no MariaDB
+    # support, and a demo is the wrong place to discover whatever a driver gap does after the schema is up.
+    image: mysql:9
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ORBIT_DEMO_DB_ROOT_PASSWORD:?set ORBIT_DEMO_DB_ROOT_PASSWORD in deploy/.env.demo}
+      MYSQL_DATABASE: orbit_demo
+      MYSQL_USER: orbit_demo
+      MYSQL_PASSWORD: ${ORBIT_DEMO_DB_PASSWORD:?set ORBIT_DEMO_DB_PASSWORD in deploy/.env.demo}
+    volumes:
+      - orbit-demo-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root",
+             "-p${ORBIT_DEMO_DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        PROJECT: src/Orbit.Api/Orbit.Api.csproj
+        APP_DLL: Orbit.Api.dll
+    image: orbit-crm-api:local
+    environment:
+      # Not loopback: inside the demo network the web host has to reach this container by name.
+      ASPNETCORE_URLS: http://0.0.0.0:1323
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      # allowpublickeyretrieval: the MySQL 9 image authenticates the demo account with caching_sha2_password,
+      # and the first handshake over this internal bridge network is not encrypted. Without the flag the API
+      # fails at its very first query with "Authentication requires secure connection".
+      ConnectionStrings__Orbit: "server=db;port=3306;database=orbit_demo;uid=orbit_demo;pwd=${ORBIT_DEMO_DB_PASSWORD};charset=utf8mb4;allowpublickeyretrieval=true;"
+      Orbit__Auth__SigningKey: ${ORBIT_DEMO_SIGNING_KEY:?set ORBIT_DEMO_SIGNING_KEY in deploy/.env.demo}
+      # The one variable that turns the product into a showroom.
+      IS_DEMO: "on"
+      # Demo data on purpose: a showroom with empty screens shows nothing. Seeding still needs the migration,
+      # and the seeder exits as soon as the database holds a user, so a restart never double-seeds.
+      Orbit__Database__MigrateOnStartup: "true"
+      Orbit__Database__SeedOnStartup: "true"
+      Orbit__Database__SeedDemoData: "true"
+      Orbit__Cors__Origins__0: ${ORBIT_DEMO_PUBLIC_BASE_URL:-http://localhost:1422}
+      Orbit__Storage__Attachments: /var/lib/orbit/attachments
+      Orbit__Storage__Telefonchy: /var/lib/orbit/telefonchy
+      Orbit__Integrations__PublicBaseUrl: ${ORBIT_DEMO_PUBLIC_BASE_URL:-http://localhost:1422}
+      # Belt and braces. IS_DEMO already stops every mover in Program.cs; naming them here too means the demo
+      # stays silent even if somebody flips the switch off and forgets what it was carrying.
+      Orbit__Integrations__Webhooks__Enabled: "false"
+      Orbit__Integrations__Webhooks__AllowInsecure: "false"
+      Orbit__Integrations__EventLog__Enabled: "false"
+      Orbit__Integrations__Fx__Enabled: "false"
+      Orbit__Integrations__Telefonchy__AutoSync: "false"
+      Orbit__Integrations__Messaging__Enabled: "false"
+      Orbit__Integrations__Messaging__StatusPoll: "false"
+      # Visitors paste things into forms. A demo is the worst place to discover a throttle you configured for
+      # a real customer, so the window is wide open here.
+      Orbit__RateLimit__PermitPerMinute: ${ORBIT_DEMO_RATE_LIMIT_PERMIT_PER_MINUTE:-100000}
+      Orbit__RateLimit__ApiKeyPermitPerMinute: ${ORBIT_DEMO_RATE_LIMIT_API_KEY_PERMIT_PER_MINUTE:-100000}
+      ORBIT_HEALTH_PORT: "1323"
+    volumes:
+      - orbit-demo-attachments:/var/lib/orbit/attachments
+      - orbit-demo-telefonchy:/var/lib/orbit/telefonchy
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": >/dev/tcp/127.0.0.1/$${ORBIT_HEALTH_PORT}"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        PROJECT: src/Orbit.Web/Orbit.Web.csproj
+        APP_DLL: Orbit.Web.dll
+    image: orbit-crm-web:local
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:1322
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      # A service name, not a loopback address: the demo containers are on their own network.
+      Orbit__ApiClient__BaseUrl: http://api:1323
+      Orbit__ApiClient__ClientName: web
+      ORBIT_HEALTH_PORT: "1322"
+    ports:
+      - "${ORBIT_DEMO_WEB_PORT:-1422}:1322"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": >/dev/tcp/127.0.0.1/$${ORBIT_HEALTH_PORT}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+
+volumes:
+  orbit-demo-db: {}
+  orbit-demo-attachments: {}
+  orbit-demo-telefonchy: {}

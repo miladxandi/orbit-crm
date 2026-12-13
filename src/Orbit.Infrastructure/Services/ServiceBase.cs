@@ -132,6 +132,37 @@ public abstract class ServiceBase(OrbitDbContext db, ICurrentUser currentUser)
         return new PagedResult<T>(items, page, size, total);
     }
 
+    /// <summary>
+    /// Runs a unit of work as one retriable block inside a transaction this method owns and commits.
+    /// <para>
+    /// The context is configured to retry a transient MySQL failure, and such a strategy refuses
+    /// <c>BeginTransaction</c> unless the whole transactional unit is handed to it — so this is the only place
+    /// a service should open a transaction. The delegate has to be self-contained for that to be safe: the
+    /// change tracker is emptied before every attempt, because the entities a failed attempt had already added
+    /// stay tracked, and writing them again is exactly how a half-finished conversion becomes two customers.
+    /// </para>
+    /// </summary>
+    protected async Task<TResult> InTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> operation,
+        CancellationToken ct)
+    {
+        var strategy = Db.Database.CreateExecutionStrategy();
+
+        // Named rather than inline: handed to the strategy as a bare lambda, overload resolution prefers its
+        // plain Task overload and refuses the return value. A delegate of this type picks the retriable one.
+        async Task<TResult> Attempt(CancellationToken token)
+        {
+            Db.ChangeTracker.Clear();
+            await using var transaction = await Db.Database.BeginTransactionAsync(token);
+            var answer = await operation(token);
+            await transaction.CommitAsync(token);
+            return answer;
+        }
+
+        Func<CancellationToken, Task<TResult>> attempt = Attempt;
+
+        return await strategy.ExecuteAsync(attempt, ct);
+    }
+
     protected Task<Dictionary<Guid, string>> UserNamesAsync(CancellationToken ct)
         => Db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
 

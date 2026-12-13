@@ -25,39 +25,52 @@ dotnet publish src/Orbit.Web/Orbit.Web.csproj -c Release -r win-x64 --self-conta
 
 ### 1.0.1 Linux single-file bundles (`builds/linux/`)
 
-Same shape for the Linux server, built on the development machine with the SDK from `global.json` (the
-bundle in `builds/linux/` was published under `10.0.404`, before the pin moved to the 3xx band — §1 notes):
+Same shape for the Linux server, built on the development machine with the SDK from `global.json`
+(`10.0.404`), plus one flag that was missing until 2026-12-13 — see the runtime-band note below:
 
 ```bash
 dotnet publish src/Orbit.Api/Orbit.Api.csproj -c Release -r linux-x64 --self-contained true \
-  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o builds/linux/api
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true \
+  -p:RuntimeFrameworkVersion=10.0.16 -o builds/linux/api
 dotnet publish src/Orbit.Web/Orbit.Web.csproj -c Release -r linux-x64 --self-contained true \
-  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o builds/linux/web
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true \
+  -p:RuntimeFrameworkVersion=10.0.16 -o builds/linux/web
 ```
 
-Measured output of the current cut (chain 2026-12-08 17:23 → 17:52:36, the `1.0-14` / `1.0.14` run, which adds the
-dropdown sizing rule (§1.1) and the API-key modal fix on top of the `1.0-13` login row):
-`builds/linux/api/Orbit.Api` **59,743,878 B `8822cbaacaab2ef6ee7fdf1fe06e0f1ecb38409881386df041b6d967fa09df25`** —
-*byte-identical* to the `1.0-13` run, which is again the rule above true in the other direction: this cut touched only
-`Orbit.Ui` (the picker rule in the stylesheet and five `.razor` files), so the API binary did not need to move and
-needs no restart for it — and `builds/linux/web/Orbit.Web` 52,500,943 B
-`fc45de7f9eab4f623bb78ff320fb1b47919b15e4f995bd2f4eacf422965e8306` (this one *does* move: Razor is inside it);
-`builds/linux.zip` 99,944,493 B
-`32d021e9aa89cd92dd90b00de8b5b6d1d821887f4784af9a5d60b55c47fd5fd9` (82 entries, 81 sum rows, `backslashEntries=0`,
-`EXCLUDED api\appsettings.Development.json`).
+`builds/chain-drawer-fix.ps1` passes that version by reading `<OrbitLibsSdk>` out of `Directory.Build.props`, so
+there is one number in the repo and the log carries `RUNTIMEFRAMEWORKVERSION=` for the run. Why it is load-bearing:
+**a self-contained bundle embeds the runtime inside the binary**, so the version installed on the build box or on
+the server is irrelevant to what ships. Before this flag, `Orbit.Api.deps.json` recorded
+`runtimepack.Microsoft.NETCore.App.Runtime.linux-x64/10.0.15` + `Microsoft.AspNetCore.App.Runtime.linux-x64/10.0.15`
+— the last band SDK `10.0.404` knows — and 10.0.15 is exactly what two high-severity, remotely triggerable DoS
+advisories cover: `GHSA-jhxf-6qff-p2jg` (CVE-2026-128145, crafted JSON/CBOR, CVSS 7.5) and `GHSA-rqwp-67g9-2w53`
+(CVE-2026-136568, ASP.NET Core validation). Both are patched in 10.0.16. After the re-publish, both `deps.json`
+files list `10.0.16` for both runtimepacks, and `dotnet list Orbit.sln package --vulnerable --include-transitive`
+answers "no vulnerable packages" for all nine projects. The second advisory's other carrier, the out-of-band
+`Microsoft.Extensions.Validation`, went to 10.0.16 on its own once `Microsoft.AspNetCore.Components.Web` was bumped;
+the first one did **not** — `Microsoft.Bcl.Cryptography` stays at 10.0.2 through EF Core unless it is pinned, so
+`Orbit.Infrastructure` now references it directly. Measured residual: `Orbit.Api` ships `Microsoft.Bcl.Cryptography`
+10.0.16, `Orbit.Web` ships `11.0.0-rc.3.26522.148` (the pre-existing pin in `Orbit.ApiClient`/`Orbit.Web`, above the
+vulnerable range).
+
+Measured output of the current cut (chain 2026-12-13 08:16:39 → 08:19, the `1.0-15` / `1.0.15` run; the tree it
+publishes adds the demo mode, the sms.ir/Resend messaging channels and the MCP registration guard on top of
+`1.0-14`): `builds/linux/api/Orbit.Api` **59,990,412 B `8da376434d43a861802fc7c1cc67fd1c8504d4d4faf6c2e79c57d5f51dcb2154`**
+and `builds/linux/web/Orbit.Web` **52,680,090 B `16672aada324047ee64740b4d39098f675849ffd36f75daf87399bfe9b710e3a`**.
+Both moved, which is the graph rule holding: `Orbit.Infrastructure` changed (demo guard + messaging) so the API had
+to, and Razor/`Orbit.Ui` changed so the web host had to. For reference, the same tree published a minute earlier
+*without* the runtime flag gave 59,965,644 B / 52,655,058 B — the ~25 KB delta per binary is the 10.0.16 runtime
+packs, not application code. `builds/linux.zip` **100,389,715 B
+`7eca7a6f47475281f598adf79a5ca0c94be89d2235f14f1d6e7371cdd75b641e`** (85 entries, `backslashEntries=0`,
+`EXCLUDED api\appsettings.Development.json`), `builds/linux/SHA256SUMS.txt` 9,034 B
+`e7272c5554a9323b5616776c00b98be44673f6122d654cb16237f773bc101840` with `sumsRows=84`. All three steps
+`EXIT=0` and every artefact `fresh=True` (api mtime 08:17:46, web 08:18:22).
 Note that the dev hosts (`Orbit.Api` on 5080, `Orbit.Web` on 5180) stayed up for the whole run: the chain header says
 «Stop Orbit.Web before starting it», but every step here publishes `-c Release`, and a Release publish touches
-neither the Debug output nor the loaded assemblies — measured, not assumed (`linux-api`, `linux-web`, `linux-repack`
-all `EXIT=0` with both hosts answering 200).
-One honest wrinkle the *previous* run taught: it printed `ART … web/Orbit.Web … fresh=False`, because its
-`linux-web` step found the single file already up to date (published 40 s earlier from the same tree) and MSBuild
-skipped the bundling. That check still has to be made by hand — the newest `.cs`/`.razor`/`.css` under `src/` was
-`Orbit.Infrastructure/Fx/FxRateSync.cs` at 14:49, older than that binary, and the only file touched afterwards is
-`Orbit.Maui.csproj` (the `-Ver` stamp), which `Orbit.Web` does not build. The `1.0-14` run printed `fresh=True` on
-all six artefacts with mtimes inside its own window (`api` 17:42:10, `web` 17:42:42, `orbit-1.0-14.aab` 17:48:33,
-`…-release.apk` 17:48:41, `…-setup.exe` 17:50:19, `linux.zip` 17:52:36), so nothing had to be excused. The loose
-stylesheet keeps the *source* mtime across the copy (`17:23:10`, older than its own bundle), which is why freshness is
-proven by hash equality with `src/Orbit.Ui/wwwroot/css/orbit-ui.css` and not by the clock.
+neither the Debug output nor the loaded assemblies — measured, not assumed.
+The historical wrinkle that still needs a human check: a `linux-web` step can find the single file already up to date
+(published moments earlier from the same tree) and MSBuild skips the bundling, printing `fresh=False` for an artefact
+that is in fact correct. Freshness is therefore never proven by the clock alone — see the stylesheet rule below.
 The server side is
 **two processes, therefore two binaries** — and only the web one rebuilds when `Orbit.Ui` changes. That is not a
 convention here, it is measured: a UI-only fix leaves the API hash untouched, so if the web binary is what you
@@ -68,14 +81,25 @@ file, but its `wwwroot` rides along as loose files under `web/wwwroot/_content/O
 therefore leaves `web/Orbit.Web` byte-identical and only
 `web/wwwroot/_content/Orbit.Ui/css/orbit-ui.css` moves — checking the binary hash alone would report "nothing
 changed" on a stylesheet fix. `SHA256SUMS.txt` covers the loose file, so `sha256sum -c` is the honest check.
-**The precompressed siblings move with it and must be checked too**: the `1.0-14` run wrote
-`orbit-ui.css` 67,750 B `ca2e7f02e499e93a6537d4cd5a8b022c3f47b9eeaa797e456447bee0f8f6c121`,
-`orbit-ui.css.gz` 17,826 B `c5dad6014c61f11e8650487347a2bdb77a24321b1061038a4c89123b90c9cb9e` and
-`orbit-ui.css.br` 15,160 B `73882d2440ffa55833ad7ef0db6dbf38921c99d0fd68cdef87def45e41fbe3e1`
-(rows in the 81-row `SHA256SUMS.txt`); the loose file hashes exactly like
+**The precompressed siblings move with it and must be checked too**: the `1.0-15` run wrote
+`orbit-ui.css` 69,566 B `c64ebf271a8f4ea0d68b4ee28a5c7e3694d9b2f3f1af43f105632494f9c9a23d`,
+`orbit-ui.css.gz` 18,265 B `b02b1f63d82cb500377bd74c5c15c017b31605e69711618d8d14fb539bd68057` and
+`orbit-ui.css.br` 15,521 B `dfbad86dc0be49e73aca85045f645fc522387d8d2263adccaf818ca3f2833724`
+(rows in the 84-row `SHA256SUMS.txt`); the loose file hashes exactly like
 `src/Orbit.Ui/wwwroot/css/orbit-ui.css` and **both** siblings decode byte-identical to it (measured `True`/`True`,
-67,750 B each) — nginx on the box can serve the compressed variant, so a stale `.gz`
-would ship the old layout while the loose file looked correct.
+69,566 B each) — nginx on the box can serve the compressed variant, so a stale `.gz`
+would ship the old layout while the loose file looked correct. The sheet grew from the 67,750 B of `1.0-14` because
+of the demo banner (`.demo-strip`, §6.1); `.demo-strip` is present in the packaged copy, verified in the same pass.
+
+The same pass also proves the *code* rather than trusting the archive. A single-file bundle compresses its payload,
+so nothing inside `Orbit.Api` is greppable — exactly the limit already written down for the APK in §2 — and the
+honest target is the freshly built DLL the publish consumed. Checked in
+`src/Orbit.Api/bin/Release/net10.0/linux-x64/Orbit.Api.dll`, `…/Orbit.Infrastructure/bin/Release/net10.0/…` and
+`…/Orbit.Ui/bin/Release/net10.0/Orbit.Ui.dll`: `DemoReadOnlyFilter`, `DemoWritesAllowed`, `DemoWriteGuardInterceptor`,
+`demo_readonly`, `نسخه نمایشی`, `MessagingService`, `SmsIrGateway`, `ResendGateway`, the
+`20261212130903_Messaging` migration, `DemoRole`/`IsDemo`/`DemoNotice`/`auth-role` and both messaging dialogs are all
+in the shipped assemblies (31/31). Literals are UTF-16 in `#US` behind a length prefix, so each needle is searched on
+all three byte views — a latin1-only grep misses the inlined `const` strings and reports a false regression.
 
 Two things that clean run exposed, both now fixed in the tooling rather than by hand:
 
@@ -249,11 +273,22 @@ only way to see the inner exception (the Java-side `FATAL EXCEPTION` truncates i
 build tree so a rebuild does not sweep it away:
 
 ```bash
+builds/android/orbit-1.0-15-arm64-release.apk   # 37,153,691 B — no R8, staged 2026-12-13 09:02
+sha256 1508a5338871846831d93e65746302c41bc263d6a202b533d3838f112147ea95
+builds/android/orbit-1.0-15.aab                 # 36,693,621 B — same run, 09:02
+sha256 854048fb563953c2750369aa39a79829f4cb201990ac50327b8ad7b2455402aa
 builds/android/orbit-1.0-14-arm64-release.apk   # 37,601,837 B — no R8, staged 2026-12-08 17:48
 sha256 904999f853d321ef4b503e17db4fce559fc6140e99b2caacb09554d268c0fe5f
 builds/android/orbit-1.0-14.aab                 # 37,146,146 B — same run, 17:48
 sha256 dd335785ab0a6b7ab49099eb702f8c011b8dbfc23de8f0cb28cf4b2848895874
 ```
+
+`1.0-15` is `versionCode 15` (`aapt2 dump badging`: package `ir.admetrix.orbit`, `versionName 1.0`,
+`platformBuildVersionCode 36`) and is the client twin of the server cut in §1.0.1: the demo seat on the login
+screen, the `.demo-strip` banner, the sms.ir/Resend messaging tabs and the MCP registration guard. It is **448 KB
+smaller** than `1.0-14`, which is worth saying out loud because a smaller package is normally read as "content
+went missing": the stylesheet entry inside it is *larger* (69,566 B vs 67,750 B) and byte-identical to the source,
+and the Razor needles below cover the new features, so nothing UI-side was lost. Do not use size as the proof.
 
 `1.0-14` is `versionCode 14` (`aapt2 dump badging`: package `ir.admetrix.orbit`, `versionName 1.0`,
 `native-code: arm64-v8a`) and adds the two UI defects found after `1.0-13`: **every dropdown now sized by the anchor
@@ -269,21 +304,57 @@ circuit-death fix from `1.0-8`.
 
 The packaged stylesheet is the proof, never the file name: `builds/check-packaged-css.ps1` (there is no `unzip` on
 this box, so it reads the zip entry through .NET) reports
-`builds/android/orbit-1.0-14-arm64-release.apk  entry=67750` for
-`assets/wwwroot/_content/Orbit.Ui/css/orbit-ui.css` — **67,750 B, sha256 `ca2e7f02…`, byte-identical to
-`src/Orbit.Ui/wwwroot/css/orbit-ui.css`** — with `anchor-name: var(--orbit-field, none)`,
+`builds/android/orbit-1.0-15-arm64-release.apk  entry=69566 chars=69445` for
+`assets/wwwroot/_content/Orbit.Ui/css/orbit-ui.css`, and since 2026-12-13 it also hashes the entry against the
+source file rather than trusting that length: `source=69566B identical=True` with
+`packaged sha256 = source sha256 = c64ebf27…a23d` — the same three-way identity as the loose file in the linux
+bundle (§1.0.1) and the tree under `builds\windows\app` (§1.4), all from one `src/Orbit.Ui/wwwroot/css` file.
+Entry length alone would pass on a stylesheet that merely *looks* current.
+All 26 needles are `True` for `1.0-15`, including the three new demo ones (`.demo-strip {`,
+`background: var(--warning-pale);`, `.auth-demo-note {`), and `GONE picker min-inline-size: 100% => True`,
+`GONE cards space-between => True`. The `1.0-14` run measured the same way at **67,750 B, sha256 `ca2e7f02…`,
+byte-identical to `src/Orbit.Ui/wwwroot/css/orbit-ui.css`** — with `anchor-name: var(--orbit-field, none)`,
 `position-anchor: var(--orbit-field, auto)` and `min-inline-size: anchor-size(width)` all `True`,
 `GONE picker min-inline-size: 100% => True`, and every earlier needle (`.auth-server`, the `.table-wrap` rule, …)
 still true. The Razor side is proven the same way, against the exact assembly the APK consumed
 (`src/Orbit.Maui/obj/Release/net10.0-android/android/assets/arm64-v8a/Orbit.Ui.dll`, 1,291,264 B, mtime 17:46:11,
-i.e. before the 17:48:41 package): `builds/check-packaged-razor.ps1` finds `CallAnalysis`, the failed-analysis
+i.e. before the 17:48:41 package). For `1.0-15` that line reads
+`apk=orbit-1.0-15-arm64-release.apk apkMtime=2026-12-13T09:02:38 dll=1405952B dllMtime=2026-12-13T09:00:01
+dllBeforeApk=True` and all 31 rows are `True`: the earlier set plus six needles added for this cut —
+`demo: login sentence` (built from code points), `demo: login note class`, `demo: notice member`,
+`demo: IsDemo read`, `demo: role picker`, `messaging: resend`. The demo feature is what this release is *for*, so
+its literals are part of the standing set: a client built from a tree that predates them must fail this script
+rather than pass on the older needles. `builds/check-packaged-razor.ps1` finds `CallAnalysis`, the failed-analysis
 sentence, «دریافت نرخ», «وب‌هوک‌ها», «کلیدهای», the four login needles (`auth-server`, `/device`, «تغییر نشانی»,
 «سرور:») and the anchor names (`--orbit-field`, `--pipeline-owner`), and reports the `_form.FullName` /
-`max-width:340px` leaks **and `orbitUi.media.copy`** GONE. Two cuts before `1.0-11` were thrown away for exactly that
+`max-width:340px` leaks **and `orbitUi.media.copy`** GONE. **For the next cut the login needles change**: the
+server switch lives on the login card itself (§1.1 «The address is movable while the app runs»), so
+`check-packaged-razor.ps1` now looks for `auth-server`, «سرور پیش‌فرض», «نشانی سرور», «ذخیره و اتصال» and «سرور:»,
+and expects `/device` and «تغییر نشانی» to be **absent** from `Orbit.Ui.dll` — proven against the Debug assembly of
+2026-12-12 (1,509,376 B): all five needles `True`, both retired strings `GONE => True`. Two cuts before `1.0-11` were thrown away for exactly that
 reason — the `1.0-9` run of 09:29 and the `1.0-10` run of 09:54 both started before their CSS edit landed (09:27 and
 10:09), so each packaged the *previous* stylesheet while its own mtime looked fresh. An earlier `60,353` figure in
-this section was a character count, not a size. `1.0-1` … `1.0-13` stay on disk; send `1.0-14` to anyone holding an
+this section was a character count, not a size. `1.0-1` … `1.0-14` stay on disk; send `1.0-15` to anyone holding an
 earlier one, because Android refuses a same-or-lower `versionCode`.
+
+**Which .NET runtime the clients ship, and why it is not the server's number.** §1.0.1 pins the linux bundles to
+runtime 10.0.16 with `-p:RuntimeFrameworkVersion`. Neither MAUI client carries that flag, and this is measured, not
+a gap in the scripts. `-p:RuntimeFrameworkVersion=10.0.16` fails MAUI restore outright: the property is applied to
+the whole *platform* pack family, so it asks for `Microsoft.Android.Runtime.36.android` version 10.0.16 (NU1102 —
+that family is versioned 36.1.x, see `C:\Program Files\dotnet\packs`) and duplicates `Microsoft.Windows.SDK.NET.Ref`
+as `[10.0.16]` against `[10.0.19041.57]` (NU1505). `-p:MicrosoftNETCoreAppRuntimePackageVersion=10.0.16` on the
+Windows target restores and exits 0 but is **inert**: `Orbit.Maui.deps.json` still records
+`runtimepack.Microsoft.NETCore.App.Runtime.win-x64/10.0.15` and `System.Private.CoreLib.dll` still reports
+`10.0.1526.53008`. Both scripts now say so in comments, because a green exit code here is the trap.
+What that means for the two advisories, per installed client:
+the out-of-band half is patched — `Microsoft.Extensions.Validation.dll` and
+`Microsoft.AspNetCore.Components.Web.dll` ship `10.0.1626.57010`, because those arrive as ordinary
+`PackageReference`s through `Directory.Build.props` and the bump flows automatically. The in-box half is not:
+`System.Text.Json.dll` is `10.0.1526.53008`, so GHSA-jhxf-6qff-p2jg still applies to the client runtime, and the
+only way to move it is a newer SDK/workload band (`dotnet workload update` or an SDK whose band maps to 10.0.16),
+not a build flag. Accepted deliberately for `1.0-15`/`1.0.15`: the remotely triggerable surface is the API and web
+host, which do ship 10.0.16, and a client parses JSON from its own server. Re-measure this paragraph on any cut that
+changes the SDK band — and read it back out of `deps.json` plus the DLL version resources, never off a flag.
 
 **The dropdown rule («حداقل عرض = فیلد، دقیقاً زیر/بالای فیلد، حداکثر = بزرگ‌ترین مقدار»).** Measured before the
 fix, Chromium 158, viewport 1902×984, field 537 px: `select::picker(select)` carried `min-inline-size: 100%`, and a
@@ -415,6 +486,20 @@ machine without opening a listener on the network; over Wi-Fi the API has to be 
 (`--urls http://0.0.0.0:5080` plus an inbound firewall rule) and addressed as `http://<lan-ip>:5080`. The
 manifest carries `android:usesCleartextTraffic="true"` for exactly this development case — drop it once the
 host is https.
+
+**The address is movable while the app runs; no restart, and none is asked for.** The login card of a native
+install carries a «سرور پیش‌فرض» switch: left on, it names the server it will dial; turned off, it opens a
+«نشانی سرور» field with a «ذخیره و اتصال» button, prefilled with whatever is saved (one server per device, the
+last one wins). `/device` is still the very first screen a never-configured install sees and edits the same
+setting. Both paths go through `IAppHost.UseServerAsync`, and the reason one assignment there is enough is the
+shape of `AddOrbitApiClient`: the options object is a **singleton**, and each `AddHttpClient` configure
+delegate closes over that same instance and runs again on every `IHttpClientFactory.CreateClient()` — so
+`NativeAppHost` sets `OrbitClientOptions.BaseAddress` and every client built after that moment dials the new
+host. The one place that would have silently kept the old address is `OrbitHttpClient.Build`, which is why it
+resolves the URL against the options instead of against the pooled `HttpClient`;
+`tests/Orbit.Tests/EndpointSwitchTests.cs` holds exactly that, with a pooled client deliberately pointed at a
+different host. Switching also wipes the stored token, because a token the previous server issued cannot
+verify on this one — the next «ورود» is a plain login rather than a confusing 401.
 
 > The keystore and its passwords sit in the repository (`src/Orbit.Maui/miladxandi.keystore` and the
 > `AndroidOrbit*Pass` defaults) because that is how the signing has been run so far. Before this tree is
@@ -752,7 +837,27 @@ found it already stamped, so the identity proof here is `exe=1.0.14.0` + the `SE
 talks to the hosted API, so the webhook dispatcher, the OS event record and
 `/api/mcp` run where `Orbit.Api` runs, not inside this installer.
 
+`1.0.15` is the desktop twin of Android `1.0-15` and of the server cut in §1.0.1 — demo mode, the sms.ir/Resend
+messaging channels, the MCP registration guard. Measured 2026-12-13: `builds\windows\latest-win.log` carries
+`START=09:04:10`, `PUBLISH-EXIT=0`, `ROBOCOPY-EXIT=3` (a mirror that copied files, under the 8 threshold),
+`bytes=298885318`, `END=09:08:05`; the packaged app is `Orbit.Maui.exe` 292,352 B with `FileVersion=1.0.15.0`,
+`ProductVersion=1.0+33ff42b2…`. The installer log `installer-090409.log` ends
+`SETUP=orbit-1.0.15-win-x64-setup.exe size=80812427 sha256=a94700d3…a926` and `ZIP=DONE`. Stylesheet proof:
+`builds/windows/app/wwwroot/_content/Orbit.Ui/css/orbit-ui.css` is 69,566 B, sha256 `c64ebf27…a23d`,
+`identical_to_source=True` — the same hash as the APK entry and the loose file in the linux bundle, and its `.gz`
+(18,265 B) and `.br` (15,521 B) siblings came along too.
+**The setup is 14.7 MB larger than `1.0.14`'s 66,146,090 B and the zip 19.3 MB larger than its 97,334,861 B.**
+The tree being compressed grew from 252,166,601 B (667 files) to 298,885,318 B, so this is extra payload in the
+publish output — *what* accounts for the ~46 MB is not established here, and it should not be handed out as
+"the new features made it bigger" until someone diffs the two file lists.
+The three things that do prove the build are the ones above: `exe=1.0.15.0`, the `SETUP=` row, and the css hash.
+The runtime band this installer ships is **10.0.15**, not the server's 10.0.16, and that is documented in §1.1
+(«Which .NET runtime the clients ship»): `MicrosoftNETCoreAppRuntimePackageVersion` was tried here, exited 0, and
+changed nothing.
+
 ```
+builds/windows/orbit-1.0.15-win-x64-setup.exe  # 80,812,427 B — sha256 a94700d30a0c0e74aa076abc0846ceeda27faa0b18fea88bd87f82248aa8a926
+builds/windows/orbit-1.0.15-win-x64.zip        # 116,620,175 B — sha256 e6a087301ebb0b37a2e7faa693017ede5561c1d7569f487c8c4b914f94bc71ea
 builds/windows/orbit-1.0.14-win-x64-setup.exe  # 66,146,090 B — sha256 9fba4e0a180e569fb160bce451c0e41168cf0883d87232e85d69afd88dc46202
 builds/windows/orbit-1.0.14-win-x64.zip        # 97,334,861 B — sha256 730e9f28123e99cb3f4b756a75be21b40af81f16b2d2ef33ef7316ed05cdaae5
 builds/windows/orbit-1.0.13-win-x64-setup.exe  # 66,137,789 B — sha256 6d4607db4dcc598ad678a2b0a35ea9aa40aeb2035c568c93cad63c31d904af29
@@ -829,6 +934,11 @@ Orbit__ApiClient__BaseUrl=http://127.0.0.1:5080
   `Orbit:Cors:Origins` = `http://localhost:5100`, `https://localhost:5101`. Those defaults are not
   deployment values; override them.
 - `src/Orbit.Api/appsettings.Development.json` is git-ignored and must never reach a server.
+- Both `appsettings.json` files ship an `Orbit:Sentry:Dsn` (§5, "Error reporting"). It is a write-only key, so
+  leaving it alone still reports somewhere useful; set it when reports must land in a project of their own, or
+  empty to stop reporting.
+- `IS_DEMO` must not be set at all (§6.1). It is the only variable in the file whose accidental presence
+  silently turns a working workspace into a showroom where nothing saves.
 
 ## 3. Database schema and seeding
 
@@ -847,13 +957,23 @@ Orbit__ApiClient__BaseUrl=http://127.0.0.1:5080
   `MigrateOnStartup=false`, seeding never runs regardless of `SeedOnStartup`.
 - `DbSeeder.RunAsync` exits immediately when `db.Users` is non-empty
   ("بذرگذاری رد شد…"), so it is safe on every boot and cannot rewrite a live database. To re-seed you
-  must delete the users first (or point at an empty schema).
+  must delete the users first (or point at an empty schema). That guard is a read-then-write with no lock,
+  so it is safe **one process at a time**: two nodes that both boot against an unseeded schema crash the
+  loser (§3.1).
 - Baseline (always seeded): one `WorkspaceSettings` row (`فضای کاری اوربیت`, `Asia/Tehran`,
   default currency `IRR`, week start Saturday, monthly revenue target 8,000,000,000 IRR, reminders 15
   minutes before), 6 currencies, 8 pipeline stages, 8 lead sources, 6 team logins.
 - Demo dataset (only when `SeedDemoData=true`, the default in `appsettings.json`): accounts, contacts,
   relationships, leads, opportunities, buying committees, calls, tasks, notes, reminders and a back-dated
-  activity timeline. **Set `Orbit__Database__SeedDemoData=false` for a real workspace.**
+  activity timeline. On top of that catalogue it seeds four scenario threads — an SMS/e-mail campaign with
+  its delivery reports, a phone-system day with its raw webhook traffic, the outbound webhook queue with
+  three API keys, and the access rules plus the exchange-rate history behind them — so every screen a
+  visitor opens has a story in it rather than an empty table.
+  **Set `Orbit__Database__SeedDemoData=false` for a real workspace**, and note that `IS_DEMO=on` turns it on
+  by itself (§6.1): a showroom with empty screens shows nothing.
+- Demo mode (`IS_DEMO=on`, or `Orbit__Demo__Enabled=true`) is a different thing from demo data and is
+  documented in §6.1. It has to be **absent** from a production environment; a value that is not one of
+  `on`/`1`/`true`/`yes`/`y`/`da`/`بله` counts as off, so a typo cannot disable a real deployment's writes.
 - The seeded password for all six logins is the development constant `Orbit@2026`. Force a change
   before opening the system: `POST /api/auth/change-password`, or delete the accounts and create them
   through `POST /api/team`.
@@ -887,6 +1007,78 @@ MySQL specifics worth carrying into the runbook:
 - Money is stored in decimal columns and converted to the workspace default currency in memory, so the
   seeded `ToDefaultRate` values must be corrected under **Settings** after a baseline seed — they are
   explicitly placeholders, not market data.
+
+### 3.1 Running the same build as several nodes
+
+Answered by measurement on 2026-12-13 rather than by reading the code, because every claim below has a side
+effect that a reader would otherwise have to trust. Setup: one `dotnet build src/Orbit.Api -c Release -o
+builds/.scratch/scalebin` output (`Orbit.Api.dll` 310,272 B) run as **three and four concurrent processes from
+that same directory**, ports 5361–5365, one MySQL 9.0.1 on `127.0.0.1:3306`, schemas `orbit_crm_scale` and
+`orbit_crm_scale2`, a loopback webhook receiver answering 202 after 4 s. Both schemas and every process were
+removed afterwards; nothing here depends on them surviving.
+
+**Booting the same binaries concurrently works.** Three `dotnet Orbit.Api.dll` processes from one folder
+listened at once, each with `Content root path` pointing at the shared directory. `Orbit.Web` is the cheap
+half: it holds no queue and no writer, so N copies behind a round-robin proxy is the normal way to scale it.
+The token lives in the browser and the render mode is `InteractiveServerRenderMode(prerender: false)`, so a
+circuit is per-node state, not correctness state — sticky sessions are a UX preference (a dropped circuit
+reconnects and re-reads), not an auth requirement.
+
+**The API half duplicates side effects unless the workers are switched off, measured:**
+
+- *Webhook queue*: 8 leads queued 8 `WebhookDeliveries` rows. The receiver took **16 POSTs for 8 delivery
+  ids — every row exactly twice**, the two copies 0.77–0.80 s apart, and each of the two node logs reported
+  one dispatch pass that sent something. `WebhookDispatch.RunOnceAsync` selects due rows with no
+  `FOR UPDATE`, no claim and no status flip before the POST; the batch is saved only after all 25 rows are
+  walked (`WebhookDispatch.cs` L38-61). Every POST carries `X-Orbit-Delivery`, so a receiver *can* dedupe —
+  but only if it chooses to.
+- **The queue does not admit it happened.** After the run, all 8 rows read `status: Sent, attempts: 1`. The
+  operator-facing «گزارش ارسال‌ها» therefore shows a clean single-delivery history for traffic the customer
+  received twice. Nobody will find this by looking at the delivery log.
+- *API-key revocation*: a key resolved on both nodes, then `DELETE /api/settings/api-keys/{id}` through node
+  A. Node A answered **401** on the next request, node B answered **200**; node B answered 401 only after
+  150 s. `ApiKeyAuthenticator.Invalidate` is a `IMemoryCache.Remove` in the process that served the delete,
+  and `ResolveWindow` is 60 s. `docs/API.md` («takes effect on the next request») is true per instance, not
+  per cluster. Revoking a leaked key on a two-node API does not stop it for up to a minute.
+- *Rate budget*: with a fresh key, node A returned **429 on request #121** (`Orbit:RateLimit:ApiKeyPermitPerMinute`
+  = 120), the very next request with the same key to node B returned **200**, and node A stayed at 429. The
+  fixed window is in-process, so the enforced ceiling is `N × permit` — the desk budget becomes 600 × N.
+
+**Two nodes booting at the same time against an unseeded schema kills one of them.** Nodes C and D were
+started together on `orbit_crm_scale2` (empty) with `MigrateOnStartup=true`. The migration lock behaved as
+documented: D logged `No migrations were applied. The database is already up to date.` and never re-applied a
+migration — so §3's `MariaDbMySqlHistoryRepository` fix is proven under contention, on MySQL 9.0.1. Then D
+died before Kestrel bound: `MySqlException: Duplicate entry 'AED' for key 'currencies.PRIMARY'` inside
+`DbSeeder.RunAsync`, surfacing as an unhandled `DbUpdateException` (process exit `-532462766` = `0xE0434352`).
+The `db.Users.AnyAsync()` guard is a read-then-write with no lock. A fourth node with migrate **and** seed
+left on, started against an already-seeded schema, came up normally — so this is specifically *concurrent
+first boot*, not seeding in general. `MigrateOnStartup=false` on replicas removes the exposure entirely, and
+that is already the documented production setting.
+
+**The five hosted services and the switch for each** (all default `true`, all read per process):
+
+| Worker | Gate |
+|---|---|
+| `WebhookDispatchWorker` | `Orbit:Integrations:Webhooks:Enabled` |
+| `MessageDispatchWorker` | `Orbit:Integrations:Messaging:Enabled` |
+| `SmsStatusWorker` | `Orbit:Integrations:Messaging:StatusPoll` |
+| `TelefonchySyncWorker` | `Orbit:Integrations:Telefonchy:AutoSync` |
+| `FxRateWorker` | `Orbit:Integrations:Fx:Enabled` |
+
+`IS_DEMO=on` registers none of them (`Program.cs` L32-47), which is why a demo box is already safe to run
+several copies of.
+
+**Topology that follows from the numbers:** N × `Orbit.Web` + exactly one `Orbit.Api` with the five workers
+on + as many extra `Orbit.Api` nodes as needed with **all five gates false**. Extra gates worth knowing about
+on a multi-node box: `Orbit:Storage:Attachments` is a local path (`App_Data/attachments`, else
+`<AppContext.BaseDirectory>/storage/attachments`), so nodes on different machines need shared storage or
+uploads stop being readable; `MoneyConverter` (2 min) and the webhook endpoint snapshot are per-process
+caches, so a settings change appears on each node on its own schedule.
+
+**Not measured, deliberately left out:** whether two copies of the *linux single-file* bundle
+(`builds/linux/api/Orbit.Api`, 59,990,412 B, one file plus 6 sidecars) can boot from the same executable at
+the same time. That is a .NET host extraction question, it needs a Linux box, and the runs above used a
+loose-output build. Do not quote a number for it until someone boots the shipped bundle twice.
 
 ## 4. Windows
 
@@ -1355,6 +1547,85 @@ leaves the server except in the one-time reveal on the settings screen. Anyone w
 events for that address, which is why the whole tab sits behind `settings.manage`. Rotate from the screen (or
 `POST /api/settings/webhooks/{id}/rotate`) if a receiver is decommissioned — the old secret stops working at once.
 
+### Messaging (sms.ir + Resend) — two more workers, three tables, no new listening port
+
+Sending SMS and email appears on the next `Orbit.Api` publish: `MessageDispatchWorker` and `SmsStatusWorker` are
+both `IHostedService` registrations in `Program.cs`. As with the outbound webhooks above, **there is no new
+process, port, service unit, supervisor program or nginx `location`** — both providers are dialed outbound from
+the API, and the single inbound path is an ordinary HTTPS POST to a route `/api/` already covers.
+
+What the deploy has to carry is three tables, created by the migration that ships in this build
+(`20261212130903_Messaging` → `MessagingSettings`, `OutboundMessages`, `OutboundMessageEvents`). With
+`Orbit__Database__MigrateOnStartup='true'` they appear on start; with it off, run the same
+`dotnet ef database update` the rest of the schema needs, or the message tab fails on a missing table.
+
+Credentials are **not** environment variables. The two API keys, the SMS line and the sender address live in
+`MessagingSettings` and are typed on **Settings → پیامک** and **Settings → ایمیل**, both behind `settings.manage`.
+The columns are plaintext for the same reason the webhook secret above is: the outgoing request is built from
+them. No response ever carries them back — a status read returns a fingerprint hint instead, so a leaked
+response is not a usable credential.
+
+Runtime shape, all of it read from code rather than configured:
+
+| Movement | Cadence | What one pass does |
+|---|---|---|
+| `MessageDispatchWorker` → hands queued rows to the provider | 20-s startup delay, tick every **20 s** | **25** due rows, retried at **1/5/30/120 min**, given up after **4** attempts |
+| `SmsStatusWorker` → pulls delivery reports back from sms.ir | 45-s startup delay, tick every **60 s** | **40** messages queried by id; anything still unresolved after **7 days** closes as undeliverable |
+
+Neither timer is optional in the way a sync job usually is. **sms.ir exposes no status webhook**, so without the
+second worker an SMS card would read «ارسال شد» forever whether or not the handset was ever switched on. Resend
+works the other way round and has **no status API to ask**, so an email's state moves *only* when its signed
+webhook lands. The whole "delivery status on the contact's card" promise therefore needs egress **and** ingress.
+
+Egress, proved from the server rather than from a laptop:
+
+```bash
+curl -s -o /dev/null -w 'sms.ir %{http_code} in %{time_total}s\n' -m 8 https://api.sms.ir/v1/line
+curl -s -o /dev/null -w 'resend %{http_code} in %{time_total}s\n' -m 8 https://api.resend.com/emails
+```
+
+Both are answered with a 4xx when the key is missing or the method is wrong — that is a **pass**, it means the
+provider was reached. A timeout is a blocked outbound 443.
+
+Ingress: Resend posts to `https://<public host>/api/messaging/resend/webhook`. The route is `[AllowAnonymous]` and
+trusts a Svix signature instead of a token, so no auth header is involved and nothing in nginx changes. The host
+part is resolved in order: the value saved on the email tab, then `Orbit__PublicBaseUrl`, then
+`Orbit__Integrations__PublicBaseUrl` — the key Telefonchy's callback is already built from, so a server deployed
+once needs no new variable before a webhook can be registered. If none of the three is set the tab still saves and
+says why the receiver could not be created.
+
+The receiver itself is created from Orbit (**Settings → ایمیل → ساخت وب‌هوک**), which calls `POST /webhooks` on
+Resend and stores the `whsec_…` signing secret that exists only in that one response. A proxy in front of the API
+that strips or rewrites `svix-*` headers breaks delivery status *silently* — the route answers 200 to every push
+it rejects, on purpose, so prove the path by its body instead of by its status:
+
+```bash
+curl -s -m 8 -X POST 'https://<public host>/api/messaging/resend/webhook' -H 'content-type: application/json' -d '{"type":"email.delivered","email_id":"probe"}'
+```
+
+`{"accepted":false,"reason":"…امضا…"}` is the correct answer: the headers arrived, and Orbit refused a delivery it
+could not verify. Anything claiming `accepted` for a `probe` id is a proxy that ate the signature comparison.
+After that, **Settings → پیامک → آزمایش اتصال** and the email tab's equivalent check both credentials against the
+provider in one request, and **ساخت وب‌هوک** re-registers (rotating the secret) if the receiver was deleted on the
+provider's side.
+
+Two keys gate the timers in `orbit.env` (the defaults are in code; `appsettings.json` carries no messaging block):
+
+| Key | Effect |
+|---|---|
+| `Orbit__Integrations__Messaging__Enabled` | `false` stops the dispatch worker at boot. Rows stay «در صف ارسال» and go out untouched when it is turned back on. Sending from a card still works — that path submits in the same request. |
+| `Orbit__Integrations__Messaging__StatusPoll` | `false` stops the report poll: messages keep their send status and never advance to «تحویل شد». Email is unaffected — its status arrives by webhook regardless of this key. |
+
+History is one `OutboundMessages` row per recipient plus an `OutboundMessageEvents` note per provider report, and
+nothing prunes either yet. The card entry a human reads lives in `Activities`, so clearing old traffic is safe once
+the events that reference it go first:
+
+```sql
+DELETE e FROM OutboundMessageEvents e JOIN OutboundMessages m ON m.Id = e.MessageId
+ WHERE m.CreatedAtUtc < UTC_TIMESTAMP() - INTERVAL 365 DAY;
+DELETE FROM OutboundMessages WHERE CreatedAtUtc < UTC_TIMESTAMP() - INTERVAL 365 DAY;
+```
+
 ### The OS event record — a synchroniser reads changes off this box
 
 The same events are also written into the machine's own record (Windows Event Log / the systemd journal / a JSONL
@@ -1436,6 +1707,44 @@ hourly refresh of a stable feed costs almost nothing, but delete old rows whenev
 ```sql
 DELETE FROM CurrencyRates WHERE FetchedAtUtc < UTC_TIMESTAMP() - INTERVAL 365 DAY;
 ```
+
+### Error reporting — a Sentry-compatible collector, no new process
+
+Both hosts carry the Sentry SDK (`Sentry.AspNetCore` 7.1.0): `Orbit.Api` reports whatever `ApiErrorFilter` turns
+into a 500, `Orbit.Web` reports whatever escapes a page and reaches the root `ErrorBoundary`. Glitchtip speaks the
+Sentry wire protocol, so the stock SDK needs nothing else — the DSN is the whole configuration.
+
+Like the rate worker, this adds **no process, no port, no supervisor program and no nginx rule**; it is an outbound
+HTTPS call from a host that already runs.
+
+| Key | Effect |
+|---|---|
+| `Orbit__Sentry__Dsn` | where reports go. Read by both hosts, one value covers both. **Empty or absent = disabled**: captures become local no-ops, no connection is attempted. |
+
+What is deliberately *not* sent: performance spans and release-health sessions (`TracesSampleRate = null`,
+`AutoSessionTracking = false`) — Glitchtip stores events and has no backend for either. Log lines arrive as
+breadcrumbs rather than events (`MinimumEventLevel = None`), so one failure is one report instead of one per
+logger, and `SendDefaultPii = false` keeps IP addresses, cookies and user names out of it.
+
+Each host tags its reports (`component = api` / `web`), and the repository ships both `appsettings.json` files
+with the development collector already filled in. That value is a write-only public key, but it is still an
+address anybody can post to: a deployment that prefers its own project overrides the key in the environment, and
+one that wants no reporting at all sets it empty.
+
+Under §6 that override needs a line in the compose file: only the variables named in `docker-compose.yml` reach a
+container, and this one is not among them, so a compose deployment reports wherever the image was built to report
+until an `Orbit__Sentry__Dsn: ${ORBIT_SENTRY_DSN}` entry is added to both services.
+
+Nothing needs an inbound port, but egress does: a collector reachable only from the LAN will not receive
+anything from a host outside it, and the SDK dropping a report is silent by design — an unreachable tracker must
+never become a second failure. Prove it from the server itself:
+
+```bash
+curl -s -o /dev/null -w '%{http_code} in %{time_total}s\n' -m 8 https://trace.admetrix.ir/api/1/store/
+```
+
+A `400`/`403`/`405` there is fine — it means the door exists and the empty, methodless request was refused. A timeout or `000` means
+reports are being lost, the same way a webhook to an unresolvable host is.
 
 ### The product landing page (`marketing/`) — static, no build step
 
@@ -1547,12 +1856,74 @@ What the files do, and why:
 The API container performs its own migrations at boot (`DbBootstrap.MigrateAsync`, 5 retries), which is
 why `api` is the only service that touches the schema; the first `up` also seeds the baseline.
 
+### 6.1 The demo stack — `deploy/docker-compose.demo.yml`
+
+A showroom instance for pointing at prospects, and one variable is the whole feature: **`IS_DEMO=on`**.
+
+```bash
+cd deploy
+cp compose.demo.env.example .env.demo        # two throwaway db passwords + a signing key
+docker compose --env-file .env.demo -f docker-compose.demo.yml up -d --build
+open http://localhost:1422                   # any name, any password, pick a seat on the login screen
+docker compose --env-file .env.demo -f docker-compose.demo.yml down -v    # wipe it; the next up reseeds
+```
+
+Nothing here is shared with the production stack, which is the point: `compose.demo.env.example` feeds a
+file named `.env.demo` (git-ignored, like `.env`), the demo gets its **own** `mysql:9` container, its own
+volumes (`orbit-demo-db`, `orbit-demo-attachments`, `orbit-demo-telefonchy`) and its own project name
+(`orbit-demo`), so it can run on the same host as `orbit-crm` without either one touching the other. Unlike
+§6 this file uses a bridge network with compose service names instead of `network_mode: host`, so it behaves
+the same on Docker Desktop for Windows and macOS, and only one port is published — `1422` for the web host,
+deliberately not `1322`, so a forgotten demo can never take the live listener. Like §6, it is not
+build-verified on a development machine: `docker compose config` passes, and a staging `up -d --build` is the
+first real run.
+
+What the switch does, and what it costs:
+
+- **The refusal is the message.** Every create, update and delete answers
+  «این نسخه نمایشی است؛ در نسخه دمو هیچ چیز تغییر نمی‌کند.» with HTTP 400 and the machine tag
+  `demo_readonly`, so a client can recognise one without matching prose. The same sentence is the shell
+  banner (`نسخه نمایشی`) and the text under the login form.
+- **It guards three doors, not one.** An MVC resource filter refuses the write verbs before a controller is
+  even constructed; an EF `SaveChanges` interceptor refuses any save that would change a row, which is what
+  catches an in-process call; and the MCP server refuses its write tools by name, because every tool call is
+  one POST to `/api/mcp` and a verb cannot tell `orbit_list_leads` from `orbit_create_lead`. REST, the web
+  app, the mobile app and an AI client therefore all hear the same answer.
+- **Only persistence is refused.** Forms, dialogs, pickers, detail cards, boards and exports stay exactly as
+  they are in production — a visitor is meant to click through the product, not to be shown a wall. Reads,
+  `HEAD` and `OPTIONS` are untouched, and so is `POST /api/messaging/preview`, which changes nothing even
+  though it takes a body.
+- **Signing in is the one write a demo performs.** `auth/login`, `auth/refresh` and `auth/logout` opt out of
+  the verb filter and the session rows they write (`RefreshToken`) are exempt inside the save guard; nothing
+  else is exempt. Any name and any password open a seat, and the role picker on the login screen decides
+  which of the three seeded sales seats it is — typing a real account name still opens that account, which is
+  how a presenter shows that the same pages look different per scope.
+- **The first boot seeds itself.** `IS_DEMO=on` implies `SeedDemoData=true` in `Program.cs`, and the seeder
+  runs inside the one exception the guard makes (`IDemoMode.AllowSystemWrites`), so an operator sets a
+  variable rather than remembering two.
+- **No outbound call leaves the box.** The webhook dispatcher, both messaging queues and their status poll,
+  the exchange-rate timer and the telefonchy sync worker are all skipped, and the compose file additionally
+  pins each of their host keys to `false` — belt and braces, so a demo cannot spend SMS credit or push events
+  at somebody's receiver even if the switch is removed and forgotten.
+- **A demo has no audit trail of its own.** `AuditSaveChangesInterceptor` returns early while the switch is
+  on, which is also why the seeded dataset carries its own curated history: the changes a visitor *would*
+  have made are not recorded, because they did not happen.
+- **Rate limits are opened** (`100000` per minute on both partitions). A presenter pasting a dozen forms into
+  a demo should not meet a 429 that no real customer ever caused.
+
+`docs/API.md` §1.2 documents the answer shape; the published read-only key
+`orbit_DEMOreadonly4f8b2c1a9e7d6053b2c1d4e7f0a3b6c9` is seeded into every demo database so an AI client can
+be aimed at `/api/mcp` in front of an audience. Before a meeting, the whole contract above can be re-proved
+against a running instance in one command — `node builds/demo-http-proof.mjs`, described in
+[TESTING.md](file:///D:/Projects/.NET/Orbit/docs/TESTING.md) §4.
 
 ## 7. Release checklist
 
 1. `mysqldump` the live schema and data (§8) — migrations run automatically and there is no rollback
    tooling in the repo.
-2. Set `Orbit__Database__SeedDemoData=false`; leave `MigrateOnStartup=true`.
+2. Set `Orbit__Database__SeedDemoData=false`, leave `MigrateOnStartup=true`, and confirm no `IS_DEMO` survives in
+   the environment (`systemctl show -p Environment orbit-api`, or the shell that starts the process) — one
+   accidental `IS_DEMO=on` on a live host turns the workspace into a showroom that refuses every save (§6.1).
 3. Rotate nothing in the database, but confirm `Orbit__Auth__SigningKey` is a production secret and is
    **not** the development value; changing it invalidates every issued access token (refresh tokens
    survive, they are a separate table).

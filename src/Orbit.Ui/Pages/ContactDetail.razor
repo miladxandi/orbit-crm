@@ -68,6 +68,18 @@ else
 
     <div class="grid-sidebar">
         <div>
+            @* Same order as the customer page: the map answers "where else does this person reach" before the
+               list answers "which companies is she in". Nothing is shown until there is a link to draw. *@
+            @if (_map is { Edges.Count: > 0 })
+            {
+                <Card Title="نقشه روابط"
+                      Subtitle="این مخاطب، شرکت‌هایی که در آن‌ها نقش دارد، و افراد دیگری که در همان شرکت‌ها کنار او هستند.">
+                    <ChildContent>
+                        <RelationshipGraph Network="_map" />
+                    </ChildContent>
+                </Card>
+            }
+
             <Card Title="شرکت‌ها و نقش‌ها"
                   Subtitle="هر مخاطب می‌تواند در چند شرکت، با نقش‌های متفاوت باشد">
                 <Actions>
@@ -348,6 +360,16 @@ else
                     </ChildContent>
                 </Card>
             </div>
+
+            @if (Session.Can(Permissions.MessagesView))
+            {
+                <div style="margin-top:var(--sp-5)">
+                    <MessageHistory Title="پیامک‌ها و ایمیل‌ها"
+                                    ContactId="@_contact.Id"
+                                    DefaultTo="@(_contact.Mobile ?? _contact.Phone ?? _contact.Email)"
+                                    RecipientName="@_contact.FullName" />
+                </div>
+            }
         </div>
 
         <div>
@@ -541,6 +563,7 @@ else
 
     private ContactDto? _contact;
     private string? _error;
+    private RelationshipNetworkDto? _map;
 
     private string _tab = "deals";
     private bool _tabBusy;
@@ -585,7 +608,19 @@ else
         _timelineBusy = true;
         try
         {
-            _contact = await ContactSvc.GetAsync(Id);
+            var contact = ContactSvc.GetAsync(Id);
+            var map = RelSvc.ContactNetworkAsync(Id);
+            _contact = await contact;
+            try
+            {
+                _map = await map;
+            }
+            catch (Exception)
+            {
+                // The card below already lists every company, so a map that failed to build stays silent
+                // instead of turning the whole page into an error over a reading aid.
+                _map = null;
+            }
             await LoadTimelineAsync();
         }
         catch (Exception ex)
@@ -595,6 +630,20 @@ else
         finally
         {
             _timelineBusy = false;
+        }
+    }
+
+    /// <summary>Reloads the two views of the same links after a relationship is added, ended or removed.</summary>
+    private async Task ReloadRelationshipsAsync()
+    {
+        _contact = await ContactSvc.GetAsync(Id);
+        try
+        {
+            _map = await RelSvc.ContactNetworkAsync(Id);
+        }
+        catch (Exception)
+        {
+            _map = null;
         }
     }
 
@@ -842,7 +891,7 @@ else
                 await RelSvc.CreateAsync(_rel);
             }
 
-            _contact = await ContactSvc.GetAsync(Id);
+            await ReloadRelationshipsAsync();
             _relOpen = false;
             Toasts.Success("ارتباط ذخیره شد.");
         }
@@ -879,7 +928,7 @@ else
                 StartDateUtc = rel.StartDateUtc,
                 EndDateUtc = DateTime.UtcNow
             });
-            _contact = await ContactSvc.GetAsync(Id);
+            await ReloadRelationshipsAsync();
             Toasts.Info("ارتباط پایان یافت.");
         }
         catch (Exception ex)
@@ -899,7 +948,7 @@ else
         try
         {
             await RelSvc.DeleteAsync(rel.Id);
-            _contact = await ContactSvc.GetAsync(Id);
+            await ReloadRelationshipsAsync();
             Toasts.Info("ارتباط حذف شد.");
         }
         catch (Exception ex)

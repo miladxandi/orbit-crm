@@ -42,7 +42,7 @@ public sealed class LeadConversionTests : IAsyncLifetime
         var lead = await NewLeadAsync("مریم رضایی", AccountType.Individual, email: "maryam@example.test");
         var result = await Admin().ConvertAsync(lead.Id, new ConvertLeadRequest { CreateOpportunity = true });
 
-        var account = await _h.RawAccount(result.AccountId);
+        var account = await _h.RawAccount(result.AccountId!.Value);
         Assert.Equal(AccountType.Individual, account.Type);
         Assert.Equal("مریم رضایی", account.Name);
         Assert.Equal(lead.Id, account.ConvertedFromLeadId);
@@ -78,7 +78,7 @@ public sealed class LeadConversionTests : IAsyncLifetime
             JobTitle = "مدیر خرید",
         });
 
-        var account = await _h.RawAccount(result.AccountId);
+        var account = await _h.RawAccount(result.AccountId!.Value);
         Assert.Equal(AccountType.Corporate, account.Type);
         Assert.Equal("شرکت پارس فولاد", account.Name);
 
@@ -312,5 +312,86 @@ public sealed class LeadConversionTests : IAsyncLifetime
             _h.Leads(_h.As("sam.wilson")).ConvertAsync(lead.Id, new ConvertLeadRequest()));
 
         Assert.False((await _h.RawLead(lead.Id)).IsConverted);
+    }
+
+    [Fact]
+    public async Task A_deal_only_conversion_creates_no_customer_and_moves_the_history_to_the_deal()
+    {
+        var lead = await NewLeadAsync("کاوه رادمنش", AccountType.Corporate, company: "صنایع کاوه");
+        var admin = _h.As("admin");
+
+        await _h.Notes(admin).CreateAsync(new CreateNoteRequest
+        {
+            LeadId = lead.Id,
+            Body = "درخواست دمو ثبت شد.",
+        });
+
+        await _h.Calls(admin).ScheduleAsync(new ScheduleCallRequest
+        {
+            Purpose = "پیگیری دمو",
+            LeadId = lead.Id,
+            ScheduledAtUtc = DateTime.UtcNow.AddHours(3),
+            OwnerId = _h.RepId,
+        });
+
+        await _h.Tasks(admin).CreateAsync(new CreateTaskRequest
+        {
+            Title = "ارسال دمو",
+            LeadId = lead.Id,
+            DueAtUtc = DateTime.UtcNow.AddDays(2),
+            OwnerId = _h.RepId,
+        });
+
+        var result = await Admin().ConvertAsync(lead.Id, new ConvertLeadRequest
+        {
+            CreateCustomer = false,
+            CreateOpportunity = true,
+        });
+
+        Assert.Null(result.AccountId);
+        Assert.Null(result.AccountName);
+        Assert.Null(result.ContactId);
+        Assert.Null(result.RelationshipId);
+        Assert.NotNull(result.OpportunityId);
+
+        var deal = await _h.RawOpportunity(result.OpportunityId!.Value);
+        Assert.Null(deal.AccountId);
+        Assert.Equal(lead.Id, deal.LeadId);
+
+        // Nothing customer-shaped is written when the customer switch is off.
+        Assert.Equal(0, await _h.Db.Accounts.CountAsync(a => a.ConvertedFromLeadId == lead.Id));
+        Assert.Equal(0, await _h.Db.Contacts.CountAsync(c => c.ConvertedFromLeadId == lead.Id));
+
+        // The history follows the deal instead, so a lead nobody works any more leaves nothing orphaned.
+        Assert.Equal(1, result.NotesMoved);
+        Assert.Equal(1, result.CallsMoved);
+        Assert.Equal(1, result.TasksMoved);
+        Assert.Equal(1, await _h.Db.Notes.CountAsync(n =>
+            n.LeadId == lead.Id && n.OpportunityId == deal.Id && n.AccountId == null));
+        Assert.Equal(1, await _h.Db.Calls.CountAsync(c =>
+            c.LeadId == lead.Id && c.OpportunityId == deal.Id && c.AccountId == null));
+        Assert.Equal(1, await _h.Db.Tasks.CountAsync(t =>
+            t.LeadId == lead.Id && t.OpportunityId == deal.Id && t.AccountId == null));
+
+        var row = await _h.RawLead(lead.Id);
+        Assert.True(row.IsConverted);
+        Assert.Null(row.ConvertedAccountId);
+        Assert.Null(row.ConvertedContactId);
+        Assert.Equal(deal.Id, row.ConvertedOpportunityId);
+    }
+
+    [Fact]
+    public async Task Turning_both_switches_off_is_refused_and_writes_nothing()
+    {
+        var lead = await NewLeadAsync("مهناز پاکدل", AccountType.Individual);
+
+        var error = await Assert.ThrowsAsync<DomainRuleException>(() => Admin().ConvertAsync(lead.Id,
+            new ConvertLeadRequest { CreateCustomer = false, CreateOpportunity = false }));
+
+        Assert.Equal("حداقل یکی از «ساخت مشتری» یا «ساخت فرصت فروش» باید انتخاب شود.", error.Message);
+
+        Assert.False((await _h.RawLead(lead.Id)).IsConverted);
+        Assert.Equal(0, await _h.Db.Opportunities.CountAsync(o => o.LeadId == lead.Id));
+        Assert.Equal(0, await _h.Db.Accounts.CountAsync(a => a.ConvertedFromLeadId == lead.Id));
     }
 }

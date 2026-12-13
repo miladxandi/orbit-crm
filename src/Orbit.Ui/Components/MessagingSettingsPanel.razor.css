@@ -1,0 +1,25 @@
+/*
+ * Only the two messaging panels. Every colour, radius and step comes from the shared tokens in orbit-ui.css
+ * so the block follows light/dark themes and the mobile collapse like the rest of settings.
+ */
+
+.msg-stack {
+    display: grid;
+    gap: var(--sp-4);
+}
+
+.msg-webhook {
+    display: grid;
+    gap: var(--sp-3);
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-hover);
+}
+
+@media (max-width: 720px) {
+    .msg-webhook .row-between {
+        align-items: stretch;
+        flex-direction: column;
+    }
+}

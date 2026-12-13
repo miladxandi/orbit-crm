@@ -24,11 +24,20 @@
         </p>
     </div>
 
-    @if (Session.Can(Permissions.ContactsCreate))
-    {
-        <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">مخاطب جدید</Btn>
-    }
+    <div class="row">
+        @if (Session.Can(Permissions.MessagesSend))
+        {
+            <Btn Variant="outline" Icon="send" OnClick="OpenBulkAsync">ارسال گروهی</Btn>
+        }
+        @if (Session.Can(Permissions.ContactsCreate))
+        {
+            <Btn Variant="primary" Icon="plus" OnClick="OpenCreate">مخاطب جدید</Btn>
+        }
+    </div>
 </div>
+
+<BulkMessageDialog @bind-IsOpen="_bulkOpen" Target="contact"
+                   Title="ارسال گروهی برای مخاطبان" Options="_bulkOptions" OnSent="ReloadAsync" />
 
 @if (_error is not null)
 {
@@ -169,6 +178,8 @@ else
     private IReadOnlyList<GridColumn<ContactListItemDto>> _columns = [];
 
     private List<ContactListItemDto> _items = [];
+    private bool _bulkOpen;
+    private IReadOnlyList<BulkMessageDialog.Recipient> _bulkOptions = [];
     private List<TeamMemberDto> _team = [];
     private List<AccountListItemDto> _accounts = [];
     private ContactTabCounts? _counts;
@@ -406,6 +417,15 @@ else
         _tab = "all";
         _page = 1;
         await ReloadAsync();
+    }
+
+    private void OpenBulkAsync()
+    {
+        _bulkOptions = _items
+            .Select(c => new BulkMessageDialog.Recipient(c.Id, c.FullName,
+                c.Mobile ?? c.Phone ?? c.Email))
+            .ToList();
+        _bulkOpen = true;
     }
 
     private void OpenCreate()

@@ -46,4 +46,8 @@ public sealed class OpportunityApiClient(OrbitHttpClient api) : IOpportunityServ
     public Task<OpportunityDto> SetCommitteeAsync(Guid id, UpdateCommitteeRequest request,
         CancellationToken ct = default)
         => api.PostAsync<OpportunityDto>($"{Root}/{id}/committee", request, ct);
+
+    public Task<ConvertOpportunityResult> ConvertToCustomerAsync(Guid id, ConvertOpportunityRequest request,
+        CancellationToken ct = default)
+        => api.PostAsync<ConvertOpportunityResult>($"{Root}/{id}/convert", request, ct);
 }

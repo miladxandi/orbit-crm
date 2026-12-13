@@ -51,6 +51,12 @@ public interface IRelationshipService
     Task DeleteAsync(Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<RelationshipDto>> ForAccountAsync(Guid accountId, CancellationToken ct = default);
     Task<IReadOnlyList<RelationshipDto>> ForContactAsync(Guid contactId, CancellationToken ct = default);
+
+    /// <summary>The two hops around a company: its people, and the other companies each of them sits at.</summary>
+    Task<RelationshipNetworkDto> AccountNetworkAsync(Guid accountId, CancellationToken ct = default);
+
+    /// <summary>The two hops around a person: their companies, and the other people linked to each of those.</summary>
+    Task<RelationshipNetworkDto> ContactNetworkAsync(Guid contactId, CancellationToken ct = default);
 }
 
 public interface IOpportunityService
@@ -64,6 +70,14 @@ public interface IOpportunityService
     Task<OpportunityDto> MoveStageAsync(Guid id, MoveStageRequest request, CancellationToken ct = default);
     Task<OpportunityDto> UpdateNextStepAsync(Guid id, UpdateNextStepRequest request, CancellationToken ct = default);
     Task<OpportunityDto> SetCommitteeAsync(Guid id, UpdateCommitteeRequest request, CancellationToken ct = default);
+
+    /// <summary>
+    /// Gives a deal that has no customer yet one: creates or links the account, links its people and
+    /// re-points the deal's history at the customer, all inside one transaction.
+    /// </summary>
+    Task<ConvertOpportunityResult> ConvertToCustomerAsync(Guid id, ConvertOpportunityRequest request,
+        CancellationToken ct = default);
+
     Task<PipelineBoardDto> BoardAsync(OpportunityFilters filters, CancellationToken ct = default);
 }
 
@@ -216,6 +230,13 @@ public interface IAuthService
     Task LogoutAsync(string refreshToken, CancellationToken ct = default);
     Task<AuthUserDto> MeAsync(Guid userId, CancellationToken ct = default);
     Task ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken ct = default);
+
+    /// <summary>
+    /// Whether this deployment is a demo, read without a session. The login screen has to know before it can
+    /// tell a visitor that a password is not needed, so this is the one piece of server configuration a
+    /// signed-out client is allowed to ask for.
+    /// </summary>
+    Task<AuthInfoDto> InfoAsync(CancellationToken ct = default);
 }
 
 public interface IGlobalSearchService
@@ -277,6 +298,58 @@ public interface ITelefonchyIngestor
 {
     Task<TelefonchyIngestResultDto> IngestAsync(TelefonchyEventKind kind, string payloadJson, string? remoteIp,
         CancellationToken ct = default);
+}
+
+/// <summary>
+/// SMS through sms.ir and email through Resend. The two providers are opposite in how status returns —
+/// sms.ir has no push webhook so a worker polls it, Resend has no status API so only its signed webhook
+/// can move a row — but both land in the same rows here, which is what lets one card show one honest
+/// delivery story for a person regardless of how they were contacted.
+/// </summary>
+public interface IMessagingService
+{
+    Task<MessagingStatusDto> GetStatusAsync(CancellationToken ct = default);
+    Task<MessagingStatusDto> UpdateAsync(UpdateMessagingSettingsRequest request, CancellationToken ct = default);
+
+    /// <summary>What a composer may offer on this card, with no credential material in it.</summary>
+    Task<MessagingAvailabilityDto> AvailabilityAsync(CancellationToken ct = default);
+
+    /// <summary>Checks that the key works and owns the configured line, without sending anything.</summary>
+    Task<MessagingTestResultDto> TestSmsAsync(CancellationToken ct = default);
+
+    /// <summary>Checks the key and lists the domains that are verified for sending.</summary>
+    Task<MessagingTestResultDto> TestEmailAsync(CancellationToken ct = default);
+
+    /// <summary>Creates or repairs the Resend webhook and stores the signing secret it returns.</summary>
+    Task<MessagingStatusDto> SyncEmailWebhookAsync(CancellationToken ct = default);
+
+    /// <summary>Segment count and cost before a single row is written.</summary>
+    Task<MessagePreviewDto> PreviewAsync(SendMessageRequest request, CancellationToken ct = default);
+
+    Task<SendMessageResultDto> SendAsync(SendMessageRequest request, CancellationToken ct = default);
+    Task<SendMessageResultDto> SendBulkAsync(SendBulkMessageRequest request, CancellationToken ct = default);
+
+    Task<PagedResult<OutboundMessageDto>> ListAsync(MessageFilters filters, CancellationToken ct = default);
+    Task<MessageCountersDto> CountersAsync(MessageFilters filters, CancellationToken ct = default);
+    Task<OutboundMessageDetailDto> GetAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Asks the provider again now, instead of waiting for the next worker pass. SMS only: a Resend email
+    /// has no status endpoint, so refreshing one can only ever re-read the webhook history.
+    /// </summary>
+    Task<OutboundMessageDetailDto> RefreshStatusAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>Withdraw a scheduled send. Possible for an SMS pack before it releases; never for an email.</summary>
+    Task<OutboundMessageDto> CancelAsync(Guid id, CancellationToken ct = default);
+}
+
+/// <summary>
+/// Applies a signed Resend push. Same reasoning as <see cref="ITelefonchyIngestor"/>: there is no user in
+/// the request, so signature verification replaces authentication and no permission helper runs.
+/// </summary>
+public interface IMessagingIngestor
+{
+    Task<MessageIngestResultDto> IngestEmailAsync(EmailWebhookEnvelope envelope, CancellationToken ct = default);
 }
 
 /// <summary>Turns an amount in one currency into the workspace default currency.</summary>

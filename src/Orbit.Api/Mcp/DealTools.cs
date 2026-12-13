@@ -185,6 +185,45 @@ public sealed class DealTools(IOpportunityService deals, ICurrentUser current) :
             NextActionDateUtc = OptionalUtc(nextActionDateUtc, "nextActionDateUtc")
         }, ct);
 
+    [McpServerTool(Name = "orbit_convert_deal_to_customer")]
+    [Description("Gives a deal that has no customer one, in one transaction: creates (or links) the account, " +
+                 "attaches the deal's people to it and moves the deal's notes, calls, tasks and timeline over. " +
+                 "Without accountId a new customer is made from the deal's lead, falling back to the deal title. " +
+                 "A deal that already has a customer is rejected unless accountId names another one.")]
+    public Task<ConvertOpportunityResult> ConvertToCustomer(
+        [Description("Deal id (GUID).")] string id,
+        [Description("Existing customer id (GUID) to link instead of creating one.")] string? accountId = null,
+        [Description("Name of the new customer; defaults to the lead's company, then the lead, then the deal title.")]
+        string? accountName = null,
+        [Description("Individual | Corporate. Defaults to what the lead says.")] string? type = null,
+        [Description("Email of the new customer.")] string? email = null,
+        [Description("Phone of the new customer.")] string? phone = null,
+        [Description("City of the new customer.")] string? city = null,
+        [Description("Existing person id (GUID) to link as the main contact.")] string? contactId = null,
+        [Description("Role of that person in the customer: PrimaryContact | DecisionMaker | TechnicalEvaluator | " +
+                     "Procurement | Influencer | Champion | User | Other.")]
+        string? relationshipType = null,
+        [Description("Job title of that person inside the customer.")] string? jobTitle = null,
+        [Description("Note stored on the new customer.")] string? notes = null,
+        CancellationToken ct = default)
+    {
+        var request = new ConvertOpportunityRequest
+        {
+            AccountId = OptionalGuid(accountId, "accountId"),
+            AccountName = Optional(accountName),
+            Type = OptionalEnum<AccountType>(type, "type"),
+            Email = Optional(email),
+            Phone = Optional(phone),
+            City = Optional(city),
+            ContactId = OptionalGuid(contactId, "contactId"),
+            RelationshipType = RequiredEnum(relationshipType, RelationshipType.PrimaryContact, "relationshipType"),
+            JobTitle = Optional(jobTitle),
+            Notes = Optional(notes)
+        };
+
+        return deals.ConvertToCustomerAsync(RequiredGuid(id, "id"), request, ct);
+    }
+
     private static OpportunityFilters NewFilters(string? query, string? sort, string? dir, int page, int? pageSize)
         => new()
         {

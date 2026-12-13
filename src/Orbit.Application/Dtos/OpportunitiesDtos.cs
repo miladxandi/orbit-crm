@@ -187,6 +187,57 @@ public class CommitteeMemberInput
     public bool IsBlocker { get; set; }
 }
 
+/// <summary>
+/// Turns a deal that has no customer yet into one. An existing account may be linked instead of
+/// creating a new one; the person on the deal (its lead, or its buying committee) is linked along.
+/// </summary>
+public class ConvertOpportunityRequest
+{
+    /// <summary>Existing customer to link the deal to. Null creates a new one.</summary>
+    public Guid? AccountId { get; set; }
+
+    /// <summary>Name of the new customer; defaults to the lead's company, then the lead, then the deal title.</summary>
+    [StringLength(200)]
+    public string? AccountName { get; set; }
+
+    /// <summary>Individual | Corporate. Null derives it from the lead.</summary>
+    public AccountType? Type { get; set; }
+
+    [EmailAddress, StringLength(160)]
+    public string? Email { get; set; }
+
+    [StringLength(40)]
+    public string? Phone { get; set; }
+
+    [StringLength(120)]
+    public string? City { get; set; }
+
+    /// <summary>Existing person to link as the main contact. Null takes the lead's person, or the committee.</summary>
+    public Guid? ContactId { get; set; }
+
+    /// <summary>Role of that person inside the new customer.</summary>
+    public RelationshipType RelationshipType { get; set; } = RelationshipType.PrimaryContact;
+
+    [StringLength(120)]
+    public string? JobTitle { get; set; }
+
+    [StringLength(2000)]
+    public string? Notes { get; set; }
+}
+
+public record ConvertOpportunityResult(
+    Guid OpportunityId,
+    Guid AccountId,
+    string AccountName,
+    bool AccountCreated,
+    Guid? ContactId,
+    string? ContactName,
+    int RelationshipsLinked,
+    int NotesMoved,
+    int CallsMoved,
+    int TasksMoved,
+    int ActivitiesMoved);
+
 /// <summary>Kanban column payload: the stage plus the deals currently in it.</summary>
 public record PipelineColumnDto(StageSummaryDto Stage, IReadOnlyList<OpportunityListItemDto> Deals);
 

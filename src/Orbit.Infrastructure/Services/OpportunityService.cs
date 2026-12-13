@@ -5,6 +5,7 @@ using Orbit.Application.Common;
 using Orbit.Application.Dtos;
 using Orbit.Domain;
 using Orbit.Domain.Crm;
+using static Orbit.Infrastructure.Services.ConversionText;
 
 namespace Orbit.Infrastructure.Services;
 
@@ -256,6 +257,219 @@ public class OpportunityService(OrbitDbContext db, ICurrentUser currentUser, IMo
         return await GetAsync(id, ct);
     }
 
+    /// <summary>
+    /// Gives a deal its customer. The account is created from the deal's lead — or linked when one is
+    /// named — the people already on the deal are attached to it, and the deal's history follows. It all
+    /// happens in one transaction, so a half-converted deal can never be left behind.
+    /// </summary>
+    public async Task<ConvertOpportunityResult> ConvertToCustomerAsync(Guid id, ConvertOpportunityRequest request,
+        CancellationToken ct = default)
+    {
+        Require(Permissions.DealsEdit);
+
+        // The whole unit is handed to the retry strategy, read included: an attempt after a dropped connection
+        // starts from an empty change tracker and has to find the deal again rather than edit an untracked one.
+        return await InTransactionAsync(async token =>
+        {
+            var deal = await Scoped(Db.Opportunities)
+                .Include(o => o.Lead)
+                .Include(o => o.Contacts).ThenInclude(oc => oc.Contact)
+                .FirstOrDefaultAsync(o => o.Id == id, token)
+                ?? throw new NotFoundException(nameof(Opportunity), id);
+
+            if (deal.AccountId is { } linkedAccountId && request.AccountId is null)
+            {
+                var linkedName = await Db.Accounts.AsNoTracking().Where(a => a.Id == linkedAccountId)
+                                     .Select(a => a.Name).FirstOrDefaultAsync(token) ?? "—";
+                throw new DomainRuleException(
+                    $"این فرصت از قبل به مشتری «{linkedName}» وصل است؛ برای تغییر، مشتری دیگری را انتخاب کنید.");
+            }
+
+            return await ConvertIntoAsync(deal, request, token);
+        }, ct);
+    }
+
+    /// <summary>
+    /// The transactional half of giving a deal its customer. Everything follows from the tracked deal, so a
+    /// retry rebuilds what the rolled-back attempt had started instead of adding a second copy of it.
+    /// </summary>
+    private async Task<ConvertOpportunityResult> ConvertIntoAsync(Opportunity deal,
+        ConvertOpportunityRequest request, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+
+        // 1. Customer: the one asked for, else the one the lead already points at, else a new one.
+        var lead = deal.Lead;
+        Account account;
+        var accountCreated = false;
+
+        if ((request.AccountId ?? lead?.AccountId) is { } accountId)
+        {
+            account = await Scoped(Db.Accounts).FirstOrDefaultAsync(a => a.Id == accountId, ct)
+                      ?? throw new NotFoundException(nameof(Account), accountId);
+        }
+        else
+        {
+            Require(Permissions.AccountsCreate);
+            var companyName = Clean(lead?.CompanyName);
+            account = new Account
+            {
+                Name = RequireText(Clean(request.AccountName) ?? companyName ?? lead?.FullName ?? deal.Title,
+                    "نام مشتری"),
+                Type = request.Type ?? (companyName is not null || lead?.Type == AccountType.Corporate
+                    ? AccountType.Corporate
+                    : AccountType.Individual),
+                Status = AccountStatus.Active,
+                Email = Lower(request.Email) ?? Lower(lead?.Email),
+                Phone = Clean(request.Phone) ?? Clean(lead?.Phone),
+                City = Clean(request.City) ?? Clean(lead?.City),
+                LeadSourceId = deal.LeadSourceId ?? lead?.LeadSourceId,
+                OwnerId = deal.OwnerId,
+                Notes = Clean(request.Notes) ?? Clean(lead?.Notes) ?? Clean(deal.Description),
+                CustomerSinceUtc = now,
+                ConvertedFromLeadId = lead?.Id
+            };
+            Db.Accounts.Add(account);
+            accountCreated = true;
+        }
+
+        // 2. The person: the one asked for, else the lead's, else a new one from the lead, else the committee.
+        Contact? primary = null;
+        var contactCreated = false;
+
+        if (request.ContactId is { } requestedContactId)
+        {
+            primary = await Scoped(Db.Contacts).FirstOrDefaultAsync(c => c.Id == requestedContactId, ct)
+                      ?? throw new NotFoundException(nameof(Contact), requestedContactId);
+        }
+        else if (lead is { } sourceLead)
+        {
+            if (sourceLead.ContactId is { } leadContactId)
+                primary = await Db.Contacts.FirstOrDefaultAsync(c => c.Id == leadContactId, ct);
+
+            primary ??= await FindContactAsync(sourceLead.FullName, sourceLead.Email, ct);
+
+            if (primary is null)
+            {
+                Require(Permissions.ContactsCreate);
+                var (first, last) = SplitName(sourceLead.FullName);
+                primary = new Contact
+                {
+                    FirstName = first,
+                    LastName = last,
+                    Email = sourceLead.Email,
+                    Phone = sourceLead.Phone,
+                    Mobile = sourceLead.Phone,
+                    City = sourceLead.City,
+                    OwnerId = deal.OwnerId,
+                    LeadSourceId = sourceLead.LeadSourceId,
+                    ConvertedFromLeadId = sourceLead.Id
+                };
+                Db.Contacts.Add(primary);
+                contactCreated = true;
+            }
+        }
+        else
+        {
+            primary = deal.Contacts.Where(oc => oc.Contact is not null)
+                .OrderByDescending(oc => oc.IsDecisionMaker)
+                .Select(oc => oc.Contact)
+                .FirstOrDefault();
+        }
+
+        await Db.SaveChangesAsync(ct);
+
+        // 3. Attach the people to the customer and remember which link each committee seat came from.
+        var linked = new HashSet<Guid>();
+        AccountContactRelationship? primaryLink = null;
+        if (primary is { } person)
+        {
+            primaryLink = await EnsureLinkAsync(account, person, request.RelationshipType,
+                request.JobTitle ?? lead?.JobTitle, now, ct);
+            linked.Add(person.Id);
+            if (primaryLink.IsPrimaryContact) await DemoteOtherPrimariesAsync(account.Id, primaryLink.Id, ct);
+        }
+
+        foreach (var seat in deal.Contacts)
+        {
+            if (seat.Contact is not { } seatPerson) continue;
+
+            var link = seat.ContactId == primary?.Id && primaryLink is not null
+                ? primaryLink
+                : await EnsureLinkAsync(account, seatPerson,
+                    seat.IsDecisionMaker ? RelationshipType.DecisionMaker : RelationshipType.Influencer,
+                    seat.DealRole, now, ct);
+
+            seat.RelationshipId = link.Id;
+            linked.Add(seatPerson.Id);
+        }
+
+        if (primary is { } main && deal.Contacts.All(oc => oc.ContactId != main.Id))
+        {
+            Db.OpportunityContacts.Add(new OpportunityContact
+            {
+                OpportunityId = deal.Id,
+                ContactId = main.Id,
+                RelationshipId = primaryLink?.Id,
+                DealRole = primaryLink?.JobTitle,
+                IsDecisionMaker = primaryLink?.RelationshipType == RelationshipType.DecisionMaker
+            });
+        }
+
+        // 4. The deal and everything recorded on it now belong to the customer.
+        deal.AccountId = account.Id;
+
+        var movedNotes = await Db.Notes.Where(n => n.OpportunityId == deal.Id && n.AccountId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.AccountId, account.Id), ct);
+        var movedCalls = await Db.Calls.Where(c => c.OpportunityId == deal.Id && c.AccountId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AccountId, account.Id), ct);
+        var movedTasks = await Db.Tasks.Where(t => t.OpportunityId == deal.Id && t.AccountId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.AccountId, account.Id), ct);
+        var movedActivities = await Db.Activities.Where(a => a.OpportunityId == deal.Id && a.AccountId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AccountId, account.Id), ct);
+
+        // 5. A lead that became a deal only finally gets its customer, history included.
+        if (lead is { } convertedLead && convertedLead.AccountId is null)
+        {
+            convertedLead.AccountId = account.Id;
+            convertedLead.ConvertedAccountId ??= account.Id;
+            if (primary is { } leadPerson && convertedLead.ContactId is null)
+            {
+                convertedLead.ContactId = leadPerson.Id;
+                convertedLead.ConvertedContactId ??= leadPerson.Id;
+            }
+
+            movedNotes += await Db.Notes.Where(n => n.LeadId == convertedLead.Id && n.AccountId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(n => n.AccountId, account.Id), ct);
+            movedCalls += await Db.Calls.Where(c => c.LeadId == convertedLead.Id && c.AccountId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.AccountId, account.Id), ct);
+            movedTasks += await Db.Tasks.Where(t => t.LeadId == convertedLead.Id && t.AccountId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.AccountId, account.Id), ct);
+            movedActivities += await Db.Activities.Where(a => a.LeadId == convertedLead.Id && a.AccountId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.AccountId, account.Id), ct);
+        }
+
+        var body = accountCreated
+            ? $"مشتری «{account.Name}» ساخته شد و فرصت «{deal.Title}» به آن وصل شد"
+            : $"فرصت «{deal.Title}» به مشتری موجود «{account.Name}» وصل شد";
+
+        Db.Activities.Add(Activity.Create(ActivityType.Conversion, $"فرصت به مشتری تبدیل شد: {deal.Title}", now,
+            ActorId, body + (primary is not null ? $" با مخاطب «{primary.FullName}»" : string.Empty) + ".",
+            leadId: deal.LeadId, accountId: account.Id, contactId: primary?.Id, opportunityId: deal.Id,
+            metadata: new { accountCreated, contactCreated, relationshipsLinked = linked.Count }));
+
+        if (accountCreated)
+        {
+            Db.Activities.Add(Activity.Create(ActivityType.Created, $"مشتری «{account.Name}» ایجاد شد", now, ActorId,
+                accountId: account.Id, contactId: primary?.Id, opportunityId: deal.Id));
+        }
+
+        await Db.SaveChangesAsync(ct);
+
+        return new ConvertOpportunityResult(deal.Id, account.Id, account.Name, accountCreated, primary?.Id,
+            primary?.FullName, linked.Count, movedNotes, movedCalls, movedTasks, movedActivities);
+    }
+
     public async Task<PipelineBoardDto> BoardAsync(OpportunityFilters filters, CancellationToken ct = default)
     {
         Require(Permissions.DealsView);
@@ -400,11 +614,60 @@ public class OpportunityService(OrbitDbContext db, ICurrentUser currentUser, IMo
         return requested.Value;
     }
 
+    /// <summary>Links a person to the customer, reusing the link of the same role when one already exists.</summary>
+    private async Task<AccountContactRelationship> EnsureLinkAsync(Account account, Contact contact,
+        RelationshipType type, string? jobTitle, DateTime now, CancellationToken ct)
+    {
+        var relationship = await Db.Relationships.FirstOrDefaultAsync(
+            r => r.AccountId == account.Id && r.ContactId == contact.Id && r.RelationshipType == type, ct);
+
+        if (relationship is null)
+        {
+            relationship = new AccountContactRelationship
+            {
+                AccountId = account.Id,
+                ContactId = contact.Id,
+                JobTitle = Clean(jobTitle) ?? string.Empty,
+                RelationshipType = type,
+                Status = RelationshipStatus.Active,
+                IsPrimaryContact = type == RelationshipType.PrimaryContact,
+                StartDateUtc = now
+            };
+            Db.Relationships.Add(relationship);
+        }
+        else if (type == RelationshipType.PrimaryContact)
+        {
+            relationship.IsPrimaryContact = true;
+        }
+
+        return relationship;
+    }
+
+    /// <summary>A company keeps exactly one active primary contact.</summary>
+    private async Task DemoteOtherPrimariesAsync(Guid accountId, Guid keepId, CancellationToken ct)
+    {
+        var others = await Db.Relationships
+            .Where(r => r.AccountId == accountId && r.Id != keepId && r.IsPrimaryContact &&
+                        r.Status == RelationshipStatus.Active)
+            .ToListAsync(ct);
+
+        foreach (var other in others) other.IsPrimaryContact = false;
+    }
+
+    private async Task<Contact?> FindContactAsync(string fullName, string? email, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var byEmail = await Db.Contacts.FirstOrDefaultAsync(c => c.Email == email, ct);
+            if (byEmail is not null) return byEmail;
+        }
+
+        return await Db.Contacts.FirstOrDefaultAsync(c => (c.FirstName + " " + c.LastName) == fullName, ct);
+    }
+
     private static string RequireText(string? value, string label)
     {
         if (string.IsNullOrWhiteSpace(value)) throw new DomainRuleException($"{label} الزامی است.");
         return value.Trim();
     }
-
-    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

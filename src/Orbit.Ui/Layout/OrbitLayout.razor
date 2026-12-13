@@ -20,6 +20,16 @@ else
             <SafeArea />
             <ThemeBridge />
 
+            @* Standing above the sticky header, so it is the first thing on every screen: a visitor who finds a
+               button refused needs to have already been told that this deployment cannot be changed. *@
+            @if (Session.IsDemo)
+            {
+                <div class="demo-strip" role="status">
+                    <Icon Name="eye" Size="15" />
+                    <span>@Session.DemoNotice</span>
+                </div>
+            }
+
             <TopBar OnSearch="() => _searchOpen = true" OnMenu="() => _drawer = true"
                     OnSignOut="SignOut" PendingCount="@Pending" />
 

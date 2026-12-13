@@ -43,7 +43,10 @@ public sealed class OrbitHttpClient
 
     public OrbitClientOptions Options => _options;
 
-    /// <summary>Relative API URL with the filter object flattened into the query string.</summary>
+    /// <summary>
+    /// Relative API URL with the filter object flattened into the query string. It stays relative here and is
+    /// resolved by <see cref="Build"/>, so a host that moved to another server is honoured by the next call.
+    /// </summary>
     public string Url(string path, object? query = null)
         => QueryBuilder.Append(path.TrimStart('/'), query);
 
@@ -117,14 +120,15 @@ public sealed class OrbitHttpClient
         try
         {
             return JsonSerializer.Deserialize<T>(json, Json)
-                   ?? throw new ApiException((int)response.StatusCode, "پاسخ خالی است",
-                       $"API {method.Method} {response.RequestMessage?.RequestUri} returned an empty body.",
+                   ?? throw new ApiException((int)response.StatusCode, "پاسخ خالی است", null,
                        response.RequestMessage?.RequestUri?.ToString());
         }
         catch (JsonException ex)
         {
+            // The reader's own sentence names a token and a position — log material, not a toast. The URI is
+            // kept on the exception so the log line can still say which call went wrong.
             _log?.LogWarning(ex, "Unreadable JSON from {Uri}", response.RequestMessage?.RequestUri);
-            throw new ApiException((int)response.StatusCode, "پاسخ نامعتبر است", ex.Message,
+            throw new ApiException((int)response.StatusCode, "پاسخ نامعتبر است", null,
                 response.RequestMessage?.RequestUri?.ToString());
         }
     }
@@ -142,7 +146,29 @@ public sealed class OrbitHttpClient
         using var request = Build(method, path, body, query, skipRefresh);
         Stamp(request);
 
-        var response = await _http.SendAsync(request, completion, ct);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, completion, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Somebody ended this call on purpose; that is not a failure worth re-wording.
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Nothing ever answered, so there is no server error body to sanitize — what would reach a screen
+            // is the framework's own English ("No connection could be made because the target machine actively
+            // refused it"), a DNS name or a TLS detail. Words a salesperson cannot act on. The real reason is
+            // written to the log with its stack, and the caller gets the one sentence that is true whatever
+            // the cause was: the server did not answer.
+            _log?.LogWarning(ex, "API request {Method} {Uri} never reached the server", method, request.RequestUri);
+
+            throw new ApiException(0, "ارتباط با سرور برقرار نشد، کمی بعد دوباره امتحان کنید",
+                null, request.RequestUri?.ToString());
+        }
+
         if (response.IsSuccessStatusCode) return response;
 
         using (response)
@@ -152,7 +178,7 @@ public sealed class OrbitHttpClient
     private HttpRequestMessage Build(HttpMethod method, string path, object? body, object? query,
         bool skipRefresh)
     {
-        var request = new HttpRequestMessage(method, Url(path, query));
+        var request = new HttpRequestMessage(method, Absolute(Url(path, query)));
 
         switch (body)
         {
@@ -171,6 +197,16 @@ public sealed class OrbitHttpClient
     }
 
     /// <summary>
+    /// Resolves the URL against the options rather than letting <see cref="HttpClient"/> do it from its own
+    /// BaseAddress. The pooled client keeps whatever address it was created with, so a host that can point
+    /// itself at another server while it runs would otherwise keep dialing the old one.
+    /// </summary>
+    private Uri Absolute(string pathAndQuery)
+        => _options.BaseAddress is { } root
+            ? new Uri(root, pathAndQuery)
+            : new Uri(pathAndQuery, UriKind.Relative);
+
+    /// <summary>
     /// Hands this request the token store of the caller's own DI scope. The handler chain is pooled, so
     /// this is how a Blazor Server circuit keeps its tokens away from the next circuit.
     /// </summary>
@@ -187,9 +223,8 @@ public sealed class OrbitHttpClient
             && default(T) is null)
             return default!;
 
-        throw new ApiException((int)response.StatusCode, "پاسخ خالی است",
-            $"API {response.RequestMessage?.Method.Method} {response.RequestMessage?.RequestUri} " +
-            "returned no content.", response.RequestMessage?.RequestUri?.ToString());
+        throw new ApiException((int)response.StatusCode, "پاسخ خالی است", null,
+            response.RequestMessage?.RequestUri?.ToString());
     }
 
     private static string? ContentType(HttpResponseMessage response)

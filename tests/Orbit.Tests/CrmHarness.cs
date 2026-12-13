@@ -13,6 +13,7 @@ using Orbit.Infrastructure;
 using Orbit.Infrastructure.Auth;
 using Orbit.Infrastructure.Data;
 using Orbit.Infrastructure.Fx;
+using Orbit.Infrastructure.Messaging;
 using Orbit.Infrastructure.Services;
 using Orbit.Infrastructure.Webhooks;
 
@@ -22,14 +23,19 @@ namespace Orbit.Tests;
 /// A private MySQL schema per test. The suite runs the real services against the real provider on
 /// purpose: soft-delete filters, unique indexes, decimal money columns and generated keys are part of
 /// the behaviour under test, and an in-memory stand-in would quietly pass on all of them.
-/// The schema is created from the model and seeded with the production baseline only (no demo rows),
-/// then dropped, so a test never reads another test's data.
+/// The schema is created from the model and seeded with the production baseline, then dropped, so a test
+/// never reads another test's data. <c>demoData: true</c> additionally writes the fictional dataset a demo
+/// deployment ships with, which is the only way a test can see the rows the showroom is built on.
 /// </summary>
-public sealed class CrmHarness : IAsyncLifetime
+public sealed class CrmHarness(bool demoData = false) : IAsyncLifetime
 {
     private static int counter;
-    private readonly string schema = "orbit_crm_test_" + Interlocked.Increment(ref counter);
+    // The process id is part of the name because a static counter restarts at one: two `dotnet test` runs alive
+    // at the same moment — a full suite and a focused one, or a host that never finished dying — would otherwise
+    // be handed the same schema and one would drop it while the other was still writing.
+    private readonly string schema = $"orbit_crm_test_{Environment.ProcessId}_{Interlocked.Increment(ref counter)}";
     private readonly MemoryCache cache = new(new MemoryCacheOptions());
+    private readonly List<OrbitDbContext> mirrors = [];
     private OrbitDbContext? context;
 
     /// <summary>
@@ -63,15 +69,27 @@ public sealed class CrmHarness : IAsyncLifetime
             async ct => await Db.WebhookEndpoints.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct));
 
         var options = new DbContextOptionsBuilder<OrbitDbContext>()
-            .UseMySQL(ConnectionString(schema))
+            // The same strategy the deployment runs on (OrbitServices.AddOrbitData). Without the retry an
+            // operation that opens its own transaction works here and throws in production, because a retrying
+            // strategy only permits a transaction it handed out itself.
+            .UseMySQL(ConnectionString(schema), mysql => mysql.EnableRetryOnFailure(3))
             .AddInterceptors(new AuditSaveChangesInterceptor(new Forward(this), endpoints,
                 NullLogger<AuditSaveChangesInterceptor>.Instance, SystemEvents))
             .Options;
 
         context = new OrbitDbContext(options, new Forward(this));
+        // A guard on the comment above: should the retry ever disappear here, every transactional path in these
+        // tests quietly stops covering what the deployment runs, and the suite still goes green.
+        if (!context.Database.CreateExecutionStrategy().GetType().Name.Contains("Retrying", StringComparison.Ordinal))
+            throw new InvalidOperationException("پایگاه داده آزمون باید همان استراتژی تلاش مجدد سرور را داشته باشد.");
+
+        // Drop before create. A run that died mid-test leaves its schema behind, process ids do get reused, and
+        // EnsureCreated then finds a database, skips the tables it never made, and the test that lands on the
+        // number fails with "table doesn't exist" for a reason that has nothing to do with the code under test.
+        await context.Database.EnsureDeletedAsync();
         await context.Database.EnsureCreatedAsync();
 
-        await new DbSeeder(context).RunAsync(seedDemo: false, NullLogger.Instance, CancellationToken.None);
+        await new DbSeeder(context).RunAsync(demoData, NullLogger.Instance, CancellationToken.None);
 
         var users = await context.Users.AsNoTracking().ToListAsync(CancellationToken.None);
         AdminId = Id(users, "admin");
@@ -88,6 +106,9 @@ public sealed class CrmHarness : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        foreach (var mirror in mirrors) await mirror.DisposeAsync();
+        mirrors.Clear();
+
         if (context is not null)
         {
             await context.Database.EnsureDeletedAsync(CancellationToken.None);
@@ -95,6 +116,27 @@ public sealed class CrmHarness : IAsyncLifetime
         }
 
         cache.Dispose();
+    }
+
+    /// <summary>
+    /// A context over the same schema, standing behind the demo switch the caller hands it. Both interceptors
+    /// are attached in the order <c>OrbitServices</c> registers them — guard first, so a refused save never
+    /// reaches the audit trail or the outbox — and the harness disposes it before dropping the schema.
+    /// </summary>
+    public OrbitDbContext DemoDb(IDemoMode demo)
+    {
+        if (context is null) throw new InvalidOperationException("پایگاه داده آزمون آماده نشده است.");
+
+        var options = new DbContextOptionsBuilder<OrbitDbContext>()
+            .UseMySQL(ConnectionString(schema), mysql => mysql.EnableRetryOnFailure(3))
+            .AddInterceptors(new DemoWriteGuardInterceptor(demo),
+                new AuditSaveChangesInterceptor(new Forward(this), HookEndpoints(),
+                    NullLogger<AuditSaveChangesInterceptor>.Instance, SystemEvents, demo))
+            .Options;
+
+        var db = new OrbitDbContext(options, new Forward(this));
+        mirrors.Add(db);
+        return db;
     }
 
     private static string ConnectionString(string database)
@@ -242,6 +284,181 @@ public sealed class CrmHarness : IAsyncLifetime
         public Task<WebhookSendResult> SendAsync(WebhookRequest request, CancellationToken ct = default)
             => Task.FromResult(WebhookSendResult.Fail(null, "ارسال نشد."));
     }
+
+    // ------------------------------------------------------------------ messaging
+
+    /// <summary>
+    /// One messaging rig per test: a store, two provider fakes and the three movers (dispatch, the status
+    /// poll, the webhook ingestor) over the same schema. A test can then follow one row from the composer
+    /// through the provider call to the delivery report on the card, without a listening port.
+    /// </summary>
+    public MessagingRig Messaging(ICurrentUser user, FakeSms? sms = null, FakeEmail? email = null,
+        string? publicBaseUrl = "https://orbit.test", string? integrationsBaseUrl = null)
+        => new(Db, Using(user), new MessagingStore(Db), sms ?? new FakeSms(), email ?? new FakeEmail(),
+            publicBaseUrl, integrationsBaseUrl);
+
+    public sealed class MessagingRig
+    {
+        public MessagingRig(OrbitDbContext db, ICurrentUser user, MessagingStore store, FakeSms sms,
+            FakeEmail email, string? publicBaseUrl, string? integrationsBaseUrl)
+        {
+            Store = store;
+            Sms = sms;
+            Email = email;
+            Dispatch = new MessageDispatch(db, store, sms, email, NullLogger<MessageDispatch>.Instance);
+            Poll = new SmsStatusPoll(db, store, sms, NullLogger<SmsStatusPoll>.Instance);
+            Ingestor = new MessagingIngestor(db, store, email, NullLogger<MessagingIngestor>.Instance);
+            Service = new MessagingService(db, user, store, Dispatch, Poll, sms, email,
+                Config(publicBaseUrl, integrationsBaseUrl));
+        }
+
+        public MessagingStore Store { get; }
+        public FakeSms Sms { get; }
+        public FakeEmail Email { get; }
+        public MessageDispatch Dispatch { get; }
+        public SmsStatusPoll Poll { get; }
+        public MessagingIngestor Ingestor { get; }
+        public IMessagingService Service { get; }
+
+        /// <summary>
+        /// Both host keys a deployment can carry. A null means the key is absent, which is the whole point for
+        /// the webhook tests: a server deployed for Telefonchy already has the second one and nothing else.
+        /// </summary>
+        private static IConfiguration Config(string? publicBaseUrl, string? integrationsBaseUrl)
+        {
+            var values = new Dictionary<string, string?>();
+            if (publicBaseUrl is not null) values["Orbit:PublicBaseUrl"] = publicBaseUrl;
+            if (integrationsBaseUrl is not null) values["Orbit:Integrations:PublicBaseUrl"] = integrationsBaseUrl;
+
+            return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        }
+    }
+
+    /// <summary>
+    /// sms.ir as a test controls it. The interesting parts are the text it was handed (paragraphs and all),
+    /// which number got which message id, and the delivery state the poll will read back.
+    /// </summary>
+    public sealed class FakeSms : ISmsIrGateway
+    {
+        private long sequence = 5000;
+
+        public List<string> Lines { get; } = ["02100000000"];
+
+        public List<(string Text, IReadOnlyList<string> Mobiles, DateTime? SendAtUtc)> Packs { get; } = [];
+
+        public List<string> DeletedPacks { get; } = [];
+
+        /// <summary>Number to the id the provider minted, so a report can be filed by number.</summary>
+        public Dictionary<string, long> SentTo { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Dictionary<long, SmsMessageStatus> Statuses { get; } = [];
+
+        public decimal PackCost { get; set; } = 4_500m;
+
+        /// <summary>Set to make the next send answer like a provider that refused.</summary>
+        public Exception? FailSend { get; set; }
+
+        public string LastText => Packs.Count == 0 ? string.Empty : Packs[^1].Text;
+
+        public Task<IReadOnlyList<string>> GetLinesAsync(SmsIrCredentials cred, CancellationToken ct)
+            => Task.FromResult((IReadOnlyList<string>)Lines);
+
+        public Task<SmsBulkReceipt> SendBulkAsync(SmsIrCredentials cred, string messageText,
+            IReadOnlyList<string> mobiles, DateTime? sendAtUtc, CancellationToken ct)
+        {
+            if (FailSend is { } failure) throw failure;
+
+            Packs.Add((messageText, mobiles, sendAtUtc));
+            var ids = mobiles.Select(mobile =>
+            {
+                var id = ++sequence;
+                SentTo[mobile] = id;
+                return (long?)id;
+            }).ToList();
+
+            return Task.FromResult(new SmsBulkReceipt($"pack-{sequence}", ids, PackCost));
+        }
+
+        public Task<SmsMessageStatus?> GetMessageStatusAsync(SmsIrCredentials cred, long messageId,
+            CancellationToken ct)
+            => Task.FromResult(Statuses.TryGetValue(messageId, out var status) ? status : null);
+
+        public Task<SmsPackDeletion> DeletePackAsync(SmsIrCredentials cred, string packId, CancellationToken ct)
+        {
+            DeletedPacks.Add(packId);
+            return Task.FromResult(new SmsPackDeletion(1, 1));
+        }
+
+        /// <summary>Queue what the operator's poll will find. 1 is «رسیده به گوشی».</summary>
+        public void Report(string mobile, int? deliveryState, decimal? cost = null, DateTime? deliveredAtUtc = null)
+        {
+            if (!SentTo.TryGetValue(mobile, out var id))
+                throw new InvalidOperationException($"شمارهٔ {mobile} در هیچ بسته‌ای ارسال نشده است.");
+
+            Statuses[id] = new SmsMessageStatus(id, mobile, deliveryState,
+                deliveredAtUtc ?? DateTime.UtcNow, cost ?? PackCost, DateTime.UtcNow, Lines[0]);
+        }
+    }
+
+    /// <summary>
+    /// Resend as a test controls it: the id each send mints, and whether a push is accepted as signed, which
+    /// is the only way an email's status can ever move.
+    /// </summary>
+    public sealed class FakeEmail : IResendGateway
+    {
+        private int sequence;
+
+        public List<(string[] To, string Subject, string? Text, string? Html, string? IdempotencyKey, string Id)> Sends { get; } = [];
+
+        public List<string> DeletedWebhooks { get; } = [];
+
+        public string[] Domains { get; set; } = ["example.test"];
+
+        public bool SignatureOk { get; set; } = true;
+
+        public Exception? FailSend { get; set; }
+
+        public (string? Text, string? Html) LastBody => Sends.Count == 0
+            ? (null, null)
+            : (Sends[^1].Text, Sends[^1].Html);
+
+        public Task<ResendSendReceipt> SendAsync(ResendCredentials cred, string[] to, string subject, string? text,
+            string? html, string? idempotencyKey, CancellationToken ct)
+        {
+            if (FailSend is { } failure) throw failure;
+
+            var id = $"re_{++sequence}";
+            Sends.Add((to, subject, text, html, idempotencyKey, id));
+            return Task.FromResult(new ResendSendReceipt(id));
+        }
+
+        public Task<IReadOnlyList<string>> GetDomainsAsync(ResendCredentials cred, CancellationToken ct)
+            => Task.FromResult((IReadOnlyList<string>)Domains);
+
+        public Task<ResendWebhookReceipt> CreateWebhookAsync(ResendCredentials cred, string url, string[] events,
+            string name, CancellationToken ct)
+            => Task.FromResult(new ResendWebhookReceipt("wh_test", "whsec_abcdefghijklmnopqrstuvwxyz", url));
+
+        public Task<IReadOnlyList<ResendWebhookReceipt>> ListWebhooksAsync(ResendCredentials cred,
+            CancellationToken ct)
+            => Task.FromResult((IReadOnlyList<ResendWebhookReceipt>)[new ResendWebhookReceipt("wh_test", null, null)]);
+
+        public Task DeleteWebhookAsync(ResendCredentials cred, string id, CancellationToken ct)
+        {
+            DeletedWebhooks.Add(id);
+            return Task.CompletedTask;
+        }
+
+        public bool VerifyWebhook(string signingSecret, string? svixId, string? svixTimestamp,
+            string? svixSignature, string rawBody, TimeSpan tolerance) => SignatureOk;
+    }
+
+    /// <summary>Reads a message row straight from the table, to prove what the send actually persisted.</summary>
+    public Task<OutboundMessage> RawMessage(Guid id)
+        => Db.OutboundMessages.AsNoTracking().SingleAsync(m => m.Id == id, CancellationToken.None);
+
+    public List<OutboundMessageEvent> RawMessageEvents(Guid messageId)
+        => Db.OutboundMessageEvents.AsNoTracking().Where(e => e.MessageId == messageId).ToList();
 
     // ------------------------------------------------------------------ live rates
 

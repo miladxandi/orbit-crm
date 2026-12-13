@@ -1,0 +1,365 @@
+@namespace Orbit.Ui.Components
+@inject IMessagingService MessagingApi
+@inject ToastService Toasts
+@inject OrbitSession Session
+
+@*
+    One composer for both channels, opened from a record card. Two things it deliberately does:
+    — the text is sent as written. Blank lines between paragraphs survive normalisation on the server, so a
+      four‑paragraph note still reads as four paragraphs on a phone instead of one grey block.
+    — nothing is sent before the operator has seen the segment count. sms.ir bills per part, and a Persian
+      text over seventy characters quietly becomes two or three messages.
+*@
+<Modal IsOpen="@IsOpen" Title="@(Title ?? "پیام جدید")" Wide="true" Dismissable="@(!_busy)" OnClose="CloseAsync">
+    <ChildContent>
+        @if (!Session.Can(Permissions.MessagesSend))
+        {
+            <StatePanel Icon="alert" Title="اجازهٔ ارسال پیام ندارید"
+                        Body="برای فرستادن پیامک یا ایمیل به اجازهٔ «ارسال پیام» نیاز دارید؛ تاریخچه را می‌توانید ببینید." />
+        }
+        else if (_loading)
+        {
+            <div class="col">
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+            </div>
+        }
+        else if (_availability is null)
+        {
+            <StatePanel Icon="alert" Title="وضعیت سرویس پیام خوانده نشد" Body="@(_error ?? "پاسخی از سرور نگرفتیم.")">
+                <Actions>
+                    <Btn Variant="primary" Icon="refresh" Busy="@_loading" OnClick="LoadAvailabilityAsync">تلاش دوباره</Btn>
+                </Actions>
+            </StatePanel>
+        }
+        else if (!AnyReady)
+        {
+            <StatePanel Icon="message" Title="هیچ سرویس پیامی راه نیفتاده"
+                        Body="@(string.Join(" · ", _availability.Notices))">
+                <Actions>
+                    <Btn Variant="outline" Icon="settings" OnClick="GoSettings">تنظیمات پیام</Btn>
+                </Actions>
+            </StatePanel>
+        }
+        else
+        {
+            <div class="composer">
+                @if (SmsReady && EmailReady)
+                {
+                    <Tabs Items="_channelTabs" Active="@ChannelKey" ActiveChanged="PickChannelAsync" />
+                }
+
+                <div class="grid-2">
+                    <TextField Label="گیرنده" Value="@_to" ValueChanged="@(v => _to = v)"
+                               HtmlType="@(IsSms ? "tel" : "email")" MaxLength="120"
+                               Placeholder="@(IsSms ? "09120000000" : "name@example.ir")"
+                               Hint="@RecipientHint(_availability)" />
+                    @if (IsSms)
+                    {
+                        <TextField Label="خط ارسال" Value="@_availability.SmsLineNumber" Readonly="true"
+                                   Hint="پیامک‌ها فقط از همین خط زیرِ کلید شما می‌روند." />
+                    }
+                    else
+                    {
+                        <TextField Label="فرستنده" Value="@_availability.EmailFrom" Readonly="true"
+                                   Hint="اگر مخاطب پاسخ دهد، به همان آدرس می‌رسد." />
+                    }
+                </div>
+
+                @if (!IsSms)
+                {
+                    <TextField Label="موضوع ایمیل" @bind-Value="@_subject" MaxLength="300"
+                               Placeholder="موضوعی که در اینباکس پیدا شود" />
+                }
+
+                <TextAreaField Label="متن پیام" @bind-Value="@_body" Rows="9" MaxLength="4000" Required="true"
+                               Placeholder="@BodyPlaceholder"
+                               Hint="خطِ خالیِ میان پاراگراف‌ها دقیقاً همان‌طور که نوشته‌اید حفظ می‌شود." />
+
+                @if (!IsSms)
+                {
+                    <TextAreaField Label="نسخهٔ HTML (اختیاری)" @bind-Value="@_html" Rows="6" MaxLength="20000"
+                                   Placeholder="&lt;p&gt;متن&lt;/p&gt;"
+                                   Hint="اگر پر کنید همین کد نمایش داده می‌شود و متنِ بالا نسخهٔ ساده‌اش است." />
+                }
+
+                <JalaliDateField Label="ارسال در زمان دلخواه (اختیاری)" Value="@_schedule"
+                                 ValueChanged="@(v => _schedule = v)" ShowTime="true"
+                                 Hint="@ScheduleHint" />
+
+                @if (_error is { Length: > 0 } error)
+                {
+                    <div class="alert alert--danger">@error</div>
+                }
+
+                @if (_preview is { } preview)
+                {
+                    <div class="record-card-meta">
+                        <Badge Tone="Tone.Info" Label="@($"{OrbitFormat.Digits(preview.Recipients.ToString())} گیرنده")" />
+                        <Badge Tone="Tone.Neutral" Label="@($"{OrbitFormat.Digits(preview.CharacterCount.ToString())} نویسه")" />
+                        @if (IsSms)
+                        {
+                            <Badge Tone="@(preview.SegmentCount > 1 ? Tone.Warning : Tone.Success)"
+                                   Label="@($"{OrbitFormat.Digits(preview.SegmentCount.ToString())} پیامک")" />
+                        }
+                    </div>
+                    @if (preview.Warning is { Length: > 0 } warning)
+                    {
+                        <div class="alert alert--warning">@warning</div>
+                    }
+                }
+
+                @if (_result is { } result)
+                {
+                    <div class="alert alert--success">
+                        <div>
+                            @OrbitFormat.Digits(result.Messages.Count.ToString()) پیام ثبت شد —
+                            @OrbitFormat.Digits(result.SentImmediately.ToString()) فوری،
+                            @OrbitFormat.Digits(result.Scheduled.ToString()) زمان‌بندی‌شده.
+                            وضعیت هر کدام روی کارت مخاطب پیگیری می‌شود.
+                        </div>
+                        @if (result.Rejected.Count > 0)
+                        {
+                            <ul class="tiny" style="margin:6px 0 0">
+                                @foreach (var rejected in result.Rejected)
+                                {
+                                    <li>@rejected</li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <div class="row-between">
+            <Btn Variant="ghost" Size="sm" Icon="eye" Busy="@_previewing" Disabled="@(!HasBody)"
+                 OnClick="PreviewAsync">پیش‌نمایش و شمارش</Btn>
+            <div class="row">
+                <Btn Variant="ghost" OnClick="CloseAsync">بستن</Btn>
+                <Btn Variant="primary" Icon="send" Busy="@_sending" Disabled="@(!CanSend)"
+                     OnClick="SendAsync">@SendLabel</Btn>
+            </div>
+        </div>
+    </Footer>
+</Modal>
+
+@code {
+    /// <summary>The host opens the sheet by flipping this; pair it with <c>@bind-IsOpen</c>.</summary>
+    [Parameter] public bool IsOpen { get; set; }
+
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+
+    [Parameter] public string? Title { get; set; }
+
+    [Parameter] public MessageChannel Channel { get; set; } = MessageChannel.Sms;
+
+    [Parameter] public Guid? LeadId { get; set; }
+    [Parameter] public Guid? AccountId { get; set; }
+    [Parameter] public Guid? ContactId { get; set; }
+    [Parameter] public Guid? OpportunityId { get; set; }
+
+    /// <summary>The number or address the card already knows, offered as the default recipient.</summary>
+    [Parameter] public string? DefaultTo { get; set; }
+
+    /// <summary>Shown next to the recipient field so a person recognises who this goes to.</summary>
+    [Parameter] public string? RecipientName { get; set; }
+
+    [Parameter] public EventCallback<SendMessageResultDto> OnSent { get; set; }
+
+    private readonly List<Tabs.TabItem> _channelTabs =
+    [
+        new("sms", "پیامک"),
+        new("email", "ایمیل")
+    ];
+
+    private bool _opened;
+    private bool _loading;
+    private bool _previewing;
+    private bool _sending;
+    private string? _error;
+    private MessagingAvailabilityDto? _availability;
+    private MessagePreviewDto? _preview;
+    private SendMessageResultDto? _result;
+
+    private MessageChannel _channel;
+    private string? _to;
+    private string? _subject;
+    private string? _body;
+    private string? _html;
+    private DateTime? _schedule;
+
+    private bool IsSms => _channel == MessageChannel.Sms;
+    private string ChannelKey => IsSms ? "sms" : "email";
+    private bool SmsReady => _availability?.SmsReady ?? false;
+    private bool EmailReady => _availability?.EmailReady ?? false;
+    private bool AnyReady => SmsReady || EmailReady;
+    private bool HasBody => !string.IsNullOrWhiteSpace(_body);
+    private bool _busy => _previewing || _sending || _loading;
+
+    /// <summary>
+    /// Every open is a fresh message: the sheet is kept alive by the card so that reopening it must not
+    /// resurrect the previous text, and the default recipient has to follow the record it was opened from.
+    /// </summary>
+    protected override Task OnParametersSetAsync()
+    {
+        if (!IsOpen)
+        {
+            _opened = false;
+            return Task.CompletedTask;
+        }
+
+        if (_opened) return Task.CompletedTask;
+        _opened = true;
+        return StartAsync();
+    }
+
+    private async Task StartAsync()
+    {
+        _to = DefaultTo;
+        _subject = null;
+        _body = null;
+        _html = null;
+        _schedule = null;
+        _preview = null;
+        _result = null;
+        _error = null;
+        // Read the services first, then choose the tab: the card may ask for SMS on a contact that only has
+        // an address, and a channel nobody configured cannot be the one shown as selected.
+        await LoadAvailabilityAsync();
+        _channel = PickInitialChannel();
+    }
+
+    private MessageChannel PickInitialChannel() => Channel switch
+    {
+        MessageChannel.Sms when !SmsReady && EmailReady => MessageChannel.Email,
+        MessageChannel.Email when !EmailReady && SmsReady => MessageChannel.Sms,
+        _ => Channel
+    };
+
+    private async Task LoadAvailabilityAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _availability = await MessagingApi.AvailabilityAsync();
+        }
+        catch (Exception ex)
+        {
+            _availability = null;
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task PickChannelAsync(string key)
+    {
+        _channel = key == "email" ? MessageChannel.Email : MessageChannel.Sms;
+        _preview = null;
+        _result = null;
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_to)) _to = DefaultTo;
+        await Task.CompletedTask;
+    }
+
+    private string BodyPlaceholder => IsSms
+        ? "سلام ...\n\nاین متن دقیقاً با همان پاراگراف‌ها به گوشی می‌رسد."
+        : "متن ساده؛ اگر نسخهٔ HTML بنویسید، همان نمایش داده می‌شود.";
+
+    private string ScheduleHint => IsSms
+        ? "sms.ir زمان‌بندی را خودش نگه می‌دارد؛ بین یک ساعت تا یک سال پیش از ارسال."
+        : "ایمیل را خود Orbit تا همان ساعت نگه می‌دارد و سپس به Resend می‌سپارد.";
+
+    private string? RecipientHint(MessagingAvailabilityDto availability)
+    {
+        if (!string.IsNullOrWhiteSpace(RecipientName)) return $"روی کارت: {RecipientName}";
+        return IsSms ? "خالی بگذارید تا شمارهٔ کارت استفاده شود." : "خالی بگذارید تا نشانی کارت استفاده شود.";
+    }
+
+    private string SendLabel
+    {
+        get
+        {
+            var count = _preview?.Recipients;
+            if (count is > 1) return $"{OrbitFormat.Digits(count.Value.ToString())} گیرنده را بفرست";
+            return IsSms ? "ارسال پیامک" : "ارسال ایمیل";
+        }
+    }
+
+    private bool CanSend => AnyReady && HasBody && !_busy;
+
+    private SendMessageRequest BuildRequest() => new()
+    {
+        Channel = _channel,
+        LeadId = LeadId,
+        AccountId = AccountId,
+        ContactId = ContactId,
+        OpportunityId = OpportunityId,
+        To = NullIfBlank(_to),
+        Subject = IsSms ? null : NullIfBlank(_subject),
+        Body = _body ?? string.Empty,
+        Html = IsSms ? null : NullIfBlank(_html),
+        ScheduledAtUtc = _schedule
+    };
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private async Task PreviewAsync()
+    {
+        _previewing = true;
+        _error = null;
+        try
+        {
+            _preview = await MessagingApi.PreviewAsync(BuildRequest());
+        }
+        catch (Exception ex)
+        {
+            _preview = null;
+            _error = ex.Message;
+        }
+        finally
+        {
+            _previewing = false;
+        }
+    }
+
+    private async Task SendAsync()
+    {
+        _sending = true;
+        _error = null;
+        try
+        {
+            _result = await MessagingApi.SendAsync(BuildRequest());
+            _preview = null;
+            _body = null;
+            _html = null;
+            _subject = null;
+            _schedule = null;
+            Toasts.Success("پیام ثبت شد و وضعیتش روی کارت این مخاطب لاگ می‌شود.");
+            if (OnSent.HasDelegate) await OnSent.InvokeAsync(_result);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (_busy) return;
+        _opened = false;
+        if (IsOpenChanged.HasDelegate) await IsOpenChanged.InvokeAsync(false);
+    }
+
+    private void GoSettings() => Nav.NavigateTo("/settings?tab=sms");
+}

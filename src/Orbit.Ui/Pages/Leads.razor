@@ -26,11 +26,20 @@
         </p>
     </div>
 
-    @if (Session.Can(Permissions.LeadsCreate))
-    {
-        <Btn Variant="primary" Icon="plus" OnClick="OpenCreateAsync">سرنخ جدید</Btn>
-    }
+    <div class="row">
+        @if (Session.Can(Permissions.MessagesSend))
+        {
+            <Btn Variant="outline" Icon="send" OnClick="OpenBulkAsync">ارسال گروهی</Btn>
+        }
+        @if (Session.Can(Permissions.LeadsCreate))
+        {
+            <Btn Variant="primary" Icon="plus" OnClick="OpenCreateAsync">سرنخ جدید</Btn>
+        }
+    </div>
 </div>
+
+<BulkMessageDialog @bind-IsOpen="_bulkOpen" Target="lead" Title="ارسال گروهی برای سرنخ‌ها"
+                   Options="_bulkOptions" OnSent="ReloadAllAsync" />
 
 <Tabs Items="_tabs" Active="@_tab" ActiveChanged="SetTabAsync" />
 
@@ -251,6 +260,8 @@ else
     private string? _error;
 
     private bool _formOpen;
+    private bool _bulkOpen;
+    private IReadOnlyList<BulkMessageDialog.Recipient> _bulkOptions = [];
     private bool _saving;
     private Guid? _editingId;
     private UpdateLeadRequest _form = NewForm();
@@ -500,6 +511,17 @@ else
         OwnerId = Guid.Empty,
         CurrencyCode = "IRR"
     };
+
+    private void OpenBulkAsync()
+    {
+        // The page offers what is on screen: a campaign to a filtered list is the whole point, and the
+        // server resolves who actually has a number once the send is confirmed.
+        _bulkOptions = _items
+            .Select(l => new BulkMessageDialog.Recipient(l.Id, l.FullName,
+                l.Phone ?? l.Email ?? l.CompanyName))
+            .ToList();
+        _bulkOpen = true;
+    }
 
     private async Task OpenCreateAsync()
     {

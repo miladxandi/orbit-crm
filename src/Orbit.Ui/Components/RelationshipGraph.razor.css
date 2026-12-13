@@ -1,0 +1,193 @@
+/*
+ * The relationship map. Everything visual is a token so the graph follows light/dark and the hybrid host the
+ * same way a card does; the only hard-coded numbers here are geometry (stroke widths, type sizes inside the
+ * SVG) because those belong to the drawing, not to the theme.
+ */
+
+.rg {
+    display: grid;
+    gap: var(--sp-3);
+}
+
+.rg-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    /* Persian labels are drawn inside the SVG, so the text runs RTL while the coordinates stay LTR. */
+    direction: rtl;
+    font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+    overflow: visible;
+}
+
+/* ---------- edges ---------- */
+
+.rg-edge {
+    stroke: var(--line-strong);
+    stroke-width: 2;
+    stroke-linecap: round;
+    transition: opacity 120ms ease, stroke-width 120ms ease;
+}
+
+.rg-edge--ring2 {
+    stroke-width: 1.4;
+    stroke-dasharray: 4 5;
+    opacity: 0.75;
+}
+
+.rg-role-PrimaryContact { stroke: var(--success); }
+.rg-role-DecisionMaker { stroke: var(--brand); }
+.rg-role-Champion { stroke: var(--brand); }
+.rg-role-TechnicalEvaluator { stroke: var(--info); }
+.rg-role-Procurement { stroke: var(--warning); }
+.rg-role-Influencer { stroke: var(--ink-soft); }
+.rg-role-User { stroke: var(--ink-soft); }
+.rg-role-Other { stroke: var(--muted); }
+
+.rg-edge.is-inactive {
+    stroke: var(--muted);
+    stroke-dasharray: 2 6;
+    opacity: 0.5;
+}
+
+.rg-edge.is-lit { stroke-width: 3.2; opacity: 1; }
+.rg-edge.is-dim { opacity: 0.16; }
+
+/* ---------- nodes ---------- */
+
+.rg-node {
+    cursor: pointer;
+    transition: opacity 120ms ease;
+}
+
+.rg-node.is-dim { opacity: 0.28; }
+.rg-node:focus { outline: none; }
+.rg-node:focus-visible .rg-shape { stroke: var(--brand); stroke-width: 3; }
+
+.rg-shape {
+    fill: var(--surface);
+    stroke: var(--line-strong);
+    stroke-width: 2;
+    transition: stroke 120ms ease, fill 120ms ease;
+}
+
+.rg-node--focus .rg-shape {
+    fill: var(--brand-fill);
+    stroke: var(--brand-fill);
+}
+
+.rg-node--contact .rg-shape { stroke: var(--brand-line); }
+.rg-node--account .rg-shape { stroke: var(--line-strong); }
+
+/* A near node carries its role in the ring colour, which is what the legend below explains. */
+.rg-ring-1.rg-role-DecisionMaker .rg-shape,
+.rg-ring-1.rg-role-Champion .rg-shape { stroke: var(--brand); }
+.rg-ring-1.rg-role-PrimaryContact .rg-shape { stroke: var(--success); }
+.rg-ring-1.rg-role-TechnicalEvaluator .rg-shape { stroke: var(--info); }
+.rg-ring-1.rg-role-Procurement .rg-shape { stroke: var(--warning); }
+.rg-ring-1.is-inactive .rg-shape { stroke: var(--muted); fill: var(--surface-hover); }
+.rg-ring-2 .rg-shape { fill: var(--surface-hover); }
+
+.rg-mark {
+    fill: var(--muted);
+    font-size: 12px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+}
+
+.rg-node--focus .rg-mark { fill: var(--on-brand); font-size: 15px; }
+
+.rg-name {
+    fill: var(--ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-anchor: middle;
+    /* A pale halo is what lets a label cross an edge or a neighbour's text and still be read — and it has to be
+       the card's own surface, not the page behind it, or the halo shows as a grey smear. */
+    paint-order: stroke fill;
+    stroke: var(--surface);
+    stroke-width: 3.5;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.rg-node--focus .rg-name { font-size: 14px; }
+
+.rg-coin {
+    fill: var(--success);
+    stroke: var(--surface);
+    stroke-width: 2;
+    pointer-events: none;
+}
+
+/* ---------- legend ---------- */
+
+.rg-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2) var(--sp-4);
+    font-size: var(--fs-xs);
+    color: var(--muted);
+}
+
+.rg-key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+}
+
+.rg-glyph {
+    width: 11px;
+    height: 11px;
+    border: 1.6px solid var(--line-strong);
+    background: var(--surface);
+}
+
+.rg-glyph--round { border-radius: var(--radius-pill); border-color: var(--brand-line); }
+.rg-glyph--square { border-radius: 3px; }
+
+.rg-coin-sample {
+    width: 9px;
+    height: 9px;
+    border-radius: var(--radius-pill);
+    background: var(--success);
+}
+
+.rg-line-sample {
+    width: 16px;
+    height: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--muted);
+}
+
+.rg-line-sample[data-role="PrimaryContact"] { background: var(--success); }
+.rg-line-sample[data-role="DecisionMaker"],
+.rg-line-sample[data-role="Champion"] { background: var(--brand); }
+.rg-line-sample[data-role="TechnicalEvaluator"] { background: var(--info); }
+.rg-line-sample[data-role="Procurement"] { background: var(--warning); }
+
+.rg-note {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+}
+
+.rg-note .icon { flex: none; margin-top: 1px; }
+
+.rg-skeleton { padding: var(--sp-2) 0; }
+
+@media (max-width: 833px) {
+    /* Below this the drawing is legible only if it keeps its own scale, so the figure scrolls sideways
+       instead of shrinking the type to nothing. */
+    .rg {
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+    }
+
+    .rg-svg { min-width: 560px; }
+    .rg-keys, .rg-note { min-width: 560px; }
+}

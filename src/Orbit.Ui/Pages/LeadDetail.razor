@@ -76,7 +76,7 @@ else
             }
             @if (Session.Can(Permissions.LeadsConvert) && !_lead.IsConverted)
             {
-                <Btn Variant="primary" Icon="check" OnClick="OpenConvert">تبدیل به مشتری</Btn>
+                <Btn Variant="primary" Icon="check" OnClick="OpenConvert">تبدیل سرنخ</Btn>
             }
             @if (Session.Can(Permissions.LeadsDelete) && !_lead.IsConverted)
             {
@@ -109,6 +109,10 @@ else
             @if (_lead.ConvertedOpportunityId is { } dealId)
             {
                 <a class="link" href="/deals/@dealId">فرصت فروش</a>
+            }
+            @if (_lead.ConvertedAccountId is null && _lead.ConvertedOpportunityId is not null)
+            {
+                <span class="small muted">مشتری ساخته نشده است؛ از صفحهٔ فرصت فروش می‌توانید آن را بسازید.</span>
             }
         </div>
     }
@@ -201,6 +205,16 @@ else
                     <Timeline Items="_timeline" EmptyBody="با ثبت تماس، یادداشت یا تغییر وضعیت، اینجا نمایش داده می‌شود." />
                 </ChildContent>
             </Card>
+
+            @if (Session.Can(Permissions.MessagesView))
+            {
+                <div style="margin-top:var(--sp-5)">
+                    <MessageHistory Title="پیامک‌ها و ایمیل‌ها"
+                                    LeadId="@_lead.Id"
+                                    DefaultTo="@(_lead.Phone ?? _lead.Email)"
+                                    RecipientName="@_lead.FullName" />
+                </div>
+            }
 
             <div style="margin-top:var(--sp-5)">
                 <Card Title="یادداشت‌ها" Subtitle="@($"""{OrbitFormat.Number(_notes.Count)} یادداشت""")">
@@ -344,10 +358,10 @@ else
         </Footer>
     </Modal>
 
-    <Modal IsOpen="_cvtOpen" Wide="true" Dismissable="@(!_converting)" Title="تبدیل سرنخ به مشتری" OnClose="CloseConvert">
+    <Modal IsOpen="_cvtOpen" Wide="true" Dismissable="@(!_converting)" Title="تبدیل سرنخ" OnClose="CloseConvert">
         <ChildContent>
             <div class="alert alert--info" role="status">
-                نام، تماس‌ها و ارزش سرنخ بدون ورود دوباره به رکورد مشتری و فرصت منتقل می‌شوند.
+                نام، تماس‌ها و ارزش سرنخ بدون ورود دوباره به رکوردهای ساخته‌شده منتقل می‌شوند.
             </div>
 
             <dl class="dl">
@@ -361,10 +375,16 @@ else
                 </dd>
             </dl>
 
-            <SwitchField Label="لینک به مشتری موجود" Hint="برای جلوگیری از ساخت مشتری تکراری."
-                         Value="@_linkExisting" ValueChanged="ToggleLinkExistingAsync" />
+            <SwitchField Label="ساخت مشتری" Value="@_cvtCustomer" ValueChanged="ToggleCustomerAsync"
+                         Hint="خاموش یعنی سرنخ فقط به فرصت فروش تبدیل می‌شود؛ مشتری را بعداً می‌توان از صفحهٔ فرصت ساخت." />
 
-            @if (_linkExisting)
+            @if (_cvtCustomer)
+            {
+                <SwitchField Label="لینک به مشتری موجود" Hint="برای جلوگیری از ساخت مشتری تکراری."
+                             Value="@_linkExisting" ValueChanged="ToggleLinkExistingAsync" />
+            }
+
+            @if (_cvtCustomer && _linkExisting)
             {
                 @if (_similarAccounts.Count > 0)
                 {
@@ -415,12 +435,21 @@ else
                 }
                 <p class="small" style="color:var(--danger)">@FieldError("Account")</p>
             }
-            else
+            else if (_cvtCustomer)
             {
                 <p class="small muted">
                     مشتری تازه با نام «@(_lead.CompanyName ?? _lead.FullName)» و وضعیت فعال ساخته می‌شود.
                 </p>
             }
+
+            @if (!_cvtCustomer)
+            {
+                <p class="small muted">
+                    مشتری ساخته نمی‌شود؛ یادداشت‌ها، تماس‌ها و فعالیت‌های سرنخ به فرصت فروش منتقل می‌شوند.
+                </p>
+            }
+
+            <p class="small" style="color:var(--danger)">@FieldError("Conversion")</p>
 
             <div class="divider"></div>
 
@@ -442,13 +471,16 @@ else
                                  ValueChanged="@(v => _cvtClose = v)" Hint="خالی یعنی ۳۰ روز آینده." />
             }
 
-            <SelectField TValue="RelationshipType" Label="نقش مخاطب در مشتری" Items="_relationshipOptions"
-                         Value="@_cvtRelationship" ValueChanged="@(v => _cvtRelationship = v)"
-                         TextField="@(r => OrbitLabels.RelationshipTypeLabel(r))" />
+            @if (_cvtCustomer)
+            {
+                <SelectField TValue="RelationshipType" Label="نقش مخاطب در مشتری" Items="_relationshipOptions"
+                             Value="@_cvtRelationship" ValueChanged="@(v => _cvtRelationship = v)"
+                             TextField="@(r => OrbitLabels.RelationshipTypeLabel(r))" />
 
-            <TextField Label="سمت مخاطب" MaxLength="120"
-                       Value="@_cvtJobTitle" ValueChanged="@(v => _cvtJobTitle = v)"
-                       Hint="خالی یعنی همان سمت ثبت‌شده در سرنخ." />
+                <TextField Label="سمت مخاطب" MaxLength="120"
+                           Value="@_cvtJobTitle" ValueChanged="@(v => _cvtJobTitle = v)"
+                           Hint="خالی یعنی همان سمت ثبت‌شده در سرنخ." />
+            }
 
             <TextAreaField Label="یادداشت فرصت" Rows="3" MaxLength="2000"
                            Value="@_cvtNotes" ValueChanged="@(v => _cvtNotes = v)" />
@@ -508,6 +540,7 @@ else
 
     private bool _cvtOpen;
     private bool _converting;
+    private bool _cvtCustomer = true;
     private bool _linkExisting;
     private Guid? _convertAccountId;
     private IReadOnlyList<AccountListItemDto> _similarAccounts = [];
@@ -885,6 +918,7 @@ else
         if (_lead is not { } lead) return;
 
         _fieldErrors.Clear();
+        _cvtCustomer = true;
         _linkExisting = false;
         _convertAccountId = null;
         _similarAccounts = [];
@@ -921,6 +955,14 @@ else
         {
             Toasts.Error(ex.Message);
         }
+    }
+
+    private void ToggleCustomerAsync(bool on)
+    {
+        _cvtCustomer = on;
+        _fieldErrors.Remove("Conversion");
+        // Linking to an existing customer only makes sense while a customer is part of the conversion.
+        if (!on) _linkExisting = false;
     }
 
     private async Task ToggleLinkExistingAsync(bool on)
@@ -970,7 +1012,9 @@ else
         if (_lead is not { } lead || _converting) return;
 
         _fieldErrors.Clear();
-        if (_linkExisting && _convertAccountId is null)
+        if (!_cvtCustomer && !_cvtOpportunity)
+            _fieldErrors["Conversion"] = "حداقل یکی از «ساخت مشتری» یا «ساخت فرصت فروش» را روشن کنید.";
+        if (_cvtCustomer && _linkExisting && _convertAccountId is null)
             _fieldErrors["Account"] = "برای پیوند دادن، یک مشتری را از فهرست انتخاب کنید.";
         if (_cvtOpportunity && string.IsNullOrWhiteSpace(_cvtTitle))
             _fieldErrors["OpportunityTitle"] = "عنوان فرصت را وارد کنید.";
@@ -981,8 +1025,9 @@ else
         {
             var result = await LeadApi.ConvertAsync(lead.Id, new ConvertLeadRequest
             {
+                CreateCustomer = _cvtCustomer,
                 CreateOpportunity = _cvtOpportunity,
-                AccountId = _linkExisting ? _convertAccountId : null,
+                AccountId = _cvtCustomer && _linkExisting ? _convertAccountId : null,
                 ContactId = lead.ContactId,
                 RelationshipType = _cvtRelationship,
                 JobTitle = _cvtJobTitle,
@@ -992,13 +1037,18 @@ else
                 Notes = _cvtNotes
             });
 
-            Toasts.Success(
-                $"""سرنخ به مشتری «{result.AccountName}» تبدیل شد؛ {OrbitFormat.Number(result.NotesMoved)} یادداشت و {OrbitFormat.Number(result.ActivitiesMoved)} فعالیت منتقل گردید.""");
+            var moved =
+                $"{OrbitFormat.Number(result.NotesMoved)} یادداشت و {OrbitFormat.Number(result.ActivitiesMoved)} فعالیت منتقل گردید.";
+            Toasts.Success(result.AccountId is null
+                ? $"سرنخ به فرصت فروش «{result.OpportunityTitle}» تبدیل شد؛ {moved}"
+                : $"سرنخ به مشتری «{result.AccountName}» تبدیل شد؛ {moved}");
 
             _cvtOpen = false;
             Nav.NavigateTo(result.OpportunityId is { } dealId
                 ? $"/deals/{dealId}"
-                : $"/customers/{result.AccountId}");
+                : result.AccountId is { } accountId
+                    ? $"/customers/{accountId}"
+                    : $"/leads/{lead.Id}");
         }
         catch (Exception ex)
         {

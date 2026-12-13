@@ -246,3 +246,52 @@ public record ContactDto(
     DateTime? UpdatedAtUtc);
 
 public record ContactTabCounts(int All, int KeyContacts, int RecentlyAdded);
+
+/// <summary>What a node of the relationship map is. The map always alternates: company → person → company.</summary>
+public enum NetworkNodeKind
+{
+    Account = 1,
+    Contact = 2
+}
+
+/// <summary>
+/// One node of the relationship map. <c>Links</c> is the degree inside the drawing — except on the focus node,
+/// where it is every relationship row that exists, capped or not, so the record in the middle is never made to
+/// look smaller than it is.
+/// </summary>
+public record NetworkNodeDto(
+    Guid Id,
+    NetworkNodeKind Kind,
+    string Name,
+    /// <summary>Job title for a person, industry for a company.</summary>
+    string? Detail,
+    bool IsFocus,
+    bool IsPrimary,
+    bool CanApproveBudget,
+    /// <summary>The role this node plays next to the focus record; null on the far ring, where the role belongs to the link that got us there.</summary>
+    RelationshipType? Role,
+    RelationshipStatus Status,
+    int Links);
+
+/// <summary>A link between two nodes, carrying what the relationship row knows about it.</summary>
+public record NetworkEdgeDto(
+    Guid From,
+    Guid To,
+    RelationshipType Role,
+    RelationshipStatus Status,
+    /// <summary>The title written on the link, which is per company and not per person.</summary>
+    string? JobTitle);
+
+/// <summary>
+/// The two hops around one record: its direct links, plus the records on the far side of each of those links.
+/// The second ring is the entire reason this shape exists — it is where a warm path to a company we already
+/// sell to shows up, and a far node reached from two near nodes is the strongest signal in the map.
+/// </summary>
+public record RelationshipNetworkDto(
+    Guid FocusId,
+    NetworkNodeKind FocusKind,
+    IReadOnlyList<NetworkNodeDto> Nodes,
+    IReadOnlyList<NetworkEdgeDto> Edges,
+    /// <summary>Rows the size caps dropped, from either ring, so a page can admit the map is not the whole truth.
+    /// Records outside the viewer's scope are not counted here — they are simply absent.</summary>
+    int Omitted);

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 using Orbit.Api.Filters;
 using Orbit.Application.Common;
+using Orbit.Infrastructure;
 
 namespace Orbit.Api.Mcp;
 
@@ -27,9 +29,68 @@ public static class OrbitMcpSetup
     public static bool IsEnabled(IConfiguration configuration)
         => configuration.GetValue("Orbit:Mcp:Enabled", true);
 
+    /// <summary>Every tool class the server exposes, scanned once for the demo guard below.</summary>
+    private static readonly Type[] ToolTypes =
+    [
+        typeof(SessionTools),
+        typeof(LeadTools),
+        typeof(AccountTools),
+        typeof(DealTools),
+        typeof(ActivityTools),
+        typeof(InsightTools),
+        typeof(TeamTools),
+        typeof(TelefonchyTools),
+        typeof(MessagingTools)
+    ];
+
+    /// <summary>
+    /// The tool names that change something, taken from the <c>ReadOnly</c> the tools already declare.
+    /// <para>
+    /// An MCP call arrives as POST to one endpoint, so the demo guard that works on HTTP verbs cannot tell
+    /// <c>orbit_list_leads</c> from <c>orbit_create_lead</c> apart — and refusing every POST would turn the
+    /// whole server unreadable. The annotation is what the tool author already knew, so the answer is read
+    /// from the attribute instead of from a list that would drift.
+    /// </para>
+    /// </summary>
+    public static IReadOnlySet<string> WriteTools { get; } = CollectWriteTools();
+
+    /// <summary>
+    /// Every name the server is built to answer <c>tools/list</c> with. Read from the same annotations, so the
+    /// list a test can compare against what actually reached the container: a <c>WithTools</c> call that binds
+    /// to the overload taking an *instance* registers none of them and the server never mentions it.
+    /// </summary>
+    public static IReadOnlySet<string> ToolNames { get; } = CollectToolNames();
+
+    private static IEnumerable<(MethodInfo Method, McpServerToolAttribute Attribute)> AnnotatedTools()
+    {
+        const BindingFlags members = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+
+        return ToolTypes
+            .SelectMany(type => type.GetMethods(members))
+            .Select(method => (method, attribute: method.GetCustomAttribute<McpServerToolAttribute>()))
+            .Where(pair => pair.attribute is not null)
+            .Select(pair => (pair.method, attribute: pair.attribute!));
+    }
+
+    private static HashSet<string> CollectWriteTools()
+        => AnnotatedTools()
+            .Where(pair => pair.Attribute is { ReadOnly: false })
+            .Select(pair => pair.Attribute.Name ?? pair.Method.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static HashSet<string> CollectToolNames()
+        => AnnotatedTools()
+            .Select(pair => pair.Attribute.Name ?? pair.Method.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
     public static IServiceCollection AddOrbitMcp(this IServiceCollection services, IConfiguration configuration)
     {
         if (!IsEnabled(configuration)) return services;
+
+        // Built from the same configuration DI will hand out, so the flag agrees with the rest of the process.
+        // It is read here rather than resolved because a request filter is composed during registration, before
+        // the provider exists.
+        var demo = new DemoMode(configuration);
 
         // HttpCurrentUser reads the principal off the ambient request, and the tool classes are built per
         // invocation, so the accessor has to be registered even where MVC has not already done it.
@@ -62,22 +123,35 @@ public static class OrbitMcpSetup
             // MapMcp is the streamable-HTTP endpoint, so the HTTP transport has to be registered for it;
             // WithTools on its own only wires the tool list.
             .WithHttpTransport()
-            .WithTools([
-                typeof(SessionTools),
-                typeof(LeadTools),
-                typeof(AccountTools),
-                typeof(DealTools),
-                typeof(ActivityTools),
-                typeof(InsightTools),
-                typeof(TeamTools),
-                typeof(TelefonchyTools)
-            ], OrbitMcpJson.Options)
+            // The cast is load-bearing. `ToolTypes` is a Type[], and Type[] is also a perfect fit for the
+            // generic `WithTools<TToolType>(builder, TToolType instance, options)` overload, which treats its
+            // argument as an object holding [McpServerTool] methods — of a System.Type array there are none. That
+            // binding is silent: the server starts, answers initialize, and reports no tools handler at all.
+            // An array literal, which has no natural type to bind, was what the call took before.
+            .WithTools((IEnumerable<Type>)ToolTypes, OrbitMcpJson.Options)
             // Without this, a rejected argument or a business rule reaches the client as
             // "An error occurred invoking 'orbit_list_leads'." and the caller can only guess. The three
             // exceptions the services throw all carry a human-readable reason, so they are passed through
             // as the tool error text; anything unexpected is left to the SDK, which logs it.
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, context) =>
             {
+                // Ahead of the tool itself: a demo must not dial an SMS provider on the way to a refusal,
+                // and here the tool name is known without running any of its argument checks.
+                if (demo.Enabled && request.Params?.Name is { } tool && WriteTools.Contains(tool))
+                {
+                    return new ModelContextProtocol.Protocol.CallToolResult
+                    {
+                        IsError = true,
+                        Content =
+                        [
+                            new ModelContextProtocol.Protocol.TextContentBlock
+                            {
+                                Text = $"{DemoMode.RefusalCode}: {demo.Notice}"
+                            }
+                        ]
+                    };
+                }
+
                 try
                 {
                     return await next(request, context);

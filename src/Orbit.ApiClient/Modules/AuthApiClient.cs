@@ -20,6 +20,29 @@ public sealed class AuthApiClient(OrbitHttpClient api, ITokenStore tokens, AuthE
 {
     private const string Root = "api/auth";
 
+    // Memoized on purpose: whether a deployment is a demo cannot change while a client is running, and the
+    // login screen, the shell banner and every failed write ask the same question.
+    private Task<AuthInfoDto>? info;
+
+    /// <summary>
+    /// Whether the server is a demo. Never throws: an API old enough to lack the endpoint, or a network that
+    /// is down at the worst moment, only costs the visitor the demo notice — not the ability to sign in.
+    /// </summary>
+    public Task<AuthInfoDto> InfoAsync(CancellationToken ct = default)
+        => info ??= ProbeAsync(ct);
+
+    private async Task<AuthInfoDto> ProbeAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await api.GetAsync<AuthInfoDto>($"{Root}/info", ct);
+        }
+        catch (Exception)
+        {
+            return new AuthInfoDto(false, null);
+        }
+    }
+
     public async Task<LoginResponseDto> LoginAsync(LoginRequest request, string ipAddress,
         CancellationToken ct = default)
     {
@@ -27,6 +50,7 @@ public sealed class AuthApiClient(OrbitHttpClient api, ITokenStore tokens, AuthE
         {
             request.UserNameOrEmail,
             request.Password,
+            request.DemoRole,
             Client = string.IsNullOrWhiteSpace(request.Client) ? options.ClientName : request.Client
         };
 

@@ -35,6 +35,23 @@ builder.Services.AddScoped<ITokenStore>(sp => new DelegatingTokenStore(
 
 builder.Services.AddOrbitUi();
 
+// The error tracker, in step with the block in src/Orbit.Api/Program.cs — change both. Glitchtip speaks the
+// Sentry wire protocol, so the stock SDK is the client; an empty DSN leaves it disabled.
+builder.UseSentry(sentry =>
+{
+    sentry.Dsn = builder.Configuration["Orbit:Sentry:Dsn"] ?? string.Empty;
+    sentry.DefaultTags["component"] = "web";
+    sentry.TracesSampleRate = null;
+    sentry.AutoSessionTracking = false;
+    sentry.MinimumEventLevel = LogLevel.None;
+    sentry.MinimumBreadcrumbLevel = LogLevel.Information;
+    sentry.MaxBreadcrumbs = 40;
+    sentry.SendDefaultPii = false;
+});
+
+// What a circuit does with an exception no page caught lives in Components/Root.razor: the boundary there is
+// the one that reports it, because it is also the component that has to render something in its place.
+
 var app = builder.Build();
 
 if (!app.Environment.IsDevelopment())

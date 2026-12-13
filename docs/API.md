@@ -18,7 +18,8 @@ JWT access token plus a rotating refresh token. There is **no cookie**: the acce
 
 | Step | Endpoint | Body / header |
 |---|---|---|
-| Sign in | `POST /api/auth/login` | `{"userNameOrEmail","password","client"}` — `client` is a hint: `"web"` (default) keeps the full `Orbit:Auth:AccessTokenMinutes`, `"mobile"`, `"maui"` or `"app"` is capped at 60 minutes by `AuthService` |
+| Deployment | `GET /api/auth/info` | anonymous, no body — `{"demo":true,"demoNotice":"…"}` while `IS_DEMO=on`, `{"demo":false,"demoNotice":null}` otherwise (§1.2) |
+| Sign in | `POST /api/auth/login` | `{"userNameOrEmail","password","client","demoRole"}` — `client` is a hint: `"web"` (default) keeps the full `Orbit:Auth:AccessTokenMinutes`, `"mobile"`, `"maui"` or `"app"` is capped at 60 minutes by `AuthService`; `demoRole` is read only in a demo (§1.2) |
 | Rotate | `POST /api/auth/refresh` | `{"refreshToken"}` |
 | Sign out | `POST /api/auth/logout` | `{"refreshToken"}`, requires a valid access token |
 | Who am I | `GET /api/auth/me` | `Authorization: Bearer <token>` |
@@ -66,7 +67,7 @@ Issued in **Settings → کلیدهای API** (`settings.manage`), or over the A
 |---|---|---|
 | List | `GET /api/settings/api-keys` | safe to read: only the prefix, the owner and the usage stamp |
 | Create | `POST /api/settings/api-keys` | `{"name","expiresInDays"}` — `expiresInDays` omitted or `null` keeps the key open-ended; the response is the **only** place the raw key appears |
-| Revoke | `DELETE /api/settings/api-keys/{id}` | takes effect on the next request, not after the cache window |
+| Revoke | `DELETE /api/settings/api-keys/{id}` | takes effect on the next request, not after the cache window — on **that** instance. The cache is in-process, so with several API nodes a revoked key keeps working on the others for up to 60 s (DEPLOYMENT §3.1) |
 
 ```bash
 curl -sS -X POST http://localhost:5080/api/settings/api-keys \
@@ -110,22 +111,87 @@ partitioned per API key, per signed-in user, and per client IP:
 Over budget answers **429** with a `Retry-After: 60` header and a Persian problem body. The limits are
 deliberately far above normal use: they exist to stop a runaway integration, not to shape the product.
 
+## 1.2 Demo mode (`IS_DEMO=on`)
+
+A showroom deployment: every screen open, nothing saved. One variable turns it on — `IS_DEMO` in the
+environment or `Orbit:Demo:Enabled` in configuration, read once per process by `DemoMode`. Anything that is
+not `on` / `1` / `true` / `yes` / `y` / `da` / `بله` (spaces and case ignored) leaves a normal deployment, so a
+typo cannot disable a real workspace's writes. [DEPLOYMENT.md](file:///D:/Projects/.NET/Orbit/docs/DEPLOYMENT.md)
+§6.1 ships the compose stack.
+
+| Situation | Answer |
+|---|---|
+| `GET /api/auth/info` | `{"demo":true,"demoNotice":"این نسخه نمایشی است؛ در نسخه دمو هیچ چیز تغییر نمی‌کند."}` — anonymous, and the only piece of server configuration a signed-out client may ask for. `{"demo":false,"demoNotice":null}` otherwise |
+| any `POST` / `PUT` / `PATCH` / `DELETE` | **400** `{"status":400,"title":"نسخه نمایشی","detail":"این نسخه نمایشی است؛…","code":"demo_readonly","errors":null}` |
+| `POST /api/auth/login`, `/refresh`, `/logout` | normal answers — signing in is the one write a demo performs |
+| a write that reaches a service in process | the same sentence and the same code, with `"title":"قانون کسب‌وکار"` |
+| an MCP write tool | `isError: true` whose text begins `demo_readonly:` |
+
+Three independent doors enforce it, and they answer with one tag so a client never learns that one interface
+behaves differently from another:
+
+- `DemoReadOnlyFilter` (`IResourceFilter`) refuses the unsafe verbs **before model binding**, so no service is
+  constructed, no provider is dialled and no record is half-written.
+- `DemoWriteGuardInterceptor` (`SaveChangesInterceptor`) refuses any save that would change a row — which is
+  what catches an in-process caller, a worker, or a write that arrives through a door the verb filter does not
+  see. Only `RefreshToken` rows are exempt, for the session a visitor is handed.
+- the MCP call filter refuses by **tool name**, because every tool call is one `POST /api/mcp` and a verb
+  cannot tell `orbit_list_leads` from `orbit_create_lead`. The names come from `OrbitMcpSetup.WriteTools`,
+  collected from each tool's own `ReadOnly` annotation rather than from a list that would drift.
+
+Only persistence is refused. `GET`, `HEAD` and `OPTIONS` are untouched, and so are the forms, dialogs,
+pickers, boards and exports a visitor is meant to click through. Endpoints that take a body and still change
+nothing opt out with `[DemoWritesAllowed]`: the three auth commands, and `POST /api/messaging/preview`, which
+counts billed SMS parts without writing a row.
+
+A demo visitor needs no credential. While the switch is on, `AuthService.LoginAsync` skips the password
+entirely: a name matching an active account opens **that** account — so typing `admin`, or a teammate's name,
+still shows that person's workspace — and anything else opens the seat named by `demoRole`, where
+`administrator` and `manager` are themselves and any other value is a sales representative. The three seeded
+sales seats own different slices of the data, which is how a presenter shows the same screens under three data
+scopes. An empty demo database is the one thing a visitor can be told about, and it is a deployment mistake:
+«این پایگاه داده برای نسخه نمایشی آماده نشده است؛ با مدیر سیستم تماس بگیرید.»
+
+Nothing else survives a demo: `AuditSaveChangesInterceptor` returns early while the switch is on, so a refused
+write leaves no trace and the dataset carries only its own curated history; and the outbound workers — webhook
+dispatcher, both messaging queues and their status poll, the exchange-rate timer, the telefonchy sync — do not
+run, so a demo cannot spend SMS credit or push events at a real receiver.
+
+Every demo database also ships one **published** API key, `orbit_DEMOreadonly4f8b2c1a9e7d6053b2c1d4e7f0a3b6c9`
+(«کلید نمایشی — فقط خواندنی»), so an AI client can be aimed at `/api/mcp` in front of an audience. It is
+read-only because the switch refuses every write, not because of its grants: a key is always as wide as the
+account that owns it (§1.1), and this one belongs to the seeded administrator.
+
 ## 2. Error envelope
 
 `ApiErrorFilter` (registered globally in `Program.cs`) turns exceptions into one shape:
 
 ```json
-{ "status": 404, "title": "رکورد پیدا نشد", "detail": "Lead با کلید 3f1c… پیدا نشد.", "errors": null }
+{ "status": 404, "title": "رکورد پیدا نشد", "detail": "Lead با کلید 3f1c… پیدا نشد.", "code": "not_found", "errors": null }
 ```
 
-| Exception | HTTP | `title` (Persian) | Raised by |
-|---|---|---|---|
-| `ForbiddenException` | 403 | `دسترسی مجاز نیست` | `ServiceBase.Require`, `RequireAccess`, failed login |
-| `NotFoundException` | 404 | `رکورد پیدا نشد` | `ServiceBase.RequireVisible` — missing **or outside your data scope** |
-| `DomainRuleException` | 400 | `قانون کسب‌وکار` | business rules (duplicate name, lost reason required, bad extension, …) |
-| `InvalidOperationException` | 400 | `عملیات نامعتبر` | invalid state transitions |
-| `ArgumentException` | 400 | `ورودی نامعتبر` | bad arguments |
-| anything else | 500 | `خطای غیرمنتظره` | logged server-side; the stack trace never reaches the client |
+| Exception | HTTP | `title` (Persian) | `code` | Raised by |
+|---|---|---|---|---|
+| `ForbiddenException` | 403 | `دسترسی مجاز نیست` | `forbidden` | `ServiceBase.Require`, `RequireAccess`, failed login |
+| `NotFoundException` | 404 | `رکورد پیدا نشد` | `not_found` | `ServiceBase.RequireVisible` — missing **or outside your data scope** |
+| `DomainRuleException` | 400 | `قانون کسب‌وکار` | the code it was thrown with: `rule_violation`, `demo_readonly`, … | business rules (duplicate name, lost reason required, bad extension, …) |
+| `BusinessRuleException` | 400 | `عملیات نامعتبر` | `invalid_operation` | a rule that refuses an action in the current state (derives from `InvalidOperationException`) |
+| `ArgumentException` | 400 | `ورودی نامعتبر` | `bad_request` | bad arguments — answered with a fixed sentence, see below |
+| anything else | 500 | `خطای غیرمنتظره` | `internal_error` | logged and reported to the error tracker; the stack trace never reaches the client |
+
+A `detail` is always a sentence some code wrote for the person at the screen. Text a library wrote for a
+developer — an EF execution-strategy instruction, a parameter name, a JSON reader's position — never leaves the
+server: it goes to the log and to the error tracker (`Orbit__Sentry__Dsn`, see `docs/DEPLOYMENT.md`) instead,
+and the caller gets the generic line for its status. That is why `ArgumentException` answers with a fixed
+sentence while `BusinessRuleException` passes its own through.
+
+The same rule holds one hop later, on the client side. When a request never reaches the API — a refused port, an
+unresolvable host, a gateway replying with HTML — `OrbitHttpClient` raises its own `ApiException` carrying
+`ارتباط با سرور برقرار نشد…` rather than the transport's English sentence, and the actual reason goes to the log.
+
+The `title` and `detail` are prose a translator may reword; the `code` is the part a client branches on.
+`Orbit.ApiClient` reads it back (§1.2, `ApiErrorMapper`) and puts it on the exception it re-throws, so a page
+sees the same tag the service would have thrown in process.
 
 Two paths are **not** this shape:
 
@@ -215,7 +281,7 @@ inside the service.
 | POST | `/api/leads/{id}/assign` | `leads.assign` [attr+svc] | Hand the lead to another representative (`{"ownerId": "..."}`) |
 | POST | `/api/leads/{id}/status` | `leads.edit` [attr+svc] | `{"status": "Qualified"}` |
 | POST | `/api/leads/{id}/follow-up` | `leads.edit` [attr+svc] | `{"followUpAtUtc": "..."}` (null clears) |
-| POST | `/api/leads/{id}/convert` | `leads.convert` [attr+svc] | Create customer/person/relationship/deal, re-own notes-calls-tasks, close the lead |
+| POST | `/api/leads/{id}/convert` | `leads.convert` [attr+svc] | `createCustomer` (default true) and `createOpportunity` (default true) pick what is built — customer + person + relationship + deal, customer only, or deal only (the customer can be made later from that deal); at least one must be true. Notes-calls-tasks follow the customer, or the deal when there is none, and the lead is closed |
 
 ### Accounts (customers) — `/api/accounts`
 
@@ -254,6 +320,18 @@ Note: `accounts.assign` does not exist — assignment is gated by `accounts.edit
 | DELETE | `/api/relationships/{id}` | `relationships.manage` | End a link; refused while the person sits in a buying committee |
 | GET | `/api/relationships/by-account/{accountId}` | `accounts.view` | People behind a company, primary first |
 | GET | `/api/relationships/by-contact/{contactId}` | `contacts.view` | Companies a person is linked to |
+| GET | `/api/relationships/map/account/{accountId}` | `accounts.view` | Two hops around a company: its people, then the other companies those people sit at |
+| GET | `/api/relationships/map/contact/{contactId}` | `contacts.view` | Two hops around a person: their companies, then the other people linked to each of them |
+
+The two `map` routes answer a question the flat lists cannot: *is there already a warm path here*. They return
+`{ focusId, focusKind, nodes[], edges[], omitted }`, where every node carries `kind` (`account` or `contact`),
+`role`, `status`, `isPrimary`, `canApproveBudget` and its `links` inside the returned graph, and every edge carries
+the role and job title written on the relationship row. A record reached from two different nodes comes back as
+**one** node with two edges — that crossing is the point of the response, and duplicating it would read as two
+companies. Both routes stay inside the caller's data scope in the second hop as well: a company or a person the
+caller cannot open is absent from the response entirely rather than marked invisible, since either would confirm
+that the record exists. Rings are capped so the drawing stays legible (14 near rows, 4 far links per near node,
+26 far nodes); `omitted` counts the rows a cap dropped, and an uncapped record returns `omitted: 0`.
 
 ### Opportunities (deals) — `/api/opportunities`
 
@@ -269,6 +347,7 @@ Note: `accounts.assign` does not exist — assignment is gated by `accounts.edit
 | POST | `/api/opportunities/{id}/stage` | `deals.edit` [attr] + `deals.close` [svc] when the target stage is won; a lost stage needs `lostReason` | Move the deal |
 | POST | `/api/opportunities/{id}/next-step` | `deals.edit` | `{"nextAction","nextActionDateUtc"}`; rejected once closed |
 | POST | `/api/opportunities/{id}/committee` | `deals.edit` | Overwrite the whole buying committee |
+| POST | `/api/opportunities/{id}/convert` | `deals.edit` [attr+svc], plus `accounts.create`/`contacts.create` [svc] when it makes records | Gives a deal that has no customer one, in one transaction: creates the account from the deal's lead (or links the `accountId` you name), attaches the deal's people to it and re-points the deal's notes, calls, tasks and timeline. A deal that already has a customer is refused unless `accountId` names another one |
 
 ### Calls — `/api/calls`
 
@@ -449,6 +528,65 @@ The `secret` is generated per workspace (`telefonchy_settings.WebhookSecret`). S
 `Orbit:Integrations:PublicBaseUrl` to the HTTPS address Telefonchy can reach, or the status endpoint
 returns the hook paths without a host.
 
+### Messaging (sms.ir + Resend) — `/api/messaging`
+
+SMS leaves through **sms.ir**, email through **Resend** (`src/Orbit.Infrastructure/Messaging/*`). The two
+providers are opposite in kind and the design follows that: sms.ir offers no status webhook, so a worker
+polls the operator once a minute; Resend offers no status endpoint, so an email row moves **only** when its
+signed webhook arrives. Nothing about delivery is ever inferred from a successful POST.
+
+| Method | Path | Permission | Purpose |
+|---|---|---|---|
+| GET | `/api/messaging/status` | `settings.manage` | Both providers: enabled flags, base URLs, sending line, from/reply-to, webhook id + url, last provider error. Keys are **write-only** — a response carries a `••••last4` hint, never a secret |
+| PUT | `/api/messaging/settings` | `settings.manage` | Save the configuration. A blank `smsApiKey` / `emailApiKey` keeps the stored key and a value replaces it; `syncEmailWebhook` asks for the receiver to be (re)created in the same call |
+| POST | `/api/messaging/test/sms` | `settings.manage` | `GET /v1/line` with the stored key and confirm it owns the configured line. Sends nothing |
+| POST | `/api/messaging/test/email` | `settings.manage` | `GET /domains` with the stored key and list what is verified for sending |
+| POST | `/api/messaging/settings/webhook` | `settings.manage` | `POST /webhooks` on Resend for `<public>/api/messaging/resend/webhook` and store the `whsec_` secret it mints. That response is the only place the secret exists |
+| GET | `/api/messaging/webhook-route` | `settings.manage` | The path the provider must reach, for pasting into the Resend panel |
+| GET | `/api/messaging/availability` | `messages.view` | What a composer may offer: which channels work, the sender in use, what is missing. No credential material |
+| POST | `/api/messaging/preview` | `messages.view` | Recipients, characters and billed SMS parts for a draft. Writes nothing; an empty target is fine, segmenting is a property of the text |
+| POST | `/api/messaging/send` | `messages.send` | One message to one record (`leadId` / `accountId` / `contactId` / `opportunityId`), or to `to` when an address is typed. One recipient in a `POST /v1/send/bulk`, or `POST /emails` |
+| POST | `/api/messaging/send/bulk` | `messages.send` | A campaign: one body, up to 100 recipients. Bare `recipients` are read only when no record id is sent (a campaign either belongs to the CRM or it does not). Every addressed recipient still becomes its own row |
+| GET | `/api/messaging` | `messages.view` | Paged history, newest first. Filters: `channel`, `state`, `onlyFinal`, `onlyOpen`, `batchId`, `leadId`, `accountId`, `contactId`, `opportunityId`, `fromUtc`, `toUtc`, plus `q` over address, name, subject and body; sort ∈ `createdAt`, `state`, `channel`, `recipient`, `deliveredAt`, `cost` |
+| GET | `/api/messaging/counters` | `messages.view` | The same filter reduced to per-state totals and cost. Not paged — which is why a card can state how many messages exist rather than how many rows fit on screen |
+| GET | `/api/messaging/{id}` | `messages.view` | One message: the whole body and HTML, then every provider report in order |
+| POST | `/api/messaging/{id}/refresh` | `messages.view` | `GET /v1/send/{messageId}` now instead of waiting for the next worker pass. For an email there is nothing to ask, so it re-reads what the webhook already delivered |
+| POST | `/api/messaging/{id}/cancel` | `messages.send` | Withdraw a send that has not gone out: a queued pack is deleted with `DELETE /v1/send/scheduled/{packId}` and the credit returns. An email already handed to Resend is refused, as is anything final |
+
+States run `Queued → Scheduled | Submitted → Pending → Delivered → Opened`, or end in `Undeliverable`,
+`Failed`, `Cancelled`. `MessageStates.IsFinal` is what tells the UI to stop offering a refresh, and every row
+also keeps the provider's own vocabulary (`providerStateCode`, `providerStateName`) so a report can be read
+without guessing what Orbit made of it.
+
+**Paragraphs are content.** The text is normalized once, on the way in: three or more blank lines collapse to
+one break, but a single blank line survives into the stored body *and* into the string the provider is
+handed — there is no second version. sms.ir bills UCS-2 (70 characters a part, 67 once a message splits),
+which is what Persian costs.
+
+**One message, one card entry.** Each row owns exactly one `Activity` (`ActivityType.Sms` / `ActivityType.Email`)
+on every record it was addressed to, rewritten as the state advances. A timeline reads «پیامک نگین — تحویل
+شد», not four lines about the same SMS. A send to a lead also lands on the customer and the person behind it,
+so the history is there whichever card is opened.
+
+`messages.view` and `messages.send` are separate because a team is usually allowed to read what colleagues
+sent well before it is allowed to send; both ship in the seeded representative and manager roles. Data scope
+applies to reads and to the owner a send is filed under.
+
+### Resend webhook — `POST /api/messaging/resend/webhook`
+
+Anonymous by necessity — the provider has no Orbit token — and authenticated instead by the Svix signature:
+`svix-id`, `svix-timestamp` and `svix-signature` are verified over the raw bytes with the stored `whsec_` key
+before a single field is read. That is also why the body is streamed rather than model-bound: a binder
+re-serializes the JSON and the signature stops matching.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/api/messaging/resend/webhook` | Svix signature | `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`, `email.opened`, `email.clicked` — the eight events Orbit subscribes to, matched to their row by `email_id` |
+
+Every answer is 200 — accepted, duplicate, unverified or unknown — because a receiver that 4xxs on a bad
+signature tells an attacker which headers parsed, and makes Resend retry a forged delivery forever. Pushes
+dedupe on `resend:{svix-id}`, and a body over 128 KB is refused with 413.
+
 ### Outbound webhooks — `/api/settings/webhooks`
 
 Orbit POSTs CRM changes to an HTTPS address you register on **Settings → وب‌هوک‌ها**
@@ -582,7 +720,7 @@ deletes produced **no** queued line, because those changes are not in the allow-
 ### MCP server — `/api/mcp`
 
 Not a REST controller: one POST route speaking JSON-RPC 2.0 (MCP Streamable HTTP) that exposes the same
-application services the controllers call, as 58 model-facing tools. Same bearer token, same permission
+application services the controllers call, as 69 model-facing tools. Same bearer token, same permission
 codes, same data scope — see §6 for the tools, the request shape and the client configuration.
 
 | Method | Path | Auth | Purpose |
@@ -668,6 +806,29 @@ curl -s -X POST "http://localhost:5080$CDR_HOOK" -H 'Content-Type: application/j
   -d '{"route":"cdr","data":{"call_id":"48123","cuid":"curl-demo-1","type":"incoming","status":"ANSWERED","call_source":"09120000000","call_dest":"02112345678","exten":"101","created_at":"1404-09-14 10:35:16","ended_at":"1404-09-14 10:38:15","time_wait":"5","time_talk":"124","file_id":"98765"}}'
 ```
 
+```bash
+# 9) Messaging: what a composer may offer, then a preview and a send. The \n\n in body are real paragraph
+#    breaks — they reach the provider exactly as typed, and the preview counts the billed SMS parts.
+curl -s http://localhost:5080/api/messaging/availability -H "Authorization: Bearer $ACCESS"
+curl -s -X POST http://localhost:5080/api/messaging/preview \
+  -H "Authorization: Bearer $ACCESS" -H 'Content-Type: application/json' \
+  -d "{\"channel\":\"Sms\",\"leadId\":\"$LEAD_ID\",\"body\":\"سلام لیلا\n\nپیشنهاد ما فعال است.\n\nبا احترام، تیم اوربیت\"}"
+curl -s -X POST http://localhost:5080/api/messaging/send \
+  -H "Authorization: Bearer $ACCESS" -H 'Content-Type: application/json' \
+  -d "{\"channel\":\"Sms\",\"leadId\":\"$LEAD_ID\",\"body\":\"سلام لیلا\n\nپیشنهاد ما فعال است.\"}"
+
+#    An email takes subject + html next to the plain text; markup outside the allowed tag set is dropped.
+curl -s -X POST http://localhost:5080/api/messaging/send \
+  -H "Authorization: Bearer $ACCESS" -H 'Content-Type: application/json' \
+  -d "{\"channel\":\"Email\",\"leadId\":\"$LEAD_ID\",\"subject\":\"گزارش ماهانه\",\"body\":\"سلام لیلا\n\nگزارش پیوست است.\",\"html\":\"<p>سلام لیلا</p><p>گزارش <strong>پیوست</strong> است.</p>\"}"
+
+# 10) The delivery log of one person, and the counters a card subtitle is built from.
+curl -s -G http://localhost:5080/api/messaging -H "Authorization: Bearer $ACCESS" \
+  --data-urlencode "leadId=$LEAD_ID" --data-urlencode 'sort=createdAt' --data-urlencode 'dir=desc'
+curl -s -G http://localhost:5080/api/messaging/counters -H "Authorization: Bearer $ACCESS" \
+  --data-urlencode "leadId=$LEAD_ID"
+```
+
 The `sed` extractions above assume one field per line: a pretty-printed or reordered body needs `jq`
 instead. The REST examples in this section were written from the controllers, not replayed — see
 `docs/TESTING.md` for what the automated suite covers. The MCP calls in §6 are the exception: both
@@ -734,22 +895,25 @@ travel as their **names** (`"status": "Qualified"`) and Persian is not escaped
 resolver stays attached, plus `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` and
 `JsonIgnoreCondition.WhenWritingNull`).
 
-### Tools (58)
+### Tools (69)
 
 | Group | Tools | Source |
 |---|---|---|
 | Session | `orbit_whoami`, `orbit_search` | `SessionTools.cs` |
-| Leads | `orbit_list_leads`, `orbit_get_lead`, `orbit_create_lead`, `orbit_update_lead`, `orbit_set_lead_status`, `orbit_assign_lead`, `orbit_set_lead_followup`, `orbit_convert_lead` | `LeadTools.cs` |
+| Leads | `orbit_list_leads`, `orbit_get_lead`, `orbit_create_lead`, `orbit_update_lead`, `orbit_set_lead_status`, `orbit_assign_lead`, `orbit_set_lead_followup`, `orbit_convert_lead` (`createCustomer` / `createOpportunity` pick customer + deal, customer only, or deal only) | `LeadTools.cs` |
 | Customers & people | `orbit_list_customers`, `orbit_get_customer`, `orbit_find_similar_customers`, `orbit_create_customer`, `orbit_update_customer`, `orbit_assign_customer`, `orbit_list_people`, `orbit_get_person`, `orbit_create_person`, `orbit_update_person` | `AccountTools.cs` |
-| Deals | `orbit_list_deals`, `orbit_get_deal`, `orbit_pipeline_board`, `orbit_create_deal`, `orbit_update_deal`, `orbit_move_deal_stage`, `orbit_set_deal_next_step` | `DealTools.cs` |
+| Deals | `orbit_list_deals`, `orbit_get_deal`, `orbit_pipeline_board`, `orbit_create_deal`, `orbit_update_deal`, `orbit_move_deal_stage`, `orbit_set_deal_next_step`, `orbit_convert_deal_to_customer` | `DealTools.cs` |
 | Calls, tasks, notes | `orbit_call_agenda`, `orbit_list_calls`, `orbit_schedule_call`, `orbit_complete_call`, `orbit_cancel_call`, `orbit_list_tasks`, `orbit_create_task`, `orbit_complete_task`, `orbit_list_notes`, `orbit_add_note`, `orbit_timeline`, `orbit_activity_feed` | `ActivityTools.cs` |
 | Reports | `orbit_dashboard`, `orbit_report_summary`, `orbit_report_leads_by_source`, `orbit_report_deals_by_stage`, `orbit_report_team_performance`, `orbit_report_call_activity`, `orbit_report_funnel`, `orbit_report_won_lost` | `InsightTools.cs` |
 | Team & reference | `orbit_team_members`, `orbit_audit_log`, `orbit_list_stages`, `orbit_list_sources`, `orbit_money_context`, `orbit_workspace_settings` | `TeamTools.cs` |
 | Cloud phone (read-only) | `orbit_phone_status`, `orbit_phone_overview`, `orbit_phone_calls`, `orbit_phone_voicemails`, `orbit_phone_sync` | `TelefonchyTools.cs` |
+| Messaging | `orbit_messaging_availability`, `orbit_preview_message`, `orbit_send_message`, `orbit_send_campaign`, `orbit_list_messages`, `orbit_message_counters`, `orbit_get_message`, `orbit_refresh_message`, `orbit_cancel_message`, `orbit_messaging_status` | `MessagingTools.cs` |
 
-36 are annotated `readOnlyHint: true`; 22 write. Deliberately absent: **no delete tool** of any kind, no user
-management, no attachments, and no click-to-dial or on-demand transcript — a model gets the phone data but
-cannot place a call or spend provider credit on analysis.
+42 are annotated `readOnlyHint: true`; 27 write. Deliberately absent: **no delete tool** of any kind, no user
+management, no attachments, no click-to-dial or on-demand transcript — a model gets the phone data but
+cannot place a call or spend provider credit on analysis. There is also **no tool that writes a provider
+credential**: `orbit_messaging_status` reads the configuration with masked keys, and the sms.ir / Resend keys
+are entered on Settings by a human.
 
 **Argument handling** (`OrbitMcpTools`): list tools default to 10 rows and clamp at 50; enum, GUID and
 date-time arguments are parsed by name with an explicit error listing the allowed values

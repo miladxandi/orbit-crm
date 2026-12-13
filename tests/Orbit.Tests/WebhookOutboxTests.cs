@@ -224,10 +224,16 @@ public sealed class WebhookOutboxTests : IAsyncLifetime
     {
         await Subscribe(WebhookEvents.LeadCreated);
 
-        using var tx = await _h.Db.Database.BeginTransactionAsync();
-        NewLead("سرنخ لغو شده");
-        await _h.Db.SaveChangesAsync();
-        await tx.RollbackAsync();
+        // Handed to the strategy exactly as ServiceBase.InTransactionAsync hands a real write to it: outside
+        // that unit, a retrying strategy refuses the transaction, and the audit interceptor's own query inside
+        // SaveChanges is the first thing to notice. This is the same bug the lead conversion had.
+        await _h.Db.Database.CreateExecutionStrategy().ExecuteAsync(async token =>
+        {
+            await using var tx = await _h.Db.Database.BeginTransactionAsync(token);
+            NewLead("سرنخ لغو شده");
+            await _h.Db.SaveChangesAsync(token);
+            await tx.RollbackAsync(token);
+        }, CancellationToken.None);
 
         Assert.Empty(_h.RawDeliveries());
         Assert.Equal(0, await _h.Db.Leads.CountAsync(x => x.FullName == "سرنخ لغو شده"));

@@ -27,6 +27,23 @@ public static class DeviceSettings
 
     public static void SaveUrl(string url) => Preferences.Set(UrlKey, url.TrimEnd('/'));
 
+    /// <summary>What both editors say when a typed address is not a web server.</summary>
+    public const string InvalidUrlNotice = "نشانی باید با http:// یا https:// شروع شود.";
+
+    /// <summary>
+    /// The single rule a typed address has to pass, shared by the login card and /device so neither can accept
+    /// something the other rejects. Null means "not a server address". The trailing slash is stripped on the way
+    /// in, matching ReadUrl, because the client puts its own slash back before every api/ path.
+    /// </summary>
+    public static string? Normalize(string? url)
+    {
+        var text = (url ?? string.Empty).Trim();
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)) return null;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return null;
+
+        return uri.AbsoluteUri.TrimEnd('/');
+    }
+
     /// <summary>
     /// Builds before 2026-12-07 used the emulator/loopback address as the default on every platform, and /device
     /// prefilled it, so phones saved a host that cannot exist outside a developer machine. Only those two exact

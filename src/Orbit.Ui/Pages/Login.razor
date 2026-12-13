@@ -23,42 +23,152 @@
             <div class="alert alert--danger" role="alert">@_failure</div>
         }
 
+        @* Everything a visitor is shown here is also what the server will answer when they try to write, so the
+           two never disagree about what the demo is. The sentence comes from the API, not from this page. *@
+        @if (_demo)
+        {
+            <div class="alert alert--info auth-demo-note" role="note">
+                <Icon Name="eye" Size="16" />
+                <span>این نسخه نمایشی است. با هر نام کاربری و گذرواژه‌ای وارد شوید؛ @_notice</span>
+            </div>
+        }
+
         <form class="auth-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
-            <TextField Label="نام کاربری یا ایمیل" @bind-Value="@_userName" Required="true"
-                       HtmlType="text" Placeholder="مثلاً admin" AutoComplete="username" />
+            <TextField Label="نام کاربری یا ایمیل" @bind-Value="@_userName" Required="@(!_demo)"
+                       HtmlType="text" Placeholder="@(_demo ? "مثلاً مدیر فروش" : "مثلاً admin")"
+                       AutoComplete="username" />
 
-            <TextField Label="گذرواژه" @bind-Value="@_password" Required="true" HtmlType="password"
-                       Placeholder="گذرواژه حساب شما" AutoComplete="current-password" OnEnter="SubmitAsync" />
+            @if (_demo)
+            {
+                <div class="auth-roles" role="group" aria-label="نقشی که می‌خواهید ببینید">
+                    @foreach (var role in DemoRoles)
+                    {
+                        <button type="button" class="auth-role @(role.Key == _demoRole ? "is-active" : "")"
+                                title="@role.Hint" @onclick="() => _demoRole = role.Key">@role.Label</button>
+                    }
+                </div>
+            }
 
-            <Btn Type="submit" Variant="primary" Block="true" Busy="_busy">ورود</Btn>
+            <TextField Label="@(_demo ? "گذرواژه (بررسی نمی‌شود)" : "گذرواژه")" @bind-Value="@_password"
+                       Required="@(!_demo)" HtmlType="password"
+                       Placeholder="@(_demo ? "هر چیزی تایپ کنید" : "گذرواژه حساب شما")"
+                       AutoComplete="current-password" OnEnter="SubmitAsync" />
+
+            <Btn Type="submit" Variant="primary" Block="true" Busy="_busy">@(_demo ? "ورود به نمایش" : "ورود")</Btn>
         </form>
 
         <p class="auth-foot">
-            اگر گذرواژه خود را فراموش کرده‌اید، با مدیر سیستم تماس بگیرید.
+            @if (_demo)
+            {
+                <text>فرم‌ها، پنجره‌ها و گزارش‌ها را کامل باز کنید؛ فقط ثبت، ویرایش و حذف فعال نیست.</text>
+            }
+            else
+            {
+                <text>اگر گذرواژه خود را فراموش کرده‌اید، با مدیر سیستم تماس بگیرید.</text>
+            }
         </p>
 
-        @* A phone can be pointed at any server, so it says which one before the first failed attempt. *@
+        @* A phone or desktop install picks its own server, and it says which one before the first failed
+           attempt. Turning the default off opens the field; saving re-points the client right here, so the
+           next «ورود» goes to that address without closing the app. *@
         @if (Host.IsNativeApp)
         {
-            <p class="auth-server">
-                <span>سرور: <span class="auth-server-url" dir="ltr">@Host.ApiBaseUrl</span></span>
-                <a href="/device">تغییر نشانی</a>
-            </p>
+            <div class="auth-server">
+                <SwitchField Label="سرور پیش‌فرض" Hint="@Host.DefaultApiBaseUrl" Value="@(!_custom)"
+                             ValueChanged="OnDefaultAsync" />
+
+                @if (_custom)
+                {
+                    <TextField Label="نشانی سرور" @bind-Value="@_serverUrl" HtmlType="text"
+                               Placeholder="http://192.168.1.20:5080" OnEnter="SaveServerAsync"
+                               Hint="نشانی دقیق همان آدرسی است که نسخه وب با آن کار می‌کند." />
+
+                    <Btn Variant="outline" Block="true" OnClick="SaveServerAsync">ذخیره و اتصال</Btn>
+                }
+                else
+                {
+                    <p class="auth-server-current">
+                        سرور: <span class="auth-server-url" dir="ltr">@Host.ApiBaseUrl</span>
+                    </p>
+                }
+
+                @if (_serverError is not null)
+                {
+                    <div class="alert alert--danger" role="alert">@_serverError</div>
+                }
+            </div>
         }
     </div>
 </div>
 
 @code {
+    /// <summary>
+    /// The three seats a demo visitor can ask for. They are the seeded accounts of the demo team, each of
+    /// which owns a different slice of the data, so switching role is how a viewer sees the same list through
+    /// a representative's eyes and through a manager's.
+    /// </summary>
+    private static readonly (string Key, string Label, string Hint)[] DemoRoles =
+    [
+        ("administrator", "مدیر سیستم", "همه داده‌ها، تنظیمات و تیم"),
+        ("manager", "مدیر فروش", "داده‌های تیم خودش و کارشناسانش"),
+        ("representative", "کارشناس فروش", "فقط سرنخ‌ها و پرونده‌های خودش")
+    ];
+
     private string _userName = "";
     private string _password = "";
     private string? _failure;
     private bool _busy;
+    private bool _custom;
+    private string _serverUrl = "";
+    private string? _serverError;
+    private bool _demo;
+    private string? _notice;
+    private string _demoRole = "representative";
 
-    protected override Task OnInitializedAsync()
+    protected override async Task OnInitializedAsync()
     {
         // Someone with a live session has no business on this page.
         if (Session.IsSignedIn) Nav.NavigateTo("/");
-        return Task.CompletedTask;
+
+        if (Host.IsNativeApp)
+        {
+            _custom = !Host.UsesDefaultServer;
+            _serverUrl = Host.ApiBaseUrl ?? "";
+        }
+
+        var info = await Session.InfoAsync();
+        _demo = info.Demo;
+        _notice = info.DemoNotice;
+    }
+
+    /// <summary>Back to the shipped server is a setting change, not a draft, so it is applied on the spot.</summary>
+    private async Task OnDefaultAsync(bool isDefault)
+    {
+        _custom = !isDefault;
+        _serverError = null;
+
+        if (isDefault)
+        {
+            _serverError = await Host.UseDefaultServerAsync();
+            _serverUrl = Host.ApiBaseUrl ?? _serverUrl;
+            _password = "";
+            if (_serverError is null) Toasts.Info("سرور پیش‌فرض دوباره فعال شد.");
+        }
+    }
+
+    private async Task SaveServerAsync()
+    {
+        _serverError = await Host.UseServerAsync(_serverUrl);
+        if (_serverError is not null) return;
+
+        _serverUrl = Host.ApiBaseUrl ?? _serverUrl.Trim();
+        _custom = !Host.UsesDefaultServer;
+        // Whatever was typed belongs to whichever server was set before, so the field starts empty again.
+        _password = "";
+
+        Toasts.Success(_custom
+            ? $"سرور روی {_serverUrl} تنظیم شد. دوباره وارد شوید."
+            : "همین نشانی از قبل سرور پیش‌فرض این نسخه است.");
     }
 
     private async Task SubmitAsync()
@@ -66,7 +176,8 @@
         if (_busy) return;
 
         _failure = null;
-        if (string.IsNullOrWhiteSpace(_userName) || string.IsNullOrWhiteSpace(_password))
+        _serverError = null;
+        if (!_demo && (string.IsNullOrWhiteSpace(_userName) || string.IsNullOrWhiteSpace(_password)))
         {
             _failure = "نام کاربری و گذرواژه را وارد کنید.";
             return;
@@ -79,6 +190,7 @@
             {
                 UserNameOrEmail = _userName.Trim(),
                 Password = _password,
+                DemoRole = _demo ? _demoRole : null,
                 Client = "web"
             }, ipAddress: "");
 

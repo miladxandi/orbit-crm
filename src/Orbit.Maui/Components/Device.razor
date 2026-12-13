@@ -2,6 +2,7 @@
 @namespace Orbit.Maui.Components.Pages
 @layout EmptyLayout
 @inject ToastService Toasts
+@inject IAppHost Host
 
 <PageTitle>تنظیمات اتصال</PageTitle>
 
@@ -26,7 +27,7 @@
             else if (DeviceSettings.IsConfigured)
             {
                 <div class="alert alert--info">
-                    فعلاً <span class="orbit-num">@DeviceSettings.ReadUrl()</span> ذخیره شده است. پس از تغییر، یک بار برنامه را ببندید و باز کنید.
+                    فعلاً <span class="orbit-num">@DeviceSettings.ReadUrl()</span> ذخیره شده است.
                 </div>
             }
 
@@ -42,17 +43,14 @@
     private string _url = DeviceSettings.ReadUrl();
     private string? _error;
 
-    private Task SaveAsync()
+    private async Task SaveAsync()
     {
-        if (!Uri.TryCreate(_url.Trim(), UriKind.Absolute, out var uri) || !uri.Scheme.StartsWith("http"))
-        {
-            _error = "نشانی باید با http:// یا https:// شروع شود.";
-            return Task.CompletedTask;
-        }
+        // The login card edits the same setting, and both go through the host so the running client
+        // follows immediately instead of waiting for a cold start.
+        _error = await Host.UseServerAsync(_url);
+        if (_error is not null) return;
 
-        DeviceSettings.SaveUrl(uri.AbsoluteUri);
         _url = DeviceSettings.ReadUrl();
-        Toasts.Success("نشانی سرور ذخیره شد. برنامه را یک بار ببندید و دوباره باز کنید.");
-        return Task.CompletedTask;
+        Toasts.Success("نشانی سرور ذخیره شد. ورود بعدی به همین سرور فرستاده می‌شود.");
     }
 }

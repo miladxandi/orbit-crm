@@ -32,7 +32,7 @@
 </head>
 
 <body>
-    <Routes @rendermode="RenderMode" />
+    <Root @rendermode="RenderMode" />
 
     <script src="_framework/blazor.web.js"></script>
     <script src="/_content/Orbit.Ui/js/orbit-ui.js"></script>
@@ -47,6 +47,10 @@
     /// <summary>
     /// No prerender: the session lives in the browser, so the first render that matters is the circuit
     /// one, where JS interop works and a page can read a token before it asks the API for anything.
+    /// <para>
+    /// The mode is declared on the root component and not on anything that takes child content: a render-mode
+    /// boundary serializes its parameters, and a RenderFragment cannot be serialized.
+    /// </para>
     /// </summary>
     private static readonly InteractiveServerRenderMode RenderMode = new(prerender: false);
 }

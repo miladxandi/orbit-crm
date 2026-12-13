@@ -1,0 +1,15 @@
+.bulk-picker {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    max-block-size: 20rem;
+    overflow-y: auto;
+    padding: var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.bulk-picker :global(.check) {
+    align-items: flex-start;
+}

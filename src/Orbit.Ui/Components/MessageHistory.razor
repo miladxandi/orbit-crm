@@ -1,0 +1,411 @@
+@namespace Orbit.Ui.Components
+@inject IMessagingService MessagingApi
+@inject ToastService Toasts
+@inject OrbitSession Session
+
+@*
+    The delivery log the operator asked for: every message to this person, with every status report the
+    provider ever gave about it. The list arrives already carrying the state label, because the wording is
+    part of the product — «ارسال شد» and «تحویل شد» are two different facts and the card must never blur them.
+*@
+<Card Title="@Title" Subtitle="@SubtitleText" Padded="false">
+    <Actions>
+        <Btn Variant="ghost" Size="sm" Icon="refresh" Busy="@_loading" OnClick="LoadAsync">تازه‌سازی</Btn>
+        @if (Session.Can(Permissions.MessagesSend))
+        {
+            <Btn Variant="primary" Size="sm" Icon="send" OnClick="OpenComposer">پیام جدید</Btn>
+        }
+    </Actions>
+    <ChildContent>
+        @if (_loading && _rows.Count == 0)
+        {
+            <div class="card-pad col">
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+                <span class="skeleton skeleton-line"></span>
+            </div>
+        }
+        else if (_error is { Length: > 0 } error && _rows.Count == 0)
+        {
+            <div class="card-pad">
+                <StatePanel Icon="alert" Title="تاریخچهٔ پیام‌ها باز نشد" Body="@error">
+                    <Actions>
+                        <Btn Variant="primary" Icon="refresh" Busy="@_loading" OnClick="LoadAsync">تلاش دوباره</Btn>
+                    </Actions>
+                </StatePanel>
+            </div>
+        }
+        else if (_rows.Count == 0)
+        {
+            <div class="card-pad">
+                <StatePanel Icon="message" Title="هنوز پیامی ارسال نشده"
+                            Body="با «پیام جدید» می‌توانید پیامک یا ایمیل بفرستید؛ وضعیت تحویلش همین‌جا لاگ می‌شود.">
+                    <Actions>
+                        @if (Session.Can(Permissions.MessagesSend))
+                        {
+                            <Btn Variant="primary" Size="sm" Icon="send" OnClick="OpenComposer">پیام جدید</Btn>
+                        }
+                    </Actions>
+                </StatePanel>
+            </div>
+        }
+        else
+        {
+            <div class="card-pad">
+                @if (_error is { Length: > 0 } refreshError)
+                {
+                    <div class="alert alert--danger">@refreshError</div>
+                }
+                <div class="record-list">
+                    @foreach (var row in _rows)
+                    {
+                        <div class="record-card">
+                            <div class="record-card-head">
+                                <span class="record-card-title">
+                                    <Badge Tone="@StateTone(row.State)" Label="@row.StateLabel" />
+                                    <span class="tiny muted">@ChannelCaption(row.Channel)</span>
+                                    @if (row.RecipientName is { Length: > 0 } name)
+                                    {
+                                        <span class="tiny muted">· @name</span>
+                                    }
+                                </span>
+                                <div class="row">
+                                    @if (CanRefresh(row))
+                                    {
+                                        <Btn Variant="ghost" Size="sm" Icon="refresh" Title="پرسش وضعیت از سرویس"
+                                             Busy="@(_busyFor == row.Id)"
+                                             OnClick="@(() => RefreshAsync(row))"></Btn>
+                                    }
+                                    @if (row.State == MessageState.Scheduled)
+                                    {
+                                        <Btn Variant="ghost" Size="sm" Icon="close" Title="لغو ارسال زمان‌بندی‌شده"
+                                             Busy="@(_busyFor == row.Id)"
+                                             OnClick="@(() => CancelAsync(row))"></Btn>
+                                    }
+                                    <Btn Variant="ghost" Size="sm" Icon="eye" Title="گزارش وضعیت"
+                                         Busy="@(_detailLoading == row.Id)"
+                                         OnClick="@(() => ToggleDetailsAsync(row))"></Btn>
+                                </div>
+                            </div>
+
+                            <p class="msg-excerpt" style="margin:0">@row.Excerpt</p>
+
+                            <div class="record-card-meta">
+                                <span class="tiny muted" dir="ltr">@row.Recipient</span>
+                                <span class="tiny muted">ثبت: <DateText Utc="@row.CreatedAtUtc" ShowTime="true" /></span>
+                                @if (row.ScheduledAtUtc is { } scheduled)
+                                {
+                                    <span class="tiny muted">ارسال در: <DateText Utc="@scheduled" ShowTime="true" /></span>
+                                }
+                                @if (row.SubmittedAtUtc is { } submitted)
+                                {
+                                    <span class="tiny muted">ارسال شد: <DateText Utc="@submitted" ShowTime="true" /></span>
+                                }
+                                @if (row.DeliveredAtUtc is { } delivered)
+                                {
+                                    <span class="tiny muted">تحویل شد: <DateText Utc="@delivered" ShowTime="true" /></span>
+                                }
+                                @if (row.SegmentCount > 1)
+                                {
+                                    <Badge Tone="Tone.Warning"
+                                           Label="@($"{OrbitFormat.Digits(row.SegmentCount.ToString())} پیامک")" />
+                                }
+                                @if (row.Sender is { Length: > 0 } sender)
+                                {
+                                    <span class="tiny muted" dir="ltr">از: @sender</span>
+                                }
+                                @if (row.ProviderStateName is { Length: > 0 } providerState)
+                                {
+                                    <span class="tiny muted">سرویس: @providerState</span>
+                                }
+                                @if (row.EventCount > 0)
+                                {
+                                    <span class="tiny muted">
+                                        @OrbitFormat.Digits(row.EventCount.ToString()) گزارش وضعیت
+                                    </span>
+                                }
+                                @if (row.OwnerName is { Length: > 0 } owner)
+                                {
+                                    <span class="tiny muted">فرستندهٔ داخلی: @owner</span>
+                                }
+                            </div>
+
+                            @if (row.LastError is { Length: > 0 } lastError)
+                            {
+                                <div class="alert alert--warning">@lastError</div>
+                            }
+
+                            @if (_openFor == row.Id && _details.TryGetValue(row.Id, out var pending))
+                            {
+                                <div class="msg-detail">
+                                    <div class="msg-body" dir="auto">@pending.Body</div>
+
+                                    @if (pending.Html is { Length: > 0 } html)
+                                    {
+                                        <details>
+                                            <summary class="tiny muted">کد HTML ارسال‌شده</summary>
+                                            <pre dir="ltr" class="msg-code">@html</pre>
+                                        </details>
+                                    }
+
+                                    @if (pending.Events.Count == 0)
+                                    {
+                                        <p class="tiny muted" style="margin:0">
+                                            هنوز گزارش وضعیتی از سرویس نرسیده است. پیامک‌ها هر دقیقه پرس‌وجو
+                                            می‌شوند؛ ایمیل فقط با وب‌هوکِ امضاشده جلو می‌رود.
+                                        </p>
+                                    }
+
+                                    @if (pending.Events.Count > 0)
+                                    {
+                                        <ul class="msg-events">
+                                            @foreach (var evt in pending.Events)
+                                            {
+                                                <li>
+                                                    <Badge Tone="@StateTone(evt.State)" Label="@evt.StateLabel" />
+                                                    <span class="tiny">@evt.EventName</span>
+                                                    <span class="tiny muted">
+                                                        <DateText Utc="@evt.OccurredAtUtc" ShowTime="true" />
+                                                    </span>
+                                                    @if (evt.Detail is { Length: > 0 } evtDetail)
+                                                    {
+                                                        <span class="tiny muted">· @evtDetail</span>
+                                                    }
+                                                </li>
+                                            }
+                                        </ul>
+                                    }
+                                </div>
+                            }
+                            else if (_openFor == row.Id)
+                            {
+                                <div class="tiny muted">در حال خواندن گزارش وضعیت…</div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                @if (_hasMore)
+                {
+                    <div class="row" style="justify-content:center;margin-block-start:var(--sp-3)">
+                        <Btn Variant="outline" Size="sm" Icon="chevron-down" Busy="@_loading"
+                             OnClick="LoadMoreAsync">پیام‌های قدیمی‌تر</Btn>
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <p class="tiny muted" style="margin:0">@Notice</p>
+    </Footer>
+</Card>
+
+<MessageComposer @bind-IsOpen="_composerOpen" Channel="@_composerChannel"
+                 LeadId="@LeadId" AccountId="@AccountId" ContactId="@ContactId" OpportunityId="@OpportunityId"
+                 DefaultTo="@DefaultTo" RecipientName="@RecipientName" OnSent="OnSentAsync" />
+
+@code {
+    [Parameter] public Guid? LeadId { get; set; }
+    [Parameter] public Guid? AccountId { get; set; }
+    [Parameter] public Guid? ContactId { get; set; }
+    [Parameter] public Guid? OpportunityId { get; set; }
+
+    [Parameter] public string Title { get; set; } = "پیام‌ها";
+
+    /// <summary>Optional override. Left empty, the card states its own totals — the host pages carry no
+    /// message collection on their record DTOs, and adding one just to label a card would be wasteful.</summary>
+    [Parameter] public string? Subtitle { get; set; }
+
+    /// <summary>Pre-filled recipient in the composer: the number or address this card is about.</summary>
+    [Parameter] public string? DefaultTo { get; set; }
+
+    [Parameter] public string? RecipientName { get; set; }
+
+    /// <summary>Says under the list how this particular record gets its status reports.</summary>
+    [Parameter] public string Notice { get; set; } =
+        "پیامک‌ها هر دقیقه از sms.ir پرس‌وجو می‌شوند؛ وضعیت ایمیل فقط از وب‌هوکِ امضاشدهٔ Resend می‌آید.";
+
+    [Parameter] public int PageSize { get; set; } = 15;
+
+    private readonly List<OutboundMessageDto> _rows = [];
+    private readonly Dictionary<Guid, OutboundMessageDetailDto> _details = [];
+
+    private bool _loading;
+    private bool _composerOpen;
+    private Guid? _busyFor;
+    private Guid? _detailLoading;
+    private Guid? _openFor;
+    private string? _error;
+    private int _page = 1;
+    private bool _hasMore;
+    private MessageChannel _composerChannel = MessageChannel.Sms;
+    private MessageCountersDto? _counters;
+
+    private string? SubtitleText => Subtitle ?? (_counters is null
+        ? null
+        : $"{OrbitFormat.Number(_counters.Total)} پیام · {OrbitFormat.Number(_counters.Delivered)} تحویل شده");
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private MessageFilters BuildFilters() => new()
+    {
+        Page = _page,
+        PageSize = PageSize,
+        LeadId = LeadId,
+        AccountId = AccountId,
+        ContactId = ContactId,
+        OpportunityId = OpportunityId
+    };
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        _page = 1;
+        try
+        {
+            var result = await MessagingApi.ListAsync(BuildFilters());
+            _rows.Clear();
+            _details.Clear();
+            _openFor = null;
+            _rows.AddRange(result.Items);
+            _hasMore = result.HasNext;
+            // Separate call on purpose: the list is paged, the counters are not, so the card can say how many
+            // messages exist in total rather than how many rows happen to fit on screen.
+            _counters = await MessagingApi.CountersAsync(BuildFilters());
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadMoreAsync()
+    {
+        _page++;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var result = await MessagingApi.ListAsync(BuildFilters());
+            _rows.AddRange(result.Items);
+            _hasMore = result.HasNext;
+        }
+        catch (Exception ex)
+        {
+            _page--;
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    /// <summary>
+    /// Only an SMS can be asked again: Resend publishes no status endpoint, so refreshing an email would
+    /// merely re-read whatever its webhook already delivered.
+    /// </summary>
+    private static bool CanRefresh(OutboundMessageDto row) =>
+        row.Channel == MessageChannel.Sms && !row.IsFinal;
+
+    private async Task RefreshAsync(OutboundMessageDto row)
+    {
+        _busyFor = row.Id;
+        _error = null;
+        try
+        {
+            var detail = await MessagingApi.RefreshStatusAsync(row.Id);
+            Replace(row, detail.Message);
+            _details[row.Id] = detail;
+            if (_openFor is null) _openFor = row.Id;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busyFor = null;
+        }
+    }
+
+    private async Task CancelAsync(OutboundMessageDto row)
+    {
+        _busyFor = row.Id;
+        _error = null;
+        try
+        {
+            var cancelled = await MessagingApi.CancelAsync(row.Id);
+            Replace(row, cancelled);
+            Toasts.Success("ارسال زمان‌بندی‌شده لغو شد.");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busyFor = null;
+        }
+    }
+
+    private async Task ToggleDetailsAsync(OutboundMessageDto row)
+    {
+        if (_openFor == row.Id)
+        {
+            _openFor = null;
+            return;
+        }
+
+        _openFor = row.Id;
+        if (_details.ContainsKey(row.Id)) return;
+
+        _detailLoading = row.Id;
+        try
+        {
+            _details[row.Id] = await MessagingApi.GetAsync(row.Id);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _detailLoading = null;
+        }
+    }
+
+    private void Replace(OutboundMessageDto old, OutboundMessageDto fresh)
+    {
+        // Identity, not value equality: the row is a record, so a refresh that changes only UpdatedAtUtc must
+        // still land on the row the operator clicked.
+        var at = _rows.FindIndex(r => r.Id == fresh.Id);
+        if (at >= 0) _rows[at] = fresh;
+    }
+
+    private void OpenComposer() => _composerOpen = true;
+
+    private async Task OnSentAsync(SendMessageResultDto result)
+    {
+        if (result.Messages.Count > 0) _composerChannel = result.Messages[0].Channel;
+        await LoadAsync();
+    }
+
+    private static string ChannelCaption(MessageChannel channel) =>
+        channel == MessageChannel.Sms ? "پیامک" : "ایمیل";
+
+    private static Tone StateTone(MessageState state) => state switch
+    {
+        MessageState.Delivered or MessageState.Opened => Tone.Success,
+        MessageState.Undeliverable or MessageState.Failed => Tone.Danger,
+        MessageState.Cancelled => Tone.Neutral,
+        MessageState.Scheduled => Tone.Info,
+        MessageState.Queued => Tone.Warning,
+        _ => Tone.Brand
+    };
+}

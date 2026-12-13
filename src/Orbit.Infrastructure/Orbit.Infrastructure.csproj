@@ -17,6 +17,11 @@
     </PackageReference>
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
     <PackageReference Include="MySql.EntityFrameworkCore" Version="10.0.12" />
+    <!-- EF Core 10.0.16 still floats Microsoft.Bcl.Cryptography down to 10.0.2, which GHSA-jhxf-6qff-p2jg
+         lists as vulnerable. This is the project that owns that dependency chain, so the pin belongs here:
+         it flows into every host that references Infrastructure, and the self-contained linux bundle ships
+         whatever this graph resolves to. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="$(OrbitLibsSdk)" />
   </ItemGroup>
 
   <ItemGroup>

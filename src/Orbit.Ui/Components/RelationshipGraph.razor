@@ -1,0 +1,308 @@
+@namespace Orbit.Ui.Components
+
+@* The relationship map: a node per record and a line per relationship row, drawn as plain SVG so it needs no
+   chart library, survives the Android WebView host, and takes its colours from the same tokens as the shell.
+   The layout is deterministic — a sector of the circle is allocated to each near node in proportion to how much
+   hangs off it — so the same data always draws in the same place and nobody loses their mental map on refresh.
+   The second ring is the reason this exists: it is where a person who already sits at another of our companies
+   becomes visible. *@
+
+@if (Network is null)
+{
+    <div class="rg-skeleton" aria-hidden="true">
+        <span class="skeleton" style="width:100%;height:280px;border-radius:var(--radius-lg)"></span>
+    </div>
+}
+else if (Ring(0) <= 0)
+{
+    <StatePanel Icon="customers" Title="هنوز ارتباطی برای ترسیم نیست"
+                Body="با اتصال یک مخاطب به این شرکت، نقشه پر می‌شود." />
+}
+else
+{
+    <div class="rg">
+        <svg class="rg-svg" viewBox="0 0 @Width @Height" role="img" aria-label="@Summary">
+            <g class="rg-edges">
+                @foreach (var edge in _edges)
+                {
+                    <line class="@EdgeClass(edge)" x1="@Fmt(edge.From.X)" y1="@Fmt(edge.From.Y)"
+                          x2="@Fmt(edge.To.X)" y2="@Fmt(edge.To.Y)" />
+                }
+            </g>
+
+            <g class="rg-nodes">
+                @foreach (var node in _nodes)
+                {
+                    <g class="@NodeClass(node)" tabindex="0" aria-label="@Hint(node)"
+                       @onclick="() => Open(node)" @onkeydown="ev => OnKey(ev, node)"
+                       @onmouseenter="() => Focus(node)" @onmouseleave="Blur"
+                       @onfocus="() => Focus(node)" @onblur="Blur">
+                        @if (node.IsCompany)
+                        {
+                            <rect class="rg-shape" x="@Fmt(node.X - node.Size)" y="@Fmt(node.Y - node.Size)"
+                                  width="@Fmt(node.Size * 2)" height="@Fmt(node.Size * 2)"
+                                  rx="@Fmt(node.Size * 0.4)" />
+                        }
+                        else
+                        {
+                            <circle class="rg-shape" cx="@Fmt(node.X)" cy="@Fmt(node.Y)" r="@Fmt(node.Size)" />
+                        }
+
+                        <text class="rg-mark" x="@Fmt(node.X)" y="@Fmt(node.Y)">@node.Initials</text>
+                        <text class="rg-name" x="@Fmt(node.X)" y="@Fmt(node.Y + node.Size + 16)">@node.Label</text>
+
+                        @if (node.Data.CanApproveBudget)
+                        {
+                            <circle class="rg-coin" cx="@Fmt(node.X + node.Size * 0.74)"
+                                    cy="@Fmt(node.Y - node.Size * 0.74)" r="5.5" />
+                        }
+                    </g>
+                }
+            </g>
+        </svg>
+
+        <div class="rg-keys">
+            <span class="rg-key"><i class="rg-glyph rg-glyph--round"></i>مخاطب</span>
+            <span class="rg-key"><i class="rg-glyph rg-glyph--square"></i>شرکت</span>
+            <span class="rg-key"><i class="rg-coin-sample"></i>اختیار بودجه</span>
+            @foreach (var role in Roles)
+            {
+                <span class="rg-key"><i class="rg-line-sample" data-role="@role"></i>@OrbitLabels.RelationshipTypeLabel(role)</span>
+            }
+        </div>
+
+        @if (Network.Omitted > 0)
+        {
+            <p class="rg-note">
+                <Icon Name="info" />
+                <span>@OrbitFormat.Number(Network.Omitted) ارتباط دیگر هم وجود دارد، اما برای خوانا ماندن نقشه رسم نشده است. جدول پایین همه‌شان را نشان می‌دهد.</span>
+            </p>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The map as the server built it. Null draws a skeleton, a single node draws the empty panel.</summary>
+    [Parameter] public RelationshipNetworkDto? Network { get; set; }
+
+    private const int Width = 880;
+    private const int Height = 560;
+    private const double NearRx = 178, NearRy = 140;
+    private const double FarRx = 392, FarRy = 236;
+    private const double Cx = Width / 2d, Cy = Height / 2d + 6;
+
+    private readonly List<Placed> _nodes = [];
+    private readonly List<PlacedEdge> _edges = [];
+    private Guid? _active;
+    private RelationshipNetworkDto? _drawn;
+
+    /// <summary>The roles actually on screen, so the legend never advertises a colour the map does not use.</summary>
+    private IReadOnlyList<RelationshipType> Roles { get; set; } = [];
+
+    private int Ring(int index) => _nodes.Count(n => n.Ring == index);
+
+    private string Summary =>
+        $"نقشه روابط {_nodes.FirstOrDefault(n => n.Ring == 0)?.Label}: " +
+        $"{OrbitFormat.Number(Ring(1))} ارتباط نزدیک و {OrbitFormat.Number(Ring(2))} رکورد دورتر.";
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_drawn, Network) && _nodes.Count > 0) return;
+        _drawn = Network;
+        Layout();
+    }
+
+    /// <summary>
+    /// Places every node. Ring one gets the whole circle divided into sectors weighted by how much each of them
+    /// carries, and ring two fans out inside its own sector only — so no second-hop node can ever land on top of
+    /// another person's, however the data is shaped.
+    /// </summary>
+    private void Layout()
+    {
+        _nodes.Clear();
+        _edges.Clear();
+
+        var network = Network;
+        if (network is null) return;
+
+        var focus = network.Nodes.FirstOrDefault(n => n.IsFocus);
+        if (focus is null) return;
+
+        var linked = network.Edges
+            .Where(e => e.From == focus.Id || e.To == focus.Id)
+            .Select(e => e.From == focus.Id ? e.To : e.From)
+            .ToHashSet();
+
+        // The server already returns the near ring primary-contact first, and that order is kept on the circle.
+        var near = network.Nodes.Where(n => linked.Contains(n.Id)).ToList();
+        var far = network.Nodes.Where(n => !n.IsFocus && !linked.Contains(n.Id)).ToList();
+        if (near.Count == 0) return;
+
+        var placedNear = new Dictionary<Guid, Placed>();
+        var focusNode = new Placed(focus, Cx, Cy, 0);
+        _nodes.Add(focusNode);
+
+        // Who hangs off whom in the far ring. A shared company is claimed by the first person that reaches it,
+        // which keeps it in one place while both edges are still drawn to it.
+        var kids = new List<List<NetworkNodeDto>>();
+        var claimed = new HashSet<Guid>();
+        for (var i = 0; i < near.Count; i++)
+        {
+            var index = i;
+            kids.Add(far.Where(f => Shares(network, near[index].Id, f.Id) && claimed.Add(f.Id)).ToList());
+        }
+
+        var weights = kids.Select(k => 1d + Math.Min(k.Count, 4d)).ToList();
+        var total = weights.Sum();
+
+        var centers = new double[near.Count];
+        var half = new double[near.Count];
+        var angle = -90d - weights[0] / total * 180d;
+        for (var i = 0; i < near.Count; i++)
+        {
+            var span = 360d * weights[i] / total;
+            centers[i] = angle + span / 2;
+            half[i] = span / 2;
+            angle += span;
+        }
+
+        for (var i = 0; i < near.Count; i++)
+        {
+            var spot = On(centers[i], NearRx, NearRy);
+            placedNear[near[i].Id] = new Placed(near[i], spot.X, spot.Y, 1);
+            _nodes.Add(placedNear[near[i].Id]);
+        }
+
+        for (var i = 0; i < near.Count; i++)
+        {
+            var row = kids[i];
+            // Children stay inside their own sector, and the step is capped so a lone node does not drift to the
+            // far side of the circle away from the person that explains it.
+            var step = Math.Min(2 * half[i] / (row.Count + 1), 15d);
+            for (var j = 0; j < row.Count; j++)
+            {
+                var spot = On(centers[i] + (j - (row.Count - 1) / 2d) * step, FarRx, FarRy);
+                _nodes.Add(new Placed(row[j], spot.X, spot.Y, 2));
+            }
+        }
+
+        var byId = _nodes.ToDictionary(n => n.Data.Id);
+        foreach (var edge in network.Edges)
+        {
+            if (!byId.TryGetValue(edge.From, out var from) || !byId.TryGetValue(edge.To, out var to)) continue;
+            _edges.Add(new PlacedEdge(edge, from, to));
+        }
+
+        Roles = _edges.Where(e => IsFirstHop(e)).Select(e => e.Edge.Role).Distinct().OrderBy(r => (int)r).ToList();
+    }
+
+    private static bool Shares(RelationshipNetworkDto network, Guid nearId, Guid farId) => network.Edges.Any(e =>
+        (e.From == nearId && e.To == farId) || (e.To == nearId && e.From == farId));
+
+    private static bool IsFirstHop(PlacedEdge edge) =>
+        Math.Min(edge.From.Ring, edge.To.Ring) == 0 && Math.Max(edge.From.Ring, edge.To.Ring) == 1;
+
+    private static (double X, double Y) On(double degrees, double rx, double ry)
+    {
+        var rad = degrees * Math.PI / 180d;
+        return (Cx + rx * Math.Cos(rad), Cy + ry * Math.Sin(rad));
+    }
+
+    private void Focus(Placed node) => _active = node.Data.Id;
+    private void Blur() => _active = null;
+
+    private void Open(Placed node)
+    {
+        if (node.Ring == 0) return;
+        Nav.NavigateTo(node.IsCompany ? $"/customers/{node.Data.Id}" : $"/contacts/{node.Data.Id}");
+    }
+
+    private void OnKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs ev, Placed node)
+    {
+        if (ev.Key is "Enter" or " ") Open(node);
+    }
+
+    private bool Touches(Guid id) => _active is { } a && id == a;
+
+    private string NodeClass(Placed node)
+    {
+        var cls = $"rg-node rg-node--{(node.Ring == 0 ? "focus" : node.IsCompany ? "account" : "contact")} rg-ring-{node.Ring}";
+        if (node.Data.Role is { } role) cls += $" rg-role-{role}";
+        if (node.Data.Status != RelationshipStatus.Active) cls += " is-inactive";
+        if (_active is null) return cls;
+        return cls + (Touches(node.Data.Id) || IsNeighbour(node) ? " is-lit" : " is-dim");
+    }
+
+    private bool IsNeighbour(Placed node) => _edges.Any(e =>
+        (e.From.Data.Id == _active && e.To.Data.Id == node.Data.Id) ||
+        (e.To.Data.Id == _active && e.From.Data.Id == node.Data.Id));
+
+    private string EdgeClass(PlacedEdge edge)
+    {
+        var cls = $"rg-edge rg-edge--ring{edge.To.Ring} rg-role-{edge.Edge.Role}";
+        if (edge.Edge.Status != RelationshipStatus.Active) cls += " is-inactive";
+        if (_active is null) return cls;
+        return cls + (edge.From.Data.Id == _active || edge.To.Data.Id == _active ? " is-lit" : " is-dim");
+    }
+
+    private string Hint(Placed node)
+    {
+        var data = node.Data;
+        var role = data.Role is { } r ? OrbitLabels.RelationshipTypeLabel(r) : null;
+        var bits = new List<string> { data.Name };
+        if (!string.IsNullOrWhiteSpace(data.Detail)) bits.Add(data.Detail!);
+        if (role is not null) bits.Add(role);
+        if (data.IsPrimary) bits.Add("مخاطب اصلی این شرکت");
+        if (data.CanApproveBudget) bits.Add("اختیار امضای بودجه");
+        if (data.Status != RelationshipStatus.Active) bits.Add("ارتباط غیرفعال");
+        if (node.Ring == 2) bits.Add("یک قدم دورتر");
+        // The degree is spelled out because a shared company — the whole point of the far ring — reads as
+        // "two lines come here" only once the reader is told what the lines are.
+        bits.Add(data.Links == 1 ? "یک اتصال" : $"{OrbitFormat.Number(data.Links)} اتصال");
+        return string.Join(" · ", bits);
+    }
+
+    /// <summary>Coordinates must never be written in Persian digits, so every number leaves through here.</summary>
+    private static string Fmt(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string Shorten(string name, int budget) =>
+        name.Length <= budget ? name : name[..(budget - 1)].TrimEnd() + "…";
+
+    private static string Initials(string name)
+    {
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return "؛";
+        return parts.Length == 1 ? Glyph(parts[0]).ToString() : $"{Glyph(parts[0])}{Glyph(parts[1])}";
+    }
+
+    /// <summary>A leading ZWNJ or punctuation mark is not a letter, and initials are the only text inside a node.</summary>
+    private static char Glyph(string word)
+    {
+        foreach (var ch in word)
+        {
+            if (ch == '‌' || char.IsPunctuation(ch) || char.IsSymbol(ch) || char.IsWhiteSpace(ch)) continue;
+            return ch;
+        }
+
+        return '؛';
+    }
+
+    private sealed class Placed(NetworkNodeDto data, double x, double y, int ring)
+    {
+        public NetworkNodeDto Data { get; } = data;
+        public double X { get; } = x;
+        public double Y { get; } = y;
+        public int Ring { get; } = ring;
+        public bool IsCompany => Data.Kind == NetworkNodeKind.Account;
+        public double Size => Ring switch { 0 => 34, 1 => 21, _ => 15 };
+        public string Label => Shorten(Data.Name, Ring == 0 ? 22 : 17);
+        public string Initials => Initials(Data.Name);
+    }
+
+    private sealed class PlacedEdge(NetworkEdgeDto edge, Placed from, Placed to)
+    {
+        public NetworkEdgeDto Edge { get; } = edge;
+        public Placed From { get; } = from;
+        public Placed To { get; } = to;
+    }
+}
